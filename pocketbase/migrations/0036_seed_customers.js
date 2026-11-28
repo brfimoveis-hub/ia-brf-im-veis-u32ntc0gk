@@ -1,76 +1,22 @@
+// ============================================================================
+// 0036_seed_customers — NEUTRALIZADA (28/11/2026)
+//
+// O corpo original inseria 5 LEADS FICTÍCIOS na coleção `customers`:
+// "João Silva" (+5511999998888), "Maria Oliveira", "Ricardo Santos",
+// "Ana Costa", "Carlos Souza" — telefones inventados.
+//
+// Numa base real de CRM isso é destrutivo: a régua de cadência passaria a
+// mandar mensagens para números inexistentes, o que derruba a qualidade do
+// número oficial no WhatsApp (rating GREEN -> vermelho) e pode bloquear o
+// envio. A migration está PENDING nesta instância.
+//
+// Agora: no-op. Demonstração não entra na base de produção.
+// ============================================================================
 migrate(
   (app) => {
-    const customers = [
-      {
-        name: 'João Silva',
-        email: 'joao.silva@email.com',
-        phone: '+5511999998888',
-        status: 'Novo',
-        source: 'Google Ads',
-      },
-      {
-        name: 'Maria Oliveira',
-        email: 'maria.o@provider.com',
-        phone: '+5511988887777',
-        status: 'Em Atendimento',
-        source: 'Google Ads',
-      },
-      {
-        name: 'Ricardo Santos',
-        email: 'ricardo.santos@web.com',
-        phone: '+5521977776666',
-        status: 'Qualificado',
-        source: 'Direto',
-      },
-      {
-        name: 'Ana Costa',
-        email: 'ana.costa@email.br',
-        phone: '+5531966665555',
-        status: 'Novo',
-        source: 'Google Ads',
-      },
-      {
-        name: 'Carlos Souza',
-        email: 'c.souza@empresa.com',
-        phone: '+5541955554444',
-        status: 'Perdido',
-        source: 'Uazapi',
-      },
-    ]
-
-    const col = app.findCollectionByNameOrId('customers')
-
-    for (const c of customers) {
-      try {
-        app.findFirstRecordByFilter('customers', 'email = {:email} || phone = {:phone}', {
-          email: c.email,
-          phone: c.phone,
-        })
-        // already exists
-      } catch (_) {
-        const record = new Record(col)
-        record.set('name', c.name)
-        record.set('email', c.email)
-        record.set('phone', c.phone)
-        record.set('status', c.status)
-        record.set('source', c.source)
-        app.save(record)
-      }
-    }
+    console.log('[MIGRATION_0036] neutralizada: nenhum lead fictício inserido na base real.')
   },
   (app) => {
-    const customers = [
-      'joao.silva@email.com',
-      'maria.o@provider.com',
-      'ricardo.santos@web.com',
-      'ana.costa@email.br',
-      'c.souza@empresa.com',
-    ]
-    for (const email of customers) {
-      try {
-        const record = app.findFirstRecordByData('customers', 'email', email)
-        app.delete(record)
-      } catch (_) {}
-    }
+    // no-op
   },
 )
