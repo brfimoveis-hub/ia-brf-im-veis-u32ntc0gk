@@ -13,15 +13,10 @@
 migrate(
   (app) => {
     let collection = null
-    // findCollectionByNameOrId é case-sensitive: tenta as duas grafias.
     try {
       collection = app.findCollectionByNameOrId('customers')
     } catch (_) {
-      try {
-        collection = app.findCollectionByNameOrId('Customers')
-      } catch (_) {
-        collection = null
-      }
+      collection = null
     }
 
     if (collection) {
