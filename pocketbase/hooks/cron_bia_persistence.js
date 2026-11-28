@@ -437,7 +437,10 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
       var nomeCompleto = String(customer.getString('name') || '').trim()
       if (nomeCompleto) {
         primeiroNome = nomeCompleto.split(/\s+/)[0]
-        primeiroNome = primeiroNome.replace(/[^\p{L}\s'-]/gu, '').substring(0, 40)
+        // Sem unicode property escapes (\p{L}) — o motor do Skip Cloud roda
+        // goja e não garante suporte. Filtro conservador de caracteres.
+        primeiroNome = primeiroNome.replace(/[^A-Za-zÀ-ÿ\s'-]/g, '').substring(0, 40)
+        primeiroNome = primeiroNome.trim()
       }
     } catch (_) {}
     if (!primeiroNome) primeiroNome = 'tudo bem'
