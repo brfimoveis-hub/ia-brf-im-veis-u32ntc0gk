@@ -38,6 +38,23 @@ routerAdd('POST', '/backend/v1/bia/voice/probe', (e) => {
       var b64 = String(q.b64 || '')
       if (!b64) {
         try {
+          var fhs = e.findUploadedFiles('file')
+          if (fhs && fhs.length) {
+            var fh = fhs[0]
+            var fobj = $filesystem.fileFromMultipart(fh)
+            var fbytes = fobj.bytes()
+            var CH0 = 8192
+            var p0 = []
+            for (var zi = 0; zi < fbytes.length; zi += CH0) {
+              var e0 = Math.min(zi + CH0, fbytes.length)
+              p0.push(String.fromCharCode.apply(null, fbytes.subarray(zi, e0)))
+            }
+            b64 = btoa(p0.join(''))
+          }
+        } catch (upErr) {}
+      }
+      if (!b64) {
+        try {
           var raw = e.requestInfo().body
           if (raw && raw.length) {
             b64 = ''
