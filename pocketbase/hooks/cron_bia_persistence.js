@@ -418,6 +418,100 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
     var extractedWamid = ''
     var httpErrorMessage = ''
 
+    // =========================================================================
+    // TEMPLATE COMO FALLBACK (v0.0.1549, 28/11/2026)
+    //
+    // A régua envia TEXTO LIVRE. Fora da janela de 24h do WhatsApp — o caso
+    // normal de uma retomada D+1/D+3/D+7/D+14 — a Meta rejeita texto livre
+    // (erro 131047) e a mensagem nunca chega. Antes disso o teto diário era
+    // consumido e a fila (centenas de contatos vencidos) não escoava.
+    //
+    // Agora: tenta texto livre; se a Meta recusar por janela/necessidade de
+    // template, reenvia como TEMPLATE aprovado. O texto da régua continua
+    // sendo o preferido (é onde estão os gates OK/NÃO); o template é a rede.
+    // =========================================================================
+    var TPL_RETOMADA = 'brf_retomada_imovel'
+    var TPL_RETOMADA_LANG = 'pt_BR'
+    var primeiroNome = ''
+    try {
+      var nomeCompleto = String(customer.getString('name') || '').trim()
+      if (nomeCompleto) {
+        primeiroNome = nomeCompleto.split(/\s+/)[0]
+        primeiroNome = primeiroNome.replace(/[^\p{L}\s'-]/gu, '').substring(0, 40)
+      }
+    } catch (_) {}
+    if (!primeiroNome) primeiroNome = 'tudo bem'
+
+    function enviarTemplateRetomada(motivo) {
+      try {
+        var resTpl = $http.send({
+          url: url,
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + token,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: toPhone,
+            type: 'template',
+            template: {
+              name: TPL_RETOMADA,
+              language: { code: TPL_RETOMADA_LANG },
+              components: [
+                {
+                  type: 'body',
+                  parameters: [{ type: 'text', text: primeiroNome }],
+                },
+              ],
+            },
+          }),
+          timeout: 20,
+        })
+        var okTpl = !!(resTpl && resTpl.statusCode >= 200 && resTpl.statusCode < 300)
+        console.log(
+          '[BIA_PERSISTENCE] Fallback TEMPLATE (' +
+            motivo +
+            ') para ' +
+            toPhone +
+            ': ok=' +
+            okTpl +
+            ' status=' +
+            (resTpl ? resTpl.statusCode : 'none'),
+        )
+        if (okTpl) {
+          try {
+            var logTplCol = app.findCollectionByNameOrId('system_logs')
+            var logTpl = new Record(logTplCol)
+            logTpl.set('user_id', userId || '')
+            logTpl.set('type', 'regua_template_fallback')
+            logTpl.set(
+              'message',
+              'Retomada enviada por TEMPLATE (texto livre recusado: ' +
+                motivo +
+                ') para ' +
+                toPhone,
+            )
+            logTpl.set(
+              'payload',
+              JSON.stringify({
+                customer_id: customerId,
+                step: stepName,
+                template: TPL_RETOMADA,
+                motivo: motivo,
+              }),
+            )
+            app.saveNoValidate(logTpl)
+          } catch (_) {}
+        }
+        return okTpl ? resTpl : null
+      } catch (errTpl) {
+        console.warn('[BIA_PERSISTENCE] Falha no fallback de template: ' + String(errTpl))
+        return null
+      }
+    }
+
     try {
       sendRes = $http.send({
         url: url,
@@ -435,6 +529,29 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
         }),
         timeout: 20,
       })
+
+      // Se a Meta recusou por janela de 24h / texto livre, cai para template.
+      if (sendRes && sendRes.statusCode >= 400) {
+        var corpoErro = String(sendRes.raw || sendRes.body || '')
+        var erroMeta = {}
+        try {
+          erroMeta = (sendRes.json && sendRes.json.error) || {}
+        } catch (_) {}
+        var codigoMeta = String(erroMeta.code || '')
+        var ehJanelaFechada =
+          codigoMeta === '131047' ||
+          corpoErro.indexOf('131047') !== -1 ||
+          corpoErro.indexOf('re-engagement') !== -1 ||
+          corpoErro.indexOf('24 hour') !== -1 ||
+          corpoErro.indexOf('24h') !== -1 ||
+          (erroMeta.error_subcode && String(erroMeta.error_subcode) === '131047')
+        if (ehJanelaFechada) {
+          var resFallback = enviarTemplateRetomada('janela_24h_fechada')
+          if (resFallback) {
+            sendRes = resFallback
+          }
+        }
+      }
 
       if (sendRes && sendRes.statusCode >= 200 && sendRes.statusCode < 300) {
         isOk = true
