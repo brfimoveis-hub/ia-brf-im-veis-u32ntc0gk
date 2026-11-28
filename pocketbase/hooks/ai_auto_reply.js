@@ -3106,7 +3106,7 @@ Siga IMEDIATAMENTE as diretrizes da TRILHA B:
         const pendingContTasks = $app.findRecordsByFilter(
           'regua_ok_tasks',
           `customer_id = '${customerId}' && task_type = 'continuidade' && status = 'pending'`,
-          '-created',
+          '',
           5,
           0,
         )

@@ -44,21 +44,21 @@ onRecordAfterCreateSuccess((e) => {
 
     // Dedup: no máximo 1 aviso por cliente a cada 4 horas
     try {
-      var desde = new Date(Date.now() - 4 * 3600 * 1000)
-        .toISOString()
-        .replace('T', ' ')
-        .substring(0, 23)
+      // Dedup por comparação de data em JS (o filtro com 'created >=' em
+      // string falha no PocketBase: "could not convert created >= ...").
+      var limiteMs = Date.now() - 4 * 3600 * 1000
       var recentes = $app.findRecordsByFilter(
         'system_logs',
-        "type = 'bia_pediu_ajuda' && created >= {:t}",
+        "type = 'bia_pediu_ajuda'",
         '-created',
         20,
         0,
-        { t: desde + 'Z' },
       )
       for (var i = 0; i < recentes.length; i++) {
         var det = String(recentes[i].getString('details') || '')
-        if (det.indexOf(customerId) !== -1) {
+        if (det.indexOf(customerId) === -1) continue
+        var quandoMs = new Date(recentes[i].getString('created')).getTime()
+        if (quandoMs > limiteMs) {
           console.log('[BIA_AJUDA] Aviso recente já enviado para ' + customerId + ' — dedup.')
           return e.next()
         }
