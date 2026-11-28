@@ -29,8 +29,13 @@ onRecordAfterCreateSuccess((e) => {
     // Mensagens de RESPOSTA da Bia a cliente que falou: nunca bloquear.
     let payloadObj = {}
     try {
-      payloadObj = JSON.parse(e.record.getString('payload') || '{}')
-    } catch (_) {}
+      payloadObj = JSON.parse(e.record.getString('payload') || '{}') || {}
+      // payload pode ser a string "null" ou vazio: JSON.parse devolve null/undefined
+      // e o acesso a propriedade quebrava o vigia a cada mensagem enviada.
+      if (typeof payloadObj !== 'object') payloadObj = {}
+    } catch (_) {
+      payloadObj = {}
+    }
     if (payloadObj.is_reply_to_customer_message === true) {
       console.log(
         `[REGUA_PAUSE] Envio permitido (resposta a cliente que escreveu): type=${logType} customer=${payloadObj.customer_id || 'n/a'}`,
@@ -91,7 +96,7 @@ onRecordAfterCreateSuccess((e) => {
 }, 'system_logs')
 
 // --- PARTE B: vigia de silêncio 48h ------------------------------------------
-cronAdd('bia_silence_watch */15 * * * *', () => {
+cronAdd('bia_silence_watch', '*/15 * * * *', () => {
   const JOB = '[SILENCE_WATCH]'
   try {
     // Janela: 48h de silêncio após a última mensagem do cliente
