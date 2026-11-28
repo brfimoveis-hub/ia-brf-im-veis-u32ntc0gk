@@ -1362,7 +1362,7 @@ function handleMetaWhatsAppWebhookPost(e) {
             // conversations.next_follow_up_at para decidir o disparo.
             var nowDate0 = new Date()
             var brHour0 = new Date(nowDate0.getTime() - 3 * 3600 * 1000).getUTCHours()
-            var isOutsideSendWindow0 = brHour0 < 8 || brHour0 >= 18
+            var isOutsideSendWindow0 = brHour0 < 7 || brHour0 >= 23
             var scheduleAt0 = ''
             if (isOutsideSendWindow0) {
               var open8 = new Date(nowDate0.getTime() - 3 * 3600 * 1000)
@@ -2412,7 +2412,7 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
               // conversations.next_follow_up_at para decidir o disparo.
               var nowDate1 = new Date()
               var brHour1 = new Date(nowDate1.getTime() - 3 * 3600 * 1000).getUTCHours()
-              var isOutsideSendWindow1 = brHour1 < 8 || brHour1 >= 18
+              var isOutsideSendWindow1 = brHour1 < 7 || brHour1 >= 23
               var scheduleAt1 = ''
               if (isOutsideSendWindow1 && !isSystemMsgSecond) {
                 var open8b = new Date(nowDate1.getTime() - 3 * 3600 * 1000)
