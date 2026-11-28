@@ -1112,7 +1112,9 @@ function handleMetaWhatsAppWebhookPost(e) {
                           $os.getenv('SKIP_AI_CHAT_URL') ||
                           $os.getenv('SKIP_AI_GATEWAY_URL') ||
                           'https://api.openai.com'
-                        ).replace(/\/+$/, '') + '/v1/audio/transcriptions',
+                        )
+                          .replace(/\/+$/, '')
+                          .replace(/\/v1$/, '') + '/v1/audio/transcriptions',
                       method: 'POST',
                       headers: {
                         Authorization: 'Bearer ' + openAiKey,
@@ -2144,7 +2146,9 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                           $os.getenv('SKIP_AI_CHAT_URL') ||
                           $os.getenv('SKIP_AI_GATEWAY_URL') ||
                           'https://api.openai.com'
-                        ).replace(/\/+$/, '') + '/v1/audio/transcriptions',
+                        )
+                          .replace(/\/+$/, '')
+                          .replace(/\/v1$/, '') + '/v1/audio/transcriptions',
                       method: 'POST',
                       headers: {
                         Authorization: 'Bearer ' + openAiKeySecond,
