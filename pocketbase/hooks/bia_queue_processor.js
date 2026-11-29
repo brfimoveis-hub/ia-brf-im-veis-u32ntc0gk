@@ -52,6 +52,7 @@ cronAdd('bia_queue_processor', '*/5 * * * *', () => {
         { agora: agoraIso },
       )
     } catch (qErr) {
+      // (fallback abaixo compara datas em JS)
       // Fallback: compara em JS (filtro de data em string falha no PocketBase)
       try {
         var todos = $app.findRecordsByFilter('conversations', "next_follow_up_at != ''", '', 300, 0)
