@@ -1144,7 +1144,10 @@ function handleMetaWhatsAppWebhookPost(e) {
                     try {
                       var sttKey = ''
                       try {
-                        sttKey = String($secrets.get('GOOGLE_TTS_API_KEY') || '').trim()
+                        // prefere a chave dedicada de transcrição; cai na do TTS
+                        sttKey = String($secrets.get('GOOGLE_STT_API_KEY') || '').trim()
+                        if (!sttKey)
+                          sttKey = String($secrets.get('GOOGLE_TTS_API_KEY') || '').trim()
                       } catch (_) {}
                       if (sttKey && mediaBinaryRes.body && mediaBinaryRes.body.length > 0) {
                         sttTentado = true
@@ -2309,7 +2312,9 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                     try {
                       var sttKey2 = ''
                       try {
-                        sttKey2 = String($secrets.get('GOOGLE_TTS_API_KEY') || '').trim()
+                        sttKey2 = String($secrets.get('GOOGLE_STT_API_KEY') || '').trim()
+                        if (!sttKey2)
+                          sttKey2 = String($secrets.get('GOOGLE_TTS_API_KEY') || '').trim()
                       } catch (_) {}
                       if (
                         sttKey2 &&
