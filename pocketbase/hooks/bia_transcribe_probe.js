@@ -1,7 +1,7 @@
 // TEMPORÁRIO — diagnóstico da transcrição (remover depois)
 // GET /backend/v1/bia/transcribe_probe
 // Testa os candidatos de URL do gateway e reporta qual existe.
-routerAdd('GET', '/backend/v1/bia/transcribe_probe', (e) => {
+routerAdd('GET', '/backend/v1/bia-readiness-transcribe', (e) => {
   var out = { candidatos: [] }
 
   // 1. Ambiente
