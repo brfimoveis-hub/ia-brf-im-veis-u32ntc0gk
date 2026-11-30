@@ -1015,9 +1015,16 @@ function handleMetaWhatsAppWebhookPost(e) {
               )
 
               if (mediaId && waUserToken && openAiKey) {
-                // 1. Obter URL do arquivo de mídia na Graph API v21.0
+                // 1. Obter URL do arquivo de mídia na Graph API v21.0.
+                // CORREÇÃO v0.0.1502: a Graph v21.0 só devolve 'url' quando o
+                // campo é pedido explicitamente — o GET sem ?fields= retorna
+                // só {id}, e a transcrição falhava 100% das vezes com
+                // "URL de download da mídia não encontrada".
                 var mediaMetaRes = $http.send({
-                  url: 'https://graph.facebook.com/v21.0/' + mediaId,
+                  url:
+                    'https://graph.facebook.com/v21.0/' +
+                    mediaId +
+                    '?fields=url,mime_type,file_size',
                   method: 'GET',
                   headers: {
                     Authorization: 'Bearer ' + waUserToken,
@@ -1029,6 +1036,23 @@ function handleMetaWhatsAppWebhookPost(e) {
                   mediaMetaRes && mediaMetaRes.json && mediaMetaRes.json.url
                     ? mediaMetaRes.json.url
                     : ''
+
+                // v0.0.1502: loga o corpo real da Meta quando 'url' não vem
+                if (mediaMetaRes && mediaMetaRes.statusCode !== 200 && !mediaDownloadUrl) {
+                  console.error(
+                    '[AI_TRANSCRIBE] GET mídia falhou status=' +
+                      mediaMetaRes.statusCode +
+                      ' body=' +
+                      String(
+                        mediaMetaRes.body || JSON.stringify(mediaMetaRes.json || {}),
+                      ).substring(0, 300),
+                  )
+                } else if (!mediaDownloadUrl) {
+                  console.error(
+                    '[AI_TRANSCRIBE] Meta não devolveu url (status 200): ' +
+                      String(JSON.stringify(mediaMetaRes.json || {})).substring(0, 300),
+                  )
+                }
 
                 if (mediaDownloadUrl) {
                   // 2. Download do binário de áudio com Bearer token do WhatsApp
@@ -2047,8 +2071,14 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
               )
 
               if (mediaIdSecond && waUserTokenSecond && openAiKeySecond) {
+                // CORREÇÃO v0.0.1502: a Graph v21.0 só devolve 'url' quando o
+                // campo é pedido explicitamente via ?fields=url (o GET sem
+                // fields retorna só {id} e a transcrição falhava sempre).
                 var mediaMetaResSecond = $http.send({
-                  url: 'https://graph.facebook.com/v21.0/' + mediaIdSecond,
+                  url:
+                    'https://graph.facebook.com/v21.0/' +
+                    mediaIdSecond +
+                    '?fields=url,mime_type,file_size',
                   method: 'GET',
                   headers: {
                     Authorization: 'Bearer ' + waUserTokenSecond,
@@ -2060,6 +2090,23 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                   mediaMetaResSecond && mediaMetaResSecond.json && mediaMetaResSecond.json.url
                     ? mediaMetaResSecond.json.url
                     : ''
+
+                // v0.0.1502: loga o corpo real da Meta quando 'url' não vem
+                if (mediaMetaResSecond && mediaMetaResSecond.statusCode !== 200) {
+                  console.error(
+                    '[AI_TRANSCRIBE] GET mídia falhou status=' +
+                      mediaMetaResSecond.statusCode +
+                      ' body=' +
+                      String(
+                        mediaMetaResSecond.body || JSON.stringify(mediaMetaResSecond.json || {}),
+                      ).substring(0, 300),
+                  )
+                } else if (!mediaDownloadUrlSecond) {
+                  console.error(
+                    '[AI_TRANSCRIBE] Meta não devolveu url (status 200): ' +
+                      String(JSON.stringify(mediaMetaResSecond.json || {})).substring(0, 300),
+                  )
+                }
 
                 if (mediaDownloadUrlSecond) {
                   var mediaBinaryResSecond = $http.send({
