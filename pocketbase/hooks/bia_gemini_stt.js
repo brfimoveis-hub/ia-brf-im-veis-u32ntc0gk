@@ -1,16 +1,15 @@
 // SONDA — testa transcrição pela Gemini API (generativelanguage.googleapis.com)
-// usando a MESMA chave (gratuita, não precisa ativar nada no console)
 // GET /backend/v1/bia-gemini-stt
 routerAdd('GET', '/backend/v1/bia-gemini-stt', (e) => {
-  const out = { marca: 'GEMINI_STT_PROBE', testes: [] }
+  var out = { marca: 'GEMINI_STT_PROBE', testes: [] }
 
-  let chave = ''
+  var chave = ''
   try {
     chave = String($secrets.get('GOOGLE_TTS_API_KEY') || '').trim()
   } catch (_) {}
 
-  // 1) Modelos disponíveis com esta chave (lista simples, não gasta tokens)
-  let lst = null
+  // 1) Lista de modelos (não gasta tokens)
+  var lst = null
   try {
     lst = $http.send({
       url: 'https://generativelanguage.googleapis.com/v1beta/models?key=' + chave,
@@ -21,10 +20,12 @@ routerAdd('GET', '/backend/v1/bia-gemini-stt', (e) => {
     out.testes.push({ teste: 'listar modelos', status: 'X', erro: String(ex).substring(0, 120) })
   }
   if (lst) {
-    let nomes = []
+    var nomes = []
+    var total = 0
     try {
-      const ms = lst.json && lst.json.models ? lst.json.models : []
-      for (let i = 0; i < ms.length && i < 40; i++) {
+      var ms = lst.json && lst.json.models ? lst.json.models : []
+      total = ms.length
+      for (var i = 0; i < ms.length; i++) {
         if (String(ms[i].name).indexOf('transcribe') !== -1) nomes.push(ms[i].name)
       }
     } catch (_) {}
@@ -32,59 +33,60 @@ routerAdd('GET', '/backend/v1/bia-gemini-stt', (e) => {
       teste: 'listar modelos',
       status: lst.statusCode,
       modelos_transcribe: nomes,
-      total_modelos: lst.json && lst.json.models ? lst.json.models.length : 0,
+      total_modelos: total,
     })
   }
 
-  // 2) Teste real de transcrição: 1s de silêncio em WAV (PCM 16k mono)
-  //    Monta um WAV válido: 44 bytes de cabeçalho + 32000 bytes de zeros
-  const sampleRate = 16000
-  const numSamples = 16000
-  const dataSize = numSamples * 2
-  const buf = new Uint8Array(44 + dataSize)
+  // 2) WAV de 1s de silêncio (PCM 16k mono) para testar transcrição
+  var sampleRate = 16000
+  var numSamples = 16000
+  var dataSize = numSamples * 2
+  var buf = new Uint8Array(44 + dataSize)
+
   function wr(off, str) {
-    for (let i = 0; i < str.length; i++) buf[off + i] = str.charCodeAt(i)
+    for (var k = 0; k < str.length; k++) buf[off + k] = str.charCodeAt(k)
   }
+
   wr(0, 'RIFF')
-  const fileSize = 36 + dataSize
+  var fileSize = 36 + dataSize
   buf[4] = fileSize & 0xff
   buf[5] = (fileSize >> 8) & 0xff
   buf[6] = (fileSize >> 16) & 0xff
   buf[7] = (fileSize >> 24) & 0xff
   wr(8, 'WAVEfmt ')
   buf[16] = 16
-  buf[20] = 1 // PCM
-  buf[22] = 1 // mono
+  buf[20] = 1
+  buf[22] = 1
   buf[24] = sampleRate & 0xff
   buf[25] = (sampleRate >> 8) & 0xff
   buf[26] = (sampleRate >> 16) & 0xff
   buf[27] = (sampleRate >> 24) & 0xff
-  const byteRate = sampleRate * 2
+  var byteRate = sampleRate * 2
   buf[28] = byteRate & 0xff
   buf[29] = (byteRate >> 8) & 0xff
   buf[30] = (byteRate >> 16) & 0xff
   buf[31] = (byteRate >> 24) & 0xff
-  buf[32] = 2 // block align
-  buf[34] = 16 // bits
+  buf[32] = 2
+  buf[34] = 16
   wr(36, 'data')
   buf[40] = dataSize & 0xff
   buf[41] = (dataSize >> 8) & 0xff
   buf[42] = (dataSize >> 16) & 0xff
   buf[43] = (dataSize >> 24) & 0xff
 
-  let b64 = ''
+  var b64 = ''
   try {
     b64 = Buffer.from(buf).toString('base64')
-  } catch (ex) {
-    out.testes.push({ teste: 'wav base64', status: 'X', erro: String(ex) })
+  } catch (ex2) {
+    out.testes.push({ teste: 'wav base64', status: 'X', erro: String(ex2) })
   }
 
-  const modelos = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3.5-transcribe']
+  var modelos = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3.5-transcribe']
   if (b64) {
-    for (let mi = 0; mi < modelos.length; mi++) {
-      const modelo = modelos[mi]
-      let r = null
-      let err = ''
+    for (var mi = 0; mi < modelos.length; mi++) {
+      var modelo = modelos[mi]
+      var r = null
+      var err = ''
       try {
         r = $http.send({
           url:
@@ -98,7 +100,7 @@ routerAdd('GET', '/backend/v1/bia-gemini-stt', (e) => {
             contents: [
               {
                 parts: [
-                  { text: 'Transcreva o áudio. Responda apenas o texto falado.' },
+                  { text: 'Transcreva o audio. Responda apenas o texto falado.' },
                   { inlineData: { mimeType: 'audio/wav', data: b64 } },
                 ],
               },
@@ -106,17 +108,17 @@ routerAdd('GET', '/backend/v1/bia-gemini-stt', (e) => {
           }),
           timeout: 45,
         })
-      } catch (ex) {
-        err = String(ex).substring(0, 120)
+      } catch (ex3) {
+        err = String(ex3).substring(0, 120)
       }
-      let resumo = ''
+      var resumo = ''
       if (r) {
         try {
-          const j = r.json
+          var j = r.json
           if (j && j.candidates && j.candidates[0] && j.candidates[0].content) {
-            const parts = j.candidates[0].content.parts || []
-            for (let p = 0; p < parts.length; p++) {
-              if (parts[p].text) resumo += parts[p].text
+            var parts = j.candidates[0].content.parts || []
+            for (var p = 0; p < parts.length; p++) {
+              if (parts[p].text) resumo = resumo + parts[p].text
             }
           } else if (j && j.error) {
             resumo = 'ERRO: ' + j.error.message
