@@ -1129,38 +1129,156 @@ function handleMetaWhatsAppWebhookPost(e) {
                     curOffset += mediaBinaryRes.body.length
                     whisperPayloadBytes.set(footerBytes, curOffset)
 
-                    var whisperRes = $http.send({
-                      url:
-                        (
-                          $os.getenv('SKIP_AI_BROKER_URL') ||
-                          $os.getenv('SKIP_AI_CHAT_URL') ||
-                          $os.getenv('SKIP_AI_GATEWAY_URL') ||
-                          'https://api.openai.com'
-                        )
-                          .replace(/\/+$/, '')
-                          .replace(/\/v1$/, '') + '/v1/audio/transcriptions',
-                      method: 'POST',
-                      headers: {
-                        Authorization: 'Bearer ' + openAiKey,
-                        'Content-Type': 'multipart/form-data; boundary=' + whisperBoundary,
-                      },
-                      body: whisperPayloadBytes.buffer,
-                      timeout: 30,
-                    })
-
+                    // ============================================================
+                    // CAMINHO PRIMÁRIO: GOOGLE SPEECH-TO-TEXT
+                    // O broker de IA deste pod NÃO tem transcrição (só
+                    // /chat/completions); o gateway falha TLS. O Google aceita
+                    // a mesma chave da voz, se a API Cloud Speech-to-Text
+                    // estiver ativada no projeto. Se recusar (403), cai no
+                    // caminho Whisper abaixo — que responderá 404 neste pod,
+                    // mas fica pronto para o dia em que houver serviço.
+                    // ============================================================
                     var transcriptionText = ''
-                    if (whisperRes && whisperRes.statusCode === 200) {
-                      if (whisperRes.json && whisperRes.json.text) {
-                        transcriptionText = String(whisperRes.json.text).trim()
-                      } else if (whisperRes.body) {
-                        if (typeof whisperRes.body === 'string') {
-                          transcriptionText = whisperRes.body.trim()
-                        } else {
-                          try {
-                            transcriptionText = String.fromCharCode
-                              .apply(null, whisperRes.body)
-                              .trim()
-                          } catch (_) {}
+                    var sttTentado = false
+                    var sttMotivo = ''
+                    try {
+                      var sttKey = ''
+                      try {
+                        sttKey = String($secrets.get('GOOGLE_TTS_API_KEY') || '').trim()
+                      } catch (_) {}
+                      if (sttKey && mediaBinaryRes.body && mediaBinaryRes.body.length > 0) {
+                        sttTentado = true
+                        var sttB64 = ''
+                        try {
+                          sttB64 = Buffer.from(mediaBinaryRes.body).toString('base64')
+                        } catch (e64) {
+                          sttMotivo = 'base64: ' + String(e64).substring(0, 80)
+                        }
+                        if (sttB64) {
+                          var sttMime = String(
+                            (mediaMetaRes.json && mediaMetaRes.json.mime_type) || '',
+                          ).toLowerCase()
+                          var sttConfig = {
+                            languageCode: 'pt-BR',
+                            alternativeLanguageCodes: ['pt-PT', 'es-ES', 'en-US'],
+                            enableAutomaticPunctuation: true,
+                          }
+                          if (sttMime.indexOf('ogg') !== -1) {
+                            sttConfig.encoding = 'OGG_OPUS'
+                            sttConfig.sampleRateHertz = 48000
+                          } else if (
+                            sttMime.indexOf('mp4') !== -1 ||
+                            sttMime.indexOf('aac') !== -1
+                          ) {
+                            sttConfig.encoding = 'MP3'
+                          } else if (
+                            sttMime.indexOf('mpeg') !== -1 ||
+                            sttMime.indexOf('mp3') !== -1
+                          ) {
+                            sttConfig.encoding = 'MP3'
+                          } else if (sttMime.indexOf('wav') !== -1) {
+                            sttConfig.encoding = 'LINEAR16'
+                          }
+                          // amr e audio/3gpp: deixa o Google detectar sozinho
+
+                          var sttRes = $http.send({
+                            url: 'https://speech.googleapis.com/v1/speech:recognize',
+                            method: 'POST',
+                            headers: {
+                              'X-Goog-Api-Key': sttKey,
+                              'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({
+                              config: sttConfig,
+                              audio: { content: sttB64 },
+                            }),
+                            timeout: 60,
+                          })
+
+                          if (sttRes && sttRes.statusCode === 200 && sttRes.json) {
+                            var maiorConf = -1
+                            if (sttRes.json.results && sttRes.json.results.length > 0) {
+                              for (var ri = 0; ri < sttRes.json.results.length; ri++) {
+                                var alts = sttRes.json.results[ri].alternatives
+                                if (alts && alts.length > 0 && alts[0].transcript) {
+                                  var conf = alts[0].confidence
+                                  if (typeof conf === 'number' && conf > maiorConf) {
+                                    maiorConf = conf
+                                    transcriptionText = String(alts[0].transcript).trim()
+                                  } else if (typeof conf !== 'number' && !transcriptionText) {
+                                    transcriptionText = String(alts[0].transcript).trim()
+                                  }
+                                }
+                              }
+                            }
+                            if (transcriptionText) {
+                              console.log(
+                                '[AI_TRANSCRIBE][GOOGLE] transcrito len=' +
+                                  transcriptionText.length +
+                                  ' conf=' +
+                                  maiorConf +
+                                  ' mime=' +
+                                  sttMime,
+                              )
+                            } else {
+                              sttMotivo = 'Google 200 mas sem resultados (áudio vazio/ruído)'
+                              console.log('[AI_TRANSCRIBE][GOOGLE] ' + sttMotivo)
+                            }
+                          } else {
+                            sttMotivo =
+                              'Google status=' +
+                              (sttRes ? sttRes.statusCode : 0) +
+                              ' ' +
+                              String(
+                                sttRes && sttRes.json
+                                  ? JSON.stringify(sttRes.json).substring(0, 200)
+                                  : '',
+                              )
+                            console.log('[AI_TRANSCRIBE][GOOGLE] recusado: ' + sttMotivo)
+                          }
+                        }
+                      } else if (!sttKey) {
+                        sttMotivo = 'GOOGLE_TTS_API_KEY ausente'
+                      }
+                    } catch (eStt) {
+                      sttMotivo = 'exceção: ' + String(eStt).substring(0, 120)
+                      console.log('[AI_TRANSCRIBE][GOOGLE] falhou: ' + sttMotivo)
+                    }
+
+                    var whisperRes = null
+                    if (!transcriptionText) {
+                      whisperRes = $http.send({
+                        url:
+                          (
+                            $os.getenv('SKIP_AI_BROKER_URL') ||
+                            $os.getenv('SKIP_AI_CHAT_URL') ||
+                            $os.getenv('SKIP_AI_GATEWAY_URL') ||
+                            'https://api.openai.com'
+                          )
+                            .replace(/\/+$/, '')
+                            .replace(/\/v1$/, '') + '/v1/audio/transcriptions',
+                        method: 'POST',
+                        headers: {
+                          Authorization: 'Bearer ' + openAiKey,
+                          'Content-Type': 'multipart/form-data; boundary=' + whisperBoundary,
+                        },
+                        body: whisperPayloadBytes.buffer,
+                        timeout: 30,
+                      })
+
+                      if (whisperRes && whisperRes.statusCode === 200) {
+                        if (whisperRes.json && whisperRes.json.text) {
+                          transcriptionText = String(whisperRes.json.text).trim()
+                        } else if (whisperRes.body) {
+                          if (typeof whisperRes.body === 'string') {
+                            transcriptionText = whisperRes.body.trim()
+                          } else {
+                            try {
+                              transcriptionText = String.fromCharCode
+                                .apply(null, whisperRes.body)
+                                .trim()
+                            } catch (_) {}
+                          }
                         }
                       }
                     }
@@ -2186,38 +2304,124 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                     curOffsetSecond += mediaBinaryResSecond.body.length
                     whisperPayloadBytesSecond.set(footerBytesSecond, curOffsetSecond)
 
-                    var whisperResSecond = $http.send({
-                      url:
-                        (
-                          $os.getenv('SKIP_AI_BROKER_URL') ||
-                          $os.getenv('SKIP_AI_CHAT_URL') ||
-                          $os.getenv('SKIP_AI_GATEWAY_URL') ||
-                          'https://api.openai.com'
-                        )
-                          .replace(/\/+$/, '')
-                          .replace(/\/v1$/, '') + '/v1/audio/transcriptions',
-                      method: 'POST',
-                      headers: {
-                        Authorization: 'Bearer ' + openAiKeySecond,
-                        'Content-Type': 'multipart/form-data; boundary=' + whisperBoundarySecond,
-                      },
-                      body: whisperPayloadBytesSecond.buffer,
-                      timeout: 30,
-                    })
-
+                    // CAMINHO PRIMÁRIO: GOOGLE SPEECH-TO-TEXT (ver bloco 1)
                     var transcriptionTextSecond = ''
-                    if (whisperResSecond && whisperResSecond.statusCode === 200) {
-                      if (whisperResSecond.json && whisperResSecond.json.text) {
-                        transcriptionTextSecond = String(whisperResSecond.json.text).trim()
-                      } else if (whisperResSecond.body) {
-                        if (typeof whisperResSecond.body === 'string') {
-                          transcriptionTextSecond = whisperResSecond.body.trim()
-                        } else {
-                          try {
-                            transcriptionTextSecond = String.fromCharCode
-                              .apply(null, whisperResSecond.body)
-                              .trim()
-                          } catch (_) {}
+                    try {
+                      var sttKey2 = ''
+                      try {
+                        sttKey2 = String($secrets.get('GOOGLE_TTS_API_KEY') || '').trim()
+                      } catch (_) {}
+                      if (
+                        sttKey2 &&
+                        mediaBinaryResSecond.body &&
+                        mediaBinaryResSecond.body.length > 0
+                      ) {
+                        var sttB64v2 = ''
+                        try {
+                          sttB64v2 = Buffer.from(mediaBinaryResSecond.body).toString('base64')
+                        } catch (e64b) {
+                          console.log('[AI_TRANSCRIBE][GOOGLE] base64 falhou: ' + String(e64b))
+                        }
+                        if (sttB64v2) {
+                          var sttMime2 = String(
+                            (mediaMetaResSecond.json && mediaMetaResSecond.json.mime_type) || '',
+                          ).toLowerCase()
+                          var sttConfig2 = {
+                            languageCode: 'pt-BR',
+                            alternativeLanguageCodes: ['pt-PT', 'es-ES', 'en-US'],
+                            enableAutomaticPunctuation: true,
+                          }
+                          if (sttMime2.indexOf('ogg') !== -1) {
+                            sttConfig2.encoding = 'OGG_OPUS'
+                            sttConfig2.sampleRateHertz = 48000
+                          } else if (
+                            sttMime2.indexOf('mp4') !== -1 ||
+                            sttMime2.indexOf('aac') !== -1 ||
+                            sttMime2.indexOf('mpeg') !== -1 ||
+                            sttMime2.indexOf('mp3') !== -1
+                          ) {
+                            sttConfig2.encoding = 'MP3'
+                          } else if (sttMime2.indexOf('wav') !== -1) {
+                            sttConfig2.encoding = 'LINEAR16'
+                          }
+
+                          var sttRes2 = $http.send({
+                            url: 'https://speech.googleapis.com/v1/speech:recognize',
+                            method: 'POST',
+                            headers: {
+                              'X-Goog-Api-Key': sttKey2,
+                              'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({
+                              config: sttConfig2,
+                              audio: { content: sttB64v2 },
+                            }),
+                            timeout: 60,
+                          })
+
+                          if (sttRes2 && sttRes2.statusCode === 200 && sttRes2.json) {
+                            if (sttRes2.json.results && sttRes2.json.results.length > 0) {
+                              for (var ri2 = 0; ri2 < sttRes2.json.results.length; ri2++) {
+                                var alts2 = sttRes2.json.results[ri2].alternatives
+                                if (alts2 && alts2.length > 0 && alts2[0].transcript) {
+                                  transcriptionTextSecond +=
+                                    (transcriptionTextSecond ? ' ' : '') +
+                                    String(alts2[0].transcript).trim()
+                                }
+                              }
+                            }
+                            console.log(
+                              '[AI_TRANSCRIBE][GOOGLE] transcrito len=' +
+                                transcriptionTextSecond.length +
+                                ' mime=' +
+                                sttMime2,
+                            )
+                          } else {
+                            console.log(
+                              '[AI_TRANSCRIBE][GOOGLE] recusado status=' +
+                                (sttRes2 ? sttRes2.statusCode : 0),
+                            )
+                          }
+                        }
+                      }
+                    } catch (eStt2) {
+                      console.log('[AI_TRANSCRIBE][GOOGLE] falhou: ' + String(eStt2))
+                    }
+
+                    var whisperResSecond = null
+                    if (!transcriptionTextSecond) {
+                      whisperResSecond = $http.send({
+                        url:
+                          (
+                            $os.getenv('SKIP_AI_BROKER_URL') ||
+                            $os.getenv('SKIP_AI_CHAT_URL') ||
+                            $os.getenv('SKIP_AI_GATEWAY_URL') ||
+                            'https://api.openai.com'
+                          )
+                            .replace(/\/+$/, '')
+                            .replace(/\/v1$/, '') + '/v1/audio/transcriptions',
+                        method: 'POST',
+                        headers: {
+                          Authorization: 'Bearer ' + openAiKeySecond,
+                          'Content-Type': 'multipart/form-data; boundary=' + whisperBoundarySecond,
+                        },
+                        body: whisperPayloadBytesSecond.buffer,
+                        timeout: 30,
+                      })
+
+                      if (whisperResSecond && whisperResSecond.statusCode === 200) {
+                        if (whisperResSecond.json && whisperResSecond.json.text) {
+                          transcriptionTextSecond = String(whisperResSecond.json.text).trim()
+                        } else if (whisperResSecond.body) {
+                          if (typeof whisperResSecond.body === 'string') {
+                            transcriptionTextSecond = whisperResSecond.body.trim()
+                          } else {
+                            try {
+                              transcriptionTextSecond = String.fromCharCode
+                                .apply(null, whisperResSecond.body)
+                                .trim()
+                            } catch (_) {}
+                          }
                         }
                       }
                     }
