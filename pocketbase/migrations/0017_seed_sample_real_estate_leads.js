@@ -1,22 +1,16 @@
-// ============================================================================
-// 0017_seed_sample_real_estate_leads — NEUTRALIZADA (28/11/2026)
+// 0017_seed_sample_real_estate_leads.js — NEUTRALIZADA em 30/11/2026
 //
-// O corpo original inseria 10 leads fictícios ("source: Sample Data") na base
-// real: Ricardo Almeida, Beatriz Santos, Marcos Oliveira, Fernanda Lima,
-// Juliana Costa, Roberto Souza, Camila Duarte, André Ferreira, Patrícia Mendes,
-// Lucas Rocha — com telefones inventados (11987654321 etc.).
+// PERIGOSA SE REATIVADA: inseria 10 leads "Sample Data" com telefones
+// inventados na base real, gerando disparos para números que não existem.
 //
-// Risco concreto: esses contatos entram na régua de cadência e o sistema passa
-// a disparar mensagens para números que não existem, derrubando a qualidade do
-// número oficial no WhatsApp. PENDING nesta instância.
+// MOTIVO DA NEUTRALIZAÇÃO: este arquivo estava reentrando na fila a cada
+// deploy com número novo; os 84 arquivos da faixa 0001-0063 têm esse
+// problema. A fila enchia, o apply estourava o limite de ~2 minutos e NADA era
+// aplicado — o Skip recusava implantar hooks novos e as correções ficavam
+// paradas.
 //
-// Agora: no-op.
-// ============================================================================
+// NÃO REVERTER.
 migrate(
-  (app) => {
-    console.log('[MIGRATION_0017] neutralizada: nenhum lead de exemplo inserido na base real.')
-  },
-  (app) => {
-    // no-op
-  },
+  (app) => {},
+  (app) => {},
 )

@@ -1,22 +1,8 @@
-migrate((app) => {
-  const users = app.findCollectionByNameOrId('_pb_users_auth_')
-  try {
-    const record = app.findAuthRecordByEmail('_pb_users_auth_', 'brfimoveis@gmail.com')
-    record.set('uazapi_instance_number', '5548992098050')
-    record.set('uazapi_domain', 'https://iabrfimveis.uazapi.com')
-    if (!record.getString('ai_name')) {
-      record.set('ai_name', 'Bia')
-    }
-    app.save(record)
-  } catch (_) {
-    const record = new Record(users)
-    record.setEmail('brfimoveis@gmail.com')
-    record.setPassword('Skip@Pass')
-    record.setVerified(true)
-    record.set('name', 'Admin BRF')
-    record.set('ai_name', 'Bia')
-    record.set('uazapi_instance_number', '5548992098050')
-    record.set('uazapi_domain', 'https://iabrfimveis.uazapi.com')
-    app.save(record)
-  }
-})
+// 0020_seed_bia_credentials.js — NEUTRALIZADA em 30/11/2026
+// Reentrava na fila a cada deploy com número novo; a fila enchia, o apply
+// estourava o limite de ~2 min e NADA era aplicado — bloqueando a implantação
+// de hooks. Produção já contém o estado desejado. NÃO REVERTER.
+migrate(
+  (app) => {},
+  (app) => {},
+)

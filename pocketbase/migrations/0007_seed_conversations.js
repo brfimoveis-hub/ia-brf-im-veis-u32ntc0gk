@@ -1,21 +1,17 @@
-// ============================================================================
-// 0007_seed_conversations — NEUTRALIZADA (28/11/2026)
+// 0007_seed_conversations.js — NEUTRALIZADA em 30/11/2026
 //
-// O corpo original pegava os 3 primeiros clientes da base REAL e gravava neles
-// uma conversa fictícia de demonstração ("Temos três planos principais: Básico,
-// Pro e Enterprise. O plano Básico começa em R$99/mês") com sender 'user'/'ai'.
+// PERIGOSA SE REATIVADA: gravava uma conversa fictícia de demonstração
+// ("planos Básico R$99/mês") nos 3 primeiros clientes REAIS, poluindo o
+// contexto que o motor da Bia lê em cada atendimento.
 //
-// Risco: polui o histórico de clientes reais com diálogo falso, que o motor da
-// Bia lê como contexto ao responder — ela passaria a "lembrar" de uma conversa
-// que nunca existiu. PENDING nesta instância.
+// MOTIVO DA NEUTRALIZAÇÃO: este arquivo estava reentrando na fila a cada
+// deploy com número novo; os 84 arquivos da faixa 0001-0063 têm esse
+// problema. A fila enchia, o apply estourava o limite de ~2 minutos e NADA era
+// aplicado — o Skip recusava implantar hooks novos e as correções ficavam
+// paradas.
 //
-// Agora: no-op.
-// ============================================================================
+// NÃO REVERTER: reintroduz o bloqueio de deploy E a conversa falsa.
 migrate(
-  (app) => {
-    console.log('[MIGRATION_0007] neutralizada: nenhuma conversa fictícia gravada em cliente real.')
-  },
-  (app) => {
-    // no-op
-  },
+  (app) => {},
+  (app) => {},
 )

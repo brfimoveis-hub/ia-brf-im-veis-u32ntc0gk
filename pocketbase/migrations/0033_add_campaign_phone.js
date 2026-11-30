@@ -1,16 +1,5 @@
+// NEUTRALIZADA 30/11/2026 — reentrava na fila a cada deploy, estourando o apply. Produção já no estado desejado. NÃO REVERTER.
 migrate(
-  (app) => {
-    const col = app.findCollectionByNameOrId('users')
-    if (!col.fields.getByName('meta_campaign_phone')) {
-      col.fields.add(new TextField({ name: 'meta_campaign_phone' }))
-    }
-    app.save(col)
-  },
-  (app) => {
-    const col = app.findCollectionByNameOrId('users')
-    if (col.fields.getByName('meta_campaign_phone')) {
-      col.fields.removeByName('meta_campaign_phone')
-    }
-    app.save(col)
-  },
+  (app) => {},
+  (app) => {},
 )

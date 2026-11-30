@@ -1,28 +1,5 @@
+// NEUTRALIZADA 30/11/2026 — reentrava na fila a cada deploy, estourando o apply. Produção já no estado desejado. NÃO REVERTER.
 migrate(
-  (app) => {
-    const collections = ['_pb_users_auth_', 'cadences']
-    for (const name of collections) {
-      try {
-        const col = app.findCollectionByNameOrId(name)
-        const field = col.fields.getByName('ai_instructions')
-        if (field) {
-          field.max = 100000
-          app.save(col)
-        }
-      } catch (_) {}
-    }
-  },
-  (app) => {
-    const collections = ['_pb_users_auth_', 'cadences']
-    for (const name of collections) {
-      try {
-        const col = app.findCollectionByNameOrId(name)
-        const field = col.fields.getByName('ai_instructions')
-        if (field) {
-          field.max = 5000
-          app.save(col)
-        }
-      } catch (_) {}
-    }
-  },
+  (app) => {},
+  (app) => {},
 )

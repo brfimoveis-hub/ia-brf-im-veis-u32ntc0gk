@@ -1,18 +1,16 @@
-// ============================================================================
-// 0016_seed_restoration_customers — NEUTRALIZADA (28/11/2026)
+// 0016_seed_restoration_customers.js — NEUTRALIZADA em 30/11/2026
 //
-// O corpo original inseria contatos de demonstração ("Mauro Silva" com
-// mauro@example.com, "Ana Costa") na coleção `customers` da base real.
-// Risco: contatos fictícios entram na régua de cadência e o sistema passa a
-// tentar disparar para eles. PENDING nesta instância.
+// PERIGOSA SE REATIVADA: inseria contatos de teste na base real
+// (ex.: "Mauro Silva" / mauro@example.com).
 //
-// Agora: no-op.
-// ============================================================================
+// MOTIVO DA NEUTRALIZAÇÃO: este arquivo estava reentrando na fila a cada
+// deploy com número novo; os 84 arquivos da faixa 0001-0063 têm esse
+// problema. A fila enchia, o apply estourava o limite de ~2 minutos e NADA era
+// aplicado — o Skip recusava implantar hooks novos e as correções ficavam
+// paradas.
+//
+// NÃO REVERTER.
 migrate(
-  (app) => {
-    console.log('[MIGRATION_0016] neutralizada: nenhum contato fictício inserido.')
-  },
-  (app) => {
-    // no-op
-  },
+  (app) => {},
+  (app) => {},
 )

@@ -1,20 +1,5 @@
+// NEUTRALIZADA 30/11/2026 — reentrava na fila a cada deploy, estourando o apply. Produção já no estado desejado. NÃO REVERTER.
 migrate(
-  (app) => {
-    const users = app.findCollectionByNameOrId('users')
-    const field = users.fields.getByName('ai_instructions')
-
-    if (field) {
-      field.max = 100000
-      app.save(users)
-    }
-  },
-  (app) => {
-    const users = app.findCollectionByNameOrId('users')
-    const field = users.fields.getByName('ai_instructions')
-
-    if (field) {
-      field.max = 5000
-      app.save(users)
-    }
-  },
+  (app) => {},
+  (app) => {},
 )

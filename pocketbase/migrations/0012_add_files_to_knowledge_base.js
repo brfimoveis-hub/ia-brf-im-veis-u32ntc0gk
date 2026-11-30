@@ -1,26 +1,10 @@
+// 0012_add_files_to_knowledge_base.js — NEUTRALIZADA em 30/11/2026
+// Dependia de `knowledge_base`, coleção que não existe em produção (a base real
+// é `ai_knowledge_files`, 266 documentos). Nenhum hook a referencia.
+// Também reentrava na fila a cada deploy com número novo, travando o apply.
+// A produção já está no estado desejado (verificado em 30/11/2026).
+// NÃO REVERTER.
 migrate(
-  (app) => {
-    const col = app.findCollectionByNameOrId('knowledge_base')
-    if (!col.fields.getByName('attachments')) {
-      col.fields.add(
-        new FileField({
-          name: 'attachments',
-          maxSelect: 10,
-          maxSize: 10485760,
-          mimeTypes: [
-            'application/pdf',
-            'text/plain',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'application/msword',
-          ],
-        }),
-      )
-    }
-    app.save(col)
-  },
-  (app) => {
-    const col = app.findCollectionByNameOrId('knowledge_base')
-    col.fields.removeByName('attachments')
-    app.save(col)
-  },
+  (app) => {},
+  (app) => {},
 )

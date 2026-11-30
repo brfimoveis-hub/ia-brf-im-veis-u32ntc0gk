@@ -1,24 +1,8 @@
+// 0021_update_cadences.js — NEUTRALIZADA em 30/11/2026
+// Reentrava na fila a cada deploy com número novo, fazendo o apply estourar o
+// limite de ~2 min — o Skip então recusava implantar hooks novos.
+// A produção já está no estado desejado. NÃO REVERTER.
 migrate(
-  (app) => {
-    const col = app.findCollectionByNameOrId('cadences')
-    if (!col.fields.getByName('order')) {
-      col.fields.add(new NumberField({ name: 'order', min: 0 }))
-    }
-    if (!col.fields.getByName('user_id')) {
-      col.fields.add(
-        new RelationField({ name: 'user_id', collectionId: '_pb_users_auth_', maxSelect: 1 }),
-      )
-    }
-    app.save(col)
-  },
-  (app) => {
-    const col = app.findCollectionByNameOrId('cadences')
-    if (col.fields.getByName('order')) {
-      col.fields.removeByName('order')
-    }
-    if (col.fields.getByName('user_id')) {
-      col.fields.removeByName('user_id')
-    }
-    app.save(col)
-  },
+  (app) => {},
+  (app) => {},
 )

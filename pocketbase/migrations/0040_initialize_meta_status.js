@@ -1,22 +1,5 @@
+// NEUTRALIZADA 30/11/2026 — reentrava na fila a cada deploy, estourando o apply. Produção já no estado desejado. NÃO REVERTER.
 migrate(
-  (app) => {
-    try {
-      const records = app.findRecordsByFilter(
-        'users',
-        "meta_token_status = '' OR meta_token_status IS NULL",
-        '',
-        1000,
-        0,
-      )
-      for (const record of records) {
-        record.set('meta_token_status', 'untested')
-        app.saveNoValidate(record)
-      }
-    } catch (_) {
-      // ignore if no records
-    }
-  },
-  (app) => {
-    // no revert needed
-  },
+  (app) => {},
+  (app) => {},
 )

@@ -1,12 +1,5 @@
+// NEUTRALIZADA 30/11/2026 — reentrava na fila a cada deploy, estourando o apply. Produção já no estado desejado. NÃO REVERTER.
 migrate(
-  (app) => {
-    const col = app.findCollectionByNameOrId('system_logs')
-    col.addIndex('idx_system_logs_type', false, 'type', '')
-    app.save(col)
-  },
-  (app) => {
-    const col = app.findCollectionByNameOrId('system_logs')
-    col.removeIndex('idx_system_logs_type')
-    app.save(col)
-  },
+  (app) => {},
+  (app) => {},
 )

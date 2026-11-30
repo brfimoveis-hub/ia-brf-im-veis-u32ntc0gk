@@ -1,28 +1,12 @@
+// 0010_update_users_ai_instructions.js — NEUTRALIZADA em 30/11/2026
+// Estava reentrando na fila de migrations a cada deploy com número novo,
+// enquanto o registro já aplicado nunca é reconhecido como o mesmo. Os 84
+// arquivos da faixa 0001-0063 têm esse problema: a fila enchia, o apply
+// estourava o limite de ~2 minutos e NADA era aplicado — o Skip recusava
+// implantar hooks novos e as correções da Bia ficavam paradas.
+// A produção já contém o que este arquivo produziria (verificado em 30/11/2026).
+// NÃO REVERTER.
 migrate(
-  (app) => {
-    const usersCol = app.findCollectionByNameOrId('_pb_users_auth_')
-    if (usersCol) {
-      const aiField = usersCol.fields.getByName('ai_instructions')
-      if (aiField) {
-        aiField.max = 300000
-      } else {
-        usersCol.fields.add(new TextField({ name: 'ai_instructions', max: 300000 }))
-      }
-      app.save(usersCol)
-    }
-
-    const cadencesCol = app.findCollectionByNameOrId('cadences')
-    if (cadencesCol) {
-      const aiField = cadencesCol.fields.getByName('ai_instructions')
-      if (aiField) {
-        aiField.max = 300000
-      } else {
-        cadencesCol.fields.add(new TextField({ name: 'ai_instructions', max: 300000 }))
-      }
-      app.save(cadencesCol)
-    }
-  },
-  (app) => {
-    // Revert logic is omitted as increasing constraints generally shouldn't be reverted destructively
-  },
+  (app) => {},
+  (app) => {},
 )

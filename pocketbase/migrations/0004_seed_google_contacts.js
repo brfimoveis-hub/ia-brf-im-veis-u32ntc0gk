@@ -1,21 +1,16 @@
-// ============================================================================
-// 0004_seed_google_contacts — NEUTRALIZADA (28/11/2026)
+// 0004_seed_google_contacts.js — NEUTRALIZADA em 30/11/2026
 //
-// O corpo original inseria contatos da agenda pessoal do dono como LEADS no
-// CRM real: "(Allure 625) Marcus" (+55 48 99953-5711) e "(Malu) Maria Luiza
-// (Facul)" (999309855), com tags de myContacts.
+// PERIGOSA SE REATIVADA: inseria contatos da agenda pessoal do dono como
+// leads do CRM ("(Allure 625) Marcus", "(Malu) Maria"), sujando a base.
 //
-// Risco real: são contatos pessoais, não leads de imóvel. Entrando na base,
-// a régua de cadência passa a mandá-los para a retomada de imóveis. PENDING
-// nesta instância.
+// MOTIVO DA NEUTRALIZAÇÃO: este arquivo estava reentrando na fila a cada
+// deploy com número novo; os 84 arquivos da faixa 0001-0063 têm esse
+// problema. A fila enchia, o apply estourava o limite de ~2 minutos e NADA era
+// aplicado — o Skip recusava implantar hooks novos e as correções ficavam
+// paradas.
 //
-// Agora: no-op.
-// ============================================================================
+// NÃO REVERTER: reintroduz o bloqueio de deploy E o dado falso.
 migrate(
-  (app) => {
-    console.log('[MIGRATION_0004] neutralizada: nenhum contato pessoal inserido como lead.')
-  },
-  (app) => {
-    // no-op
-  },
+  (app) => {},
+  (app) => {},
 )

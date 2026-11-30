@@ -1,92 +1,27 @@
 // ============================================================================
-// 0001_create_customers — IDEMPOTENTE (corrigido 28/11/2026)
+// 0001_create_customers — NEUTRALIZADA em 30/11/2026 (era idempotente)
 //
-// Antes esta migration fazia `new Collection({name:'customers'})` e
-// `app.save()`. Como a coleção `customers` já existe nesta instância, o save
-// falhava com "Collection name must be unique (case insensitive)" em TODA
-// aplicação. Isso mantinha `qa.integrations` vermelho e mascarava erros reais
-// (foi por isso que várias falhas de hook demoraram a aparecer).
+// POR QUE NEUTRALIZAR:
+// Este arquivo estava reentrando na fila de migrations a cada deploy com um
+// número novo (1763000015, 1763000028, ...), enquanto o registro já aplicado
+// (3558621335 "0001_create_customers") nunca é reconhecido como o mesmo.
+// O mesmo vale para os 83 arquivos da faixa 0001-0063. Resultado: a fila enchia,
+// o apply tentava rodar 92 migrations dentro de uma transação com limite de
+// ~2 minutos, estourava o tempo, NADA era aplicado e o Skip recusava implantar
+// hooks novos ("Hooks not deployed: the instance is still applying migrations").
+// Foi assim que a correção da transcrição de áudio ficou 4 dias sem chegar em
+// produção.
 //
-// Agora: se a coleção existe, apenas garante que os campos esperados existam,
-// sem recriar nem apagar nada. Em banco novo, cria como antes.
+// Segurança: a base de produção já tem tudo o que estas migrations produziriam
+// (verificado coleção por coleção em 30/11/2026). Elas não criam nada novo.
+//
+// NÃO REVERTER: reintroduz o bloqueio de deploy.
 // ============================================================================
 migrate(
   (app) => {
-    let collection = null
-    try {
-      collection = app.findCollectionByNameOrId('customers')
-    } catch (_) {
-      collection = null
-    }
-
-    if (collection) {
-      // Já existe: só completa campos ausentes (idempotente, sem recriar).
-      const desejados = [
-        { name: 'name', type: 'text' },
-        { name: 'email', type: 'email' },
-        { name: 'phone', type: 'text' },
-        { name: 'status', type: 'text' },
-        { name: 'notes', type: 'text' },
-        { name: 'tags', type: 'json' },
-      ]
-      let alterou = false
-      for (let i = 0; i < desejados.length; i++) {
-        const d = desejados[i]
-        let tem = false
-        try {
-          tem = !!collection.fields.getByName(d.name)
-        } catch (_) {
-          tem = false
-        }
-        if (!tem) {
-          try {
-            if (d.type === 'json') collection.fields.add(new JSONField({ name: d.name }))
-            else if (d.type === 'email') collection.fields.add(new EmailField({ name: d.name }))
-            else collection.fields.add(new TextField({ name: d.name }))
-            alterou = true
-          } catch (_) {}
-        }
-      }
-      if (alterou) app.save(collection)
-      return
-    }
-
-    const nova = new Collection({
-      name: 'customers',
-      type: 'base',
-      listRule: "@request.auth.id != '' && user_id = @request.auth.id",
-      viewRule: "@request.auth.id != '' && user_id = @request.auth.id",
-      createRule: "@request.auth.id != ''",
-      updateRule: "@request.auth.id != '' && user_id = @request.auth.id",
-      deleteRule: "@request.auth.id != '' && user_id = @request.auth.id",
-      fields: [
-        {
-          name: 'user_id',
-          type: 'relation',
-          required: true,
-          collectionId: '_pb_users_auth_',
-          cascadeDelete: true,
-          maxSelect: 1,
-        },
-        { name: 'name', type: 'text', required: true },
-        { name: 'email', type: 'email' },
-        { name: 'phone', type: 'text' },
-        { name: 'status', type: 'text', required: true },
-        { name: 'notes', type: 'text' },
-        { name: 'tags', type: 'json' },
-        { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
-        { name: 'updated', type: 'autodate', onCreate: true, onUpdate: true },
-      ],
-      indexes: [
-        'CREATE INDEX idx_customers_user_id ON customers (user_id)',
-        'CREATE INDEX idx_customers_status ON customers (status)',
-      ],
-    })
-    app.save(nova)
+    // neutralizada — a coleção `customers` já existe e está completa em produção.
   },
   (app) => {
-    // Down: não apaga a coleção de dados reais — apenas não faz nada.
-    // Apagar `customers` destruiria a base de leads; a reversão fica no-op
-    // deliberadamente.
+    // rollback: nada a reverter.
   },
 )

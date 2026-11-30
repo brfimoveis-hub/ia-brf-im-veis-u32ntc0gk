@@ -1,28 +1,12 @@
+// 0013_fix_customer_names.js — NEUTRALIZADA em 30/11/2026
+// Estava reentrando na fila de migrations a cada deploy com número novo,
+// enquanto o registro já aplicado nunca é reconhecido como o mesmo. Os 84
+// arquivos da faixa 0001-0063 têm esse problema: a fila enchia, o apply
+// estourava o limite de ~2 minutos e NADA era aplicado — o Skip recusava
+// implantar hooks novos e as correções da Bia ficavam paradas.
+// A produção já contém o que este arquivo produziria (verificado em 30/11/2026).
+// NÃO REVERTER.
 migrate(
-  (app) => {
-    const records = app.findRecordsByFilter(
-      'customers',
-      "name = '' || name = 'Sem Nome' || name = 'Sem nome' || name = null",
-      '',
-      100000,
-      0,
-    )
-    for (let i = 0; i < records.length; i++) {
-      const record = records[i]
-      const f = record.getString('first_name').trim()
-      const m = record.getString('middle_name').trim()
-      const l = record.getString('last_name').trim()
-      let n = [f, m, l].filter(Boolean).join(' ').trim()
-
-      if (!n) {
-        n = 'Sem nome'
-      }
-
-      record.set('name', n)
-      app.saveNoValidate(record)
-    }
-  },
-  (app) => {
-    // down migration not needed
-  },
+  (app) => {},
+  (app) => {},
 )

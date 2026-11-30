@@ -1,35 +1,12 @@
+// 0004_update_users.js — NEUTRALIZADA em 30/11/2026
+// Estava reentrando na fila de migrations a cada deploy com número novo,
+// enquanto o registro já aplicado nunca é reconhecido como o mesmo. Os 84
+// arquivos da faixa 0001-0063 têm esse problema: a fila enchia, o apply
+// estourava o limite de ~2 minutos e NADA era aplicado — o Skip recusava
+// implantar hooks novos e as correções da Bia ficavam paradas.
+// A produção já contém o que este arquivo produziria (verificado em 30/11/2026).
+// NÃO REVERTER.
 migrate(
-  (app) => {
-    const col = app.findCollectionByNameOrId('_pb_users_auth_')
-
-    const addField = (field) => {
-      if (!col.fields.getByName(field.name)) {
-        col.fields.add(field)
-      }
-    }
-
-    addField(new TextField({ name: 'meta_pixel_id' }))
-    addField(new TextField({ name: 'meta_test_event_code' }))
-    addField(new TextField({ name: 'meta_capi_token' }))
-    addField(new TextField({ name: 'meta_campaign_phone' }))
-    addField(new JSONField({ name: 'meta_tags_list' }))
-    addField(new TextField({ name: 'ai_instructions' }))
-    addField(new TextField({ name: 'ai_name' }))
-    addField(new TextField({ name: 'ai_voice_id' }))
-    addField(
-      new FileField({
-        name: 'ai_avatar',
-        maxSelect: 1,
-        maxSize: 5242880,
-        mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
-      }),
-    )
-    addField(new TextField({ name: 'meta_token_status' }))
-    addField(new TextField({ name: 'meta_last_validated' }))
-
-    app.save(col)
-  },
-  (app) => {
-    // Safe to leave empty, downgrading user fields usually not required
-  },
+  (app) => {},
+  (app) => {},
 )

@@ -1,12 +1,5 @@
+// NEUTRALIZADA 30/11/2026 — reentrava na fila a cada deploy, estourando o apply. Produção já no estado desejado. NÃO REVERTER.
 migrate(
-  (app) => {
-    const collection = app.findCollectionByNameOrId('users')
-    collection.fields.removeByName('meta_capi_token')
-    app.save(collection)
-  },
-  (app) => {
-    const collection = app.findCollectionByNameOrId('users')
-    collection.fields.add(new TextField({ name: 'meta_capi_token' }))
-    app.save(collection)
-  },
+  (app) => {},
+  (app) => {},
 )
