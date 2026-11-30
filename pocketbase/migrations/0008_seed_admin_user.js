@@ -1,23 +1,7 @@
+// NEUTRALIZADA 30/11/2026 — reentrava na fila a cada deploy, estourando o apply
+// de ~2 min e bloqueando a implantação de hooks. Produção já no estado desejado.
+// NÃO REVERTER.
 migrate(
-  (app) => {
-    const users = app.findCollectionByNameOrId('_pb_users_auth_')
-
-    try {
-      app.findAuthRecordByEmail('_pb_users_auth_', 'brfimoveis@gmail.com')
-      return // already seeded
-    } catch (_) {}
-
-    const record = new Record(users)
-    record.setEmail('brfimoveis@gmail.com')
-    record.setPassword('Skip@Pass')
-    record.setVerified(true)
-    record.set('name', 'Admin BRF')
-    app.save(record)
-  },
-  (app) => {
-    try {
-      const record = app.findAuthRecordByEmail('_pb_users_auth_', 'brfimoveis@gmail.com')
-      app.delete(record)
-    } catch (_) {}
-  },
+  (app) => {},
+  (app) => {},
 )
