@@ -1,10 +1,16 @@
 // ============================================================
 // ANALISTA DA BIA — audita o atendimento REAL contra a doutrina v8
-// GET /backend/v1/bia/analista?limite=300&min_cli=1
-// Read-only. Nao altera nada.
-// Foco: conversas com DIALOGO REAL (cliente respondeu).
+// GET /backend/v1/bia/analista?k=CHAVE&limite=300&min_cli=1
+// PROTEGIDO: exige a chave abaixo (as rotas do backend sao publicas;
+// sem a chave o endpoint responde 403 — nao expoe conversa de cliente).
+// Read-only: nao altera nada.
 // ============================================================
 routerAdd('GET', '/backend/v1/bia/analista', (e) => {
+  var CHAVE = 'brf-analista-2026'
+  if (String(e.request.url.query().get('k') || '') !== CHAVE) {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+
   var limite = parseInt(e.request.url.query().get('limite') || '300', 10)
   if (isNaN(limite) || limite < 10) limite = 300
   if (limite > 600) limite = 600
@@ -13,6 +19,7 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
 
   var out = {
     gerado_em: new Date().toISOString(),
+    doutrina: 'v8 MAESTRO',
     mensagens_lidas: 0,
     conversas_com_dialogo: 0,
     nota_geral: 0,
@@ -48,6 +55,7 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
     link: /brfimoveis\.com\.br|https?:\/\//i,
     preco: /R\$\s*[\d.]{3,}/i,
     tabelaDado: /(entrada|parcela|refor[cç]o|financiad|sinal|ato)\b/i,
+    credito: /9902[\s-]?0349|99020/i,
   }
 
   function words(s) {
@@ -87,8 +95,8 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
     tabela_pedida: 0,
     tabela_so_link: 0,
     tabela_ok: 0,
-    creditoff: 0,
-    avancou_estagio: 0,
+    passou_credito: 0,
+    boas: 0,
   }
 
   for (var c = 0; c < ordem.length; c++) {
@@ -96,7 +104,6 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
     var lista = porCliente[cid2].slice().sort(function (a, b) {
       return String(a.getString('created')).localeCompare(String(b.getString('created')))
     })
-
     var der = lista.filter(function (m) {
       var s = m.getString('sender')
       return s === 'customer' || s === 'user' || s === 'lead'
@@ -119,14 +126,12 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
     var pts = 100,
       ach = []
 
-    // 1) link na PRIMEIRA resposta dela
     if (E.link.test(String(dela[0].getString('content') || ''))) {
       S.link_primeira++
       pts -= 25
       ach.push('link na 1a resposta')
     }
 
-    // 2) link ANTES de investigar (a falha central)
     var idxInv = -1,
       idxLink = -1
     for (var q = 0; q < dela.length; q++) {
@@ -137,7 +142,7 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
     if (idxLink !== -1 && (idxInv === -1 || idxLink < idxInv)) {
       S.link_antes_investigar++
       pts -= 25
-      ach.push('mandou link antes de investigar')
+      ach.push('link antes de investigar')
     }
     if (idxInv === -1) {
       S.sem_investigar++
@@ -145,7 +150,6 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
       ach.push('nunca investigou')
     }
 
-    // 3) perguntas demais
     var exc = 0
     for (var w = 0; w < dela.length; w++) {
       var nq = (String(dela[w].getString('content') || '').match(/\?/g) || []).length
@@ -157,7 +161,6 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
       ach.push(exc + ' msg c/ perguntas demais')
     }
 
-    // 4) repeticao
     var rep = 0
     for (var r = 1; r < dela.length; r++) {
       var a1 = words(dela[r - 1].getString('content')),
@@ -170,13 +173,13 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
       ach.push(rep + ' resposta repetida')
     }
 
-    // 5) tabela
     var pediu = false
-    for (var t = 0; t < der.length; t++)
+    for (var t = 0; t < der.length; t++) {
       if (E.pedeTabela.test(String(der[t].getString('content') || ''))) {
         pediu = true
         break
       }
+    }
     if (pediu) {
       S.tabela_pedida++
       var deuDado = false
@@ -191,47 +194,28 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
       else {
         S.tabela_so_link++
         pts -= 15
-        ach.push('pediu tabela, recebeu so valor/link')
+        ach.push('pediu tabela, recebeu so link/valor')
       }
     }
 
-    // 6) credito
-    var falouCredito = false
-    for (var y2 = 0; y2 < der.length; y2++) {
-      if (
-        /an[aá]lise\s+de\s+cr[eé]dito|cr[eé]dito\s+aprovado|financiamento\s+aprovado/i.test(
-          String(der[y2].getString('content') || ''),
-        )
-      ) {
-        falouCredito = true
+    for (var y = 0; y < dela.length; y++) {
+      if (E.credito.test(String(dela[y].getString('content') || ''))) {
+        S.passou_credito++
         break
       }
     }
-    if (falouCredito) {
-      var passouContato = false
-      for (var y3 = 0; y3 < dela.length; y3++) {
-        if (/9902[\s-]?0349|99020[\s-]?349/i.test(String(dela[y3].getString('content') || ''))) {
-          passouContato = true
-          break
-        }
-      }
-      if (passouContato) S.creditoff++
-      else {
-        ach.push('cliente falou de credito, Bia nao passou a correspondente')
-      }
-    }
 
-    if (pts >= 75) S.avancou_estagio++
+    if (pts >= 75) S.boas++
     if (pts < 0) pts = 0
     S.somaNota += pts
 
-    if (pts < 70 && out.piores.length < 15) {
+    if (pts < 70 && out.piores.length < 12) {
       var am = []
-      for (var m2 = 0; m2 < lista.length && m2 < 10; m2++) {
+      for (var m2 = 0; m2 < lista.length && m2 < 8; m2++) {
         am.push(
           lista[m2].getString('sender') +
             ': ' +
-            String(lista[m2].getString('content') || '').substring(0, 160),
+            String(lista[m2].getString('content') || '').substring(0, 150),
         )
       }
       out.piores.push({ cliente: nome, estagio: estagio, nota: pts, achados: ach, trecho: am })
@@ -251,8 +235,8 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
     pediu_tabela: S.tabela_pedida,
     tabela_so_link: S.tabela_so_link,
     tabela_completa_ok: S.tabela_ok,
-    passou_contato_credito: S.creditoff,
-    conversas_boas_70mais: S.avancou_estagio,
+    passou_contato_credito: S.passou_credito,
+    conversas_boas: S.boas,
   }
 
   return e.json(200, out)
