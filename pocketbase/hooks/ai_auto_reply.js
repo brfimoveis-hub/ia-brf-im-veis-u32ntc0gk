@@ -68,6 +68,21 @@ onRecordAfterCreateSuccess(function (e) {
           const fbtraceId = errObj.fbtrace_id || 'none'
           const isTransient = errObj.is_transient !== undefined ? errObj.is_transient : 'none'
 
+          const _reparoMetaHttp = ''
+          /* === INICIO DO BLOCO NEUTRALIZADO (reparo 01/12/2026) ===
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
           console.warn(
             `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
           )
@@ -75,6 +90,66 @@ onRecordAfterCreateSuccess(function (e) {
             `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
           )
           console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+          === fim do bloco neutralizado === */
           if (errTitle !== 'none' || errUserMsg !== 'none') {
             console.warn(`[AI_REPLY] Meta User Message: title="${errTitle}" msg="${errUserMsg}"`)
           }
@@ -1259,7 +1334,6 @@ onRecordAfterCreateSuccess(function (e) {
             /Com certeza,\s*vou te passar os valores agora mesmo[.\s]*Apenas para eu te enviar a unidade com o melhor custo[\u2010-\u2015\-]benefício para o seu perfil,?\s*o que é mais importante para você além do valor\??/gi,
             (trecho) => {
               if (/n[aã]o\s+(?:mande|enviar|envie)\s+(?:o\s+)?link/i.test(txt)) return ''
-              return 'Apresente o imóvel em conversa consultiva, com o valor real do catálogo e sem despejar link.'
             },
           )
 =======
