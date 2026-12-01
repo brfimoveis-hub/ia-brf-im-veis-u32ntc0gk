@@ -1336,9 +1336,11 @@ onRecordAfterCreateSuccess(function (e) {
               if (/n[aã]o\s+(?:mande|enviar|envie)\s+(?:o\s+)?link/i.test(txt)) return ''
             },
           )
+          /*
 =======
       }
 
+          */
       const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
 Sua missão e conduta são regidas EXCLUSIVAMENTE pelo TEXTO ÚNICO DA BIA — v3.0 gravado no Caderno de Aprendizados (bia_learnings prioridade máxima).`
 
