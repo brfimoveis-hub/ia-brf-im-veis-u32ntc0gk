@@ -966,6 +966,51 @@ function handleMetaWhatsAppWebhookPost(e) {
           var phone = (msg.from || '').replace(/\D/g, '')
           if (!phone) continue
 
+          // ================================================================
+          // TRAVA ANTI-DUPLICIDADE POR ID DA META (corrigido 01/12/2026)
+          //
+          // PROBLEMA MEDIDO: a Meta reentrega o mesmo webhook quando a
+          // resposta demora (o handler de áudio chega a levar 40s+ baixando
+          // mídia). Nos logs de hoje havia 2 POSTs no MESMO segundo e o
+          // cliente recebeu a resposta DUAS VEZES (caso visto às 09:04).
+          //
+          // A dedup que existia (mesmo telefone + mesmo texto em menos de
+          // 2 minutos) não cobre isso: cada entrega é um handler
+          // independente e as duas podem não se ver a tempo.
+          //
+          // Agora usamos o id da mensagem da Meta (msg.id, o wamid), que é
+          // ÚNICO por mensagem. A primeira entrega cria um system_log com
+          // o tipo `wa_msg_seen`; a segunda encontra e desiste antes de
+          // gravar conversa (e antes de o motor disparar).
+          // ================================================================
+          var waMsgId = String(msg.id || '')
+          if (waMsgId) {
+            try {
+              var jaVista = $app.findRecordsByFilter(
+                'system_logs',
+                "type = 'wa_msg_seen' && details ~ {:wid}",
+                '-created',
+                1,
+                0,
+                { wid: waMsgId },
+              )
+              if (jaVista && jaVista.length > 0) {
+                console.log('[WA_DEDUP] Mensagem já processada, ignorando reentrega: ' + waMsgId)
+                continue
+              }
+              // Marca imediatamente (antes de qualquer trabalho pesado)
+              var dedupCol = $app.findCollectionByNameOrId('system_logs')
+              var dedupRec = new Record(dedupCol)
+              dedupRec.set('user_id', (user && user.id) || '')
+              dedupRec.set('type', 'wa_msg_seen')
+              dedupRec.set('message', 'Mensagem do WhatsApp recebida (controle de duplicidade)')
+              dedupRec.set('details', JSON.stringify({ wamid: waMsgId, phone: phone }))
+              $app.saveNoValidate(dedupRec)
+            } catch (dedupErr) {
+              console.warn('[WA_DEDUP] Falha na trava (segue o fluxo): ' + String(dedupErr))
+            }
+          }
+
           var content = ''
           if (msg.type === 'text' && msg.text && msg.text.body) {
             content = msg.text.body
@@ -2143,20 +2188,51 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
           var phone = (msg.from || '').replace(/\D/g, '')
           if (!phone) continue
 
+          // TRAVA ANTI-DUPLICIDADE POR ID DA META (bloco 2) — ver bloco 1
+          var waMsgIdSecond = String(msg.id || '')
+          if (waMsgIdSecond) {
+            try {
+              var jaVistaSecond = $app.findRecordsByFilter(
+                'system_logs',
+                "type = 'wa_msg_seen' && details ~ {:wid}",
+                '-created',
+                1,
+                0,
+                { wid: waMsgIdSecond },
+              )
+              if (jaVistaSecond && jaVistaSecond.length > 0) {
+                console.log('[WA_DEDUP] 2 Mensagem já processada: ' + waMsgIdSecond)
+                continue
+              }
+              var dedupColSecond = $app.findCollectionByNameOrId('system_logs')
+              var dedupRecSecond = new Record(dedupColSecond)
+              dedupRecSecond.set('user_id', (user && user.id) || '')
+              dedupRecSecond.set('type', 'wa_msg_seen')
+              dedupRecSecond.set(
+                'message',
+                'Mensagem do WhatsApp recebida (controle de duplicidade)',
+              )
+              dedupRecSecond.set('details', JSON.stringify({ wamid: waMsgIdSecond, phone: phone }))
+              $app.saveNoValidate(dedupRecSecond)
+            } catch (dedupErr2) {
+              console.warn('[WA_DEDUP] 2 Falha na trava: ' + String(dedupErr2))
+            }
+          }
+
           var content = ''
           if (msg.type === 'text' && msg.text && msg.text.body) {
             content = msg.text.body
           } else if (msg.type === 'audio' || msg.type === 'voice') {
             content = '[Áudio Recebido]'
             try {
-              var mediaIdSecond = (msg.audio && msg.audio.id) || (msg.voice && msg.voice.id) || ''
-              var waUserTokenSecond =
+              var mediaId = (msg.audio && msg.audio.id) || (msg.voice && msg.voice.id) || ''
+              var waUserToken =
                 (user && user.getString('meta_whatsapp_access_token')) ||
                 (user && user.getString('meta_page_access_token')) ||
                 ''
-              if (!waUserTokenSecond) {
+              if (!waUserToken) {
                 try {
-                  var tokenUsersSecond = $app.findRecordsByFilter(
+                  var tokenUsers = $app.findRecordsByFilter(
                     'users',
                     "meta_whatsapp_access_token != ''",
                     '-created',
