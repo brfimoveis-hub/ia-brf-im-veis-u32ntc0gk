@@ -2121,7 +2121,11 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
       "next_follow_up_at != '' && next_follow_up_at <= '" +
         nowIso +
         "' && tags !~ 'telefone_invalido' && tags !~ 'erro_numero_whatsapp' && (persistence_status = 'ativo' || persistence_status = 'aguardando_momento' || persistence_status = '') && is_blocked = false",
-      'next_follow_up_at',
+      // CORRECAO 01/12/2026: era ascendente ('next_follow_up_at'), o que servia
+      // PRIMEIRO o agendamento mais ANTIGO. Com 25 clientes vencidos ha mais de
+      // 30 dias, eles eram atendidos antes de qualquer busca recente e recebiam
+      // um D+14 sobre conversa de um mes atras. Agora: mais recente primeiro.
+      '-next_follow_up_at',
       50,
       0,
     )
@@ -2144,6 +2148,40 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
 
       var sCust = scheduledCustomers[sIdx]
       var sCustId = sCust.id
+
+      // ==========================================================
+      // CORRECAO 01/12/2026 — TETO DE IDADE DA FILA
+      // Agendamento vencido ha mais de REGUA_MAX_IDADE_HORAS nao dispara:
+      // e trazido para agora, sem envio. Motivo medido: 227 vencidos, 25 deles
+      // com mais de 30 dias. Mensagem fora de contexto nao gera resposta e
+      // queima a qualidade do numero com a Meta.
+      // Ajustavel por app_controls.regua_max_idade_horas (is_active = horas).
+      // ==========================================================
+      var reguaMaxIdadeHoras = 168
+      try {
+        var ctrlIdade = app.findFirstRecordByFilter('app_controls', "key = 'regua_max_idade_horas'")
+        if (ctrlIdade) {
+          var vIdadeHoras = ctrlIdade.getInt('is_active')
+          if (vIdadeHoras > 0) reguaMaxIdadeHoras = vIdadeHoras
+        }
+      } catch (_) {}
+
+      try {
+        var agendadoIso = String(sCust.getString('next_follow_up_at') || '')
+        var agendadoMs = new Date(agendadoIso).getTime()
+        if (!isNaN(agendadoMs) && nowMsGlobal - agendadoMs > reguaMaxIdadeHoras * 3600 * 1000) {
+          sCust.set('next_follow_up_at', new Date(nowMsGlobal).toISOString())
+          app.saveNoValidate(sCust)
+          console.log(
+            '[BIA_PERSISTENCE] Agendamento vencido ha mais de ' +
+              reguaMaxIdadeHoras +
+              'h — reagendado sem envio (cliente ' +
+              sCustId +
+              ').',
+          )
+          continue
+        }
+      } catch (_) {}
 
       // REGRA DO MAURO: Isolamento de campanha Vistage
       // 1) Se este cliente for lead de campanha (source='landing_vistage' ou tags de campanha),
