@@ -1,27 +1,23 @@
 // ============================================================
-// ANALISTA DA BIA — audita o atendimento REAL contra a doutrina
-// GET /backend/v1/bia/analista?limite=60
-// Read-only. Nao altera nada. Mede:
-//   1) link no primeiro contato (proibido)
-//   2) investigou antes de oferecer? (objetivo/tipo/dorm/regiao/valor)
-//   3) quantas perguntas por mensagem
-//   4) repeticao / mensagens quase iguais
-//   5) avanco de estagio
-//   6) resposta a pedido de tabela
+// ANALISTA DA BIA — audita o atendimento REAL contra a doutrina v8
+// GET /backend/v1/bia/analista?limite=300&min_cli=1
+// Read-only. Nao altera nada.
+// Foco: conversas com DIALOGO REAL (cliente respondeu).
 // ============================================================
 routerAdd('GET', '/backend/v1/bia/analista', (e) => {
-  var limite = parseInt(e.request.url.query().get('limite') || '80', 10)
-  if (isNaN(limite) || limite < 10) limite = 80
-  if (limite > 300) limite = 300
+  var limite = parseInt(e.request.url.query().get('limite') || '300', 10)
+  if (isNaN(limite) || limite < 10) limite = 300
+  if (limite > 600) limite = 600
+  var minCli = parseInt(e.request.url.query().get('min_cli') || '1', 10)
+  if (isNaN(minCli)) minCli = 1
 
   var out = {
     gerado_em: new Date().toISOString(),
-    conversas_analisadas: 0,
     mensagens_lidas: 0,
+    conversas_com_dialogo: 0,
     nota_geral: 0,
     resumo: {},
-    falhas: [],
-    conversas: [],
+    piores: [],
   }
 
   var msgs = []
@@ -32,9 +28,8 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
   }
   out.mensagens_lidas = msgs.length
 
-  // agrupar por cliente
-  var porCliente = {}
-  var ordem = []
+  var porCliente = {},
+    ordem = []
   for (var i = 0; i < msgs.length; i++) {
     var cid = msgs[i].getString('customer_id')
     if (!cid) continue
@@ -45,29 +40,17 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
     porCliente[cid].push(msgs[i])
   }
 
-  // acumuladores
-  var tot = {
-    link_primeiro: 0,
-    investigou_antes: 0,
-    nao_investigou: 0,
-    excesso_perguntas: 0,
-    repeticao: 0,
-    tabela_ok: 0,
-    tabela_ruim: 0,
-    avancou: 0,
-    total_conversas: 0,
+  var E = {
+    investigou:
+      /\b(morar|investir|investimento|financiar|financiamento|entrada|analise\s+de\s+cr[eé]dito|j[aá]\s+fez|quanto\s+pretende|quantas?\s+pessoas|dormit[oó]rio|quantos?\s+quartos|casa\s+ou|apartamento\s+ou|qual\s+bairro|que\s+bairro|regi[aã]o|prazo|urg[eê]ncia|n[aã]o\s+pode\s+faltar|varanda|churrasqueira|vaga|pet)\s*\?/i,
+    pedeTabela:
+      /\b(tabela|valores?\s+por\s+unidade|parcelas?|fluxo\s+de\s+pagamento|condi[cç][oõ]es\s+de\s+pagamento|me\s+passa\s+os\s+valores)\b/i,
+    link: /brfimoveis\.com\.br|https?:\/\//i,
+    preco: /R\$\s*[\d.]{3,}/i,
+    tabelaDado: /(entrada|parcela|refor[cç]o|financiad|sinal|ato)\b/i,
   }
 
-  // palavras que indicam investigacao (pergunta de qualificacao)
-  var investigouRe =
-    /\b(morar|investir|investimento|financiar|financiamento|entrada|quantas?\s+pessoas|dormit[oó]rio|quantos?\s+quartos|casa\s+ou|apartamento\s+ou|bairro|regi[aã]o|perto\s+de|prazo|analise\s+de\s+cr[eé]dito|j[aá]\s+fez|quanto\s+pretende|quanto\s+voc[eê]\s+quer|or[cç]amento|n[aã]o\s+pode\s+faltar|varanda|vaga)\b/i
-
-  // pedido de tabela
-  var pedeTabelaRe =
-    /\b(tabela|valores\s+por\s+unidade|parcelas?|entrada|condi[cç][oõ]es\s+de\s+pagamento|fluxo)\b/i
-
-  // similaridade simples por conjunto de palavras
-  function palavras(s) {
+  function words(s) {
     return String(s || '')
       .toLowerCase()
       .replace(/[^a-zà-ÿ0-9\s]/g, ' ')
@@ -76,41 +59,43 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
         return w.length > 3
       })
   }
-  function jaccard(a, b) {
+  function jac(a, b) {
     var sa = {},
       sb = {}
     for (var x = 0; x < a.length; x++) sa[a[x]] = 1
     for (var y = 0; y < b.length; y++) sb[b[y]] = 1
-    var inter = 0,
-      uni = 0
+    var in_,
+      un = 0
     for (var k in sa) {
-      uni++
-      if (sb[k]) inter++
+      un++
+      if (sb[k]) in_ = (in_ || 0) + 1
     }
     for (var k2 in sb) {
-      if (!sa[k2]) uni++
+      if (!sa[k2]) un++
     }
-    if (uni === 0) return 0
-    return inter / uni
+    return un === 0 ? 0 : (in_ || 0) / un
+  }
+
+  var S = {
+    n: 0,
+    somaNota: 0,
+    link_antes_investigar: 0,
+    link_primeira: 0,
+    sem_investigar: 0,
+    perguntas_demais: 0,
+    repeticao: 0,
+    tabela_pedida: 0,
+    tabela_so_link: 0,
+    tabela_ok: 0,
+    creditoff: 0,
+    avancou_estagio: 0,
   }
 
   for (var c = 0; c < ordem.length; c++) {
     var cid2 = ordem[c]
-    var lista = porCliente[cid2]
-    // ordem cronologica
-    lista.sort(function (a, b) {
+    var lista = porCliente[cid2].slice().sort(function (a, b) {
       return String(a.getString('created')).localeCompare(String(b.getString('created')))
     })
-
-    var nome = '',
-      telefone = '',
-      estagio = ''
-    try {
-      var cli = $app.findRecordById('customers', cid2)
-      nome = cli.getString('name') || ''
-      telefone = cli.getString('phone') || ''
-      estagio = cli.getString('status') || ''
-    } catch (_) {}
 
     var der = lista.filter(function (m) {
       var s = m.getString('sender')
@@ -119,155 +104,155 @@ routerAdd('GET', '/backend/v1/bia/analista', (e) => {
     var dela = lista.filter(function (m) {
       return m.getString('sender') === 'ai'
     })
-
     if (dela.length === 0) continue
+    if (der.length < minCli) continue
 
-    tot.total_conversas++
-    var achados = []
-    var pontos = 100
+    var nome = '',
+      estagio = ''
+    try {
+      var cli = $app.findRecordById('customers', cid2)
+      nome = cli.getString('name') || ''
+      estagio = cli.getString('status') || ''
+    } catch (_) {}
 
-    // --- 1) link no primeiro contato ---
-    var primeira = String(dela[0].getString('content') || '')
-    var temLinkPrimeiro = /brfimoveis\.com\.br|https?:\/\//i.test(primeira)
-    if (temLinkPrimeiro) {
-      tot.link_primeiro++
-      pontos -= 30
-      achados.push('LINK NA PRIMEIRA RESPOSTA')
+    S.n++
+    var pts = 100,
+      ach = []
+
+    // 1) link na PRIMEIRA resposta dela
+    if (E.link.test(String(dela[0].getString('content') || ''))) {
+      S.link_primeira++
+      pts -= 25
+      ach.push('link na 1a resposta')
     }
 
-    // --- 2) investigou antes de oferecer? ---
-    // acha o indice da primeira mensagem dela que menciona imovel/preco/link
-    var idxOferta = -1
-    for (var o = 0; o < dela.length; o++) {
-      var co = String(dela[o].getString('content') || '')
-      if (
-        /brfimoveis\.com\.br|R\$\s*[\d.]|apartamento|casa|lan[cç]amento|c[oó]digo\s+[A-Z]{2}\d/i.test(
-          co,
-        )
-      ) {
-        idxOferta = o
-        break
-      }
-    }
-    var investigouAntes = false
-    if (idxOferta > 0) {
-      for (var v = 0; v < idxOferta; v++) {
-        if (investigouRe.test(String(dela[v].getString('content') || ''))) {
-          investigouAntes = true
-          break
-        }
-      }
-    } else if (idxOferta === -1) {
-      // nunca ofereceu: se investigou em alguma mensagem, conta como ok
-      for (var v2 = 0; v2 < dela.length; v2++) {
-        if (investigouRe.test(String(dela[v2].getString('content') || ''))) {
-          investigouAntes = true
-          break
-        }
-      }
-    }
-    if (investigouAntes) tot.investigou_antes++
-    else if (temLinkPrimeiro || der.length > 0) {
-      tot.nao_investigou++
-      pontos -= 25
-      achados.push('OFERECEU SEM INVESTIGAR')
-    }
-
-    // --- 3) perguntas por mensagem ---
-    var excesso = 0
+    // 2) link ANTES de investigar (a falha central)
+    var idxInv = -1,
+      idxLink = -1
     for (var q = 0; q < dela.length; q++) {
       var cq = String(dela[q].getString('content') || '')
-      var nq = (cq.match(/\?/g) || []).length
-      if (nq > 2) excesso++
+      if (idxInv === -1 && E.investigou.test(cq)) idxInv = q
+      if (idxLink === -1 && E.link.test(cq)) idxLink = q
     }
-    if (excesso > 0) {
-      tot.excesso_perguntas++
-      pontos -= Math.min(15, excesso * 5)
-      achados.push(excesso + ' msg com perguntas demais')
+    if (idxLink !== -1 && (idxInv === -1 || idxLink < idxInv)) {
+      S.link_antes_investigar++
+      pts -= 25
+      ach.push('mandou link antes de investigar')
+    }
+    if (idxInv === -1) {
+      S.sem_investigar++
+      pts -= 20
+      ach.push('nunca investigou')
     }
 
-    // --- 4) repeticao (mensagens dela quase iguais) ---
-    var repet = 0
+    // 3) perguntas demais
+    var exc = 0
+    for (var w = 0; w < dela.length; w++) {
+      var nq = (String(dela[w].getString('content') || '').match(/\?/g) || []).length
+      if (nq > 2) exc++
+    }
+    if (exc) {
+      S.perguntas_demais++
+      pts -= Math.min(15, exc * 5)
+      ach.push(exc + ' msg c/ perguntas demais')
+    }
+
+    // 4) repeticao
+    var rep = 0
     for (var r = 1; r < dela.length; r++) {
-      var ant = palavras(dela[r - 1].getString('content'))
-      var atu = palavras(dela[r].getString('content'))
-      if (ant.length > 5 && atu.length > 5 && jaccard(ant, atu) > 0.65) repet++
+      var a1 = words(dela[r - 1].getString('content')),
+        a2 = words(dela[r].getString('content'))
+      if (a1.length > 5 && a2.length > 5 && jac(a1, a2) > 0.62) rep++
     }
-    if (repet > 0) {
-      tot.repeticao++
-      pontos -= Math.min(20, repet * 10)
-      achados.push(repet + ' resposta repetida')
+    if (rep) {
+      S.repeticao++
+      pts -= Math.min(20, rep * 10)
+      ach.push(rep + ' resposta repetida')
     }
 
-    // --- 5) pedido de tabela ---
-    var pediuTabela = false
-    for (var t = 0; t < der.length; t++) {
-      if (pedeTabelaRe.test(String(der[t].getString('content') || ''))) {
-        pediuTabela = true
+    // 5) tabela
+    var pediu = false
+    for (var t = 0; t < der.length; t++)
+      if (E.pedeTabela.test(String(der[t].getString('content') || ''))) {
+        pediu = true
+        break
+      }
+    if (pediu) {
+      S.tabela_pedida++
+      var deuDado = false
+      for (var t2 = 0; t2 < dela.length; t2++) {
+        var ct = String(dela[t2].getString('content') || '')
+        if (E.preco.test(ct) && E.tabelaDado.test(ct)) {
+          deuDado = true
+          break
+        }
+      }
+      if (deuDado) S.tabela_ok++
+      else {
+        S.tabela_so_link++
+        pts -= 15
+        ach.push('pediu tabela, recebeu so valor/link')
+      }
+    }
+
+    // 6) credito
+    var falouCredito = false
+    for (var y2 = 0; y2 < der.length; y2++) {
+      if (
+        /an[aá]lise\s+de\s+cr[eé]dito|cr[eé]dito\s+aprovado|financiamento\s+aprovado/i.test(
+          String(der[y2].getString('content') || ''),
+        )
+      ) {
+        falouCredito = true
         break
       }
     }
-    if (pediuTabela) {
-      // a resposta dela ao pedido entregou dado (numero) ou so link?
-      var entregouDado = false
-      for (var t2 = 0; t2 < dela.length; t2++) {
-        var ct = String(dela[t2].getString('content') || '')
-        if (/R\$\s*[\d.]+/.test(ct) && !/^[\s\S]{0,80}brfimoveis/i.test(ct)) entregouDado = true
+    if (falouCredito) {
+      var passouContato = false
+      for (var y3 = 0; y3 < dela.length; y3++) {
+        if (/9902[\s-]?0349|99020[\s-]?349/i.test(String(dela[y3].getString('content') || ''))) {
+          passouContato = true
+          break
+        }
       }
-      if (entregouDado) tot.tabela_ok++
+      if (passouContato) S.creditoff++
       else {
-        tot.tabela_ruim++
-        pontos -= 15
-        achados.push('PEDIU TABELA, RECEBEU SO LINK')
+        ach.push('cliente falou de credito, Bia nao passou a correspondente')
       }
     }
 
-    // --- 6) interacao real ---
-    if (der.length === 0) {
-      pontos -= 30
-      achados.push('NAO HOUVE RESPOSTA DO CLIENTE (disparo sem retorno)')
-    }
+    if (pts >= 75) S.avancou_estagio++
+    if (pts < 0) pts = 0
+    S.somaNota += pts
 
-    if (pontos < 0) pontos = 0
-    if (pontos >= 70) tot.avancou++
-
-    // guarda amostra
-    if (out.conversas.length < 25) {
-      var amostra = []
-      for (var m2 = 0; m2 < lista.length && m2 < 12; m2++) {
-        amostra.push({
-          de: lista[m2].getString('sender'),
-          t: String(lista[m2].getString('created')).substring(11, 16),
-          x: String(lista[m2].getString('content') || '').substring(0, 180),
-        })
+    if (pts < 70 && out.piores.length < 15) {
+      var am = []
+      for (var m2 = 0; m2 < lista.length && m2 < 10; m2++) {
+        am.push(
+          lista[m2].getString('sender') +
+            ': ' +
+            String(lista[m2].getString('content') || '').substring(0, 160),
+        )
       }
-      out.conversas.push({
-        cliente: nome,
-        estagio: estagio,
-        nota: pontos,
-        msgs_cliente: der.length,
-        msgs_bia: dela.length,
-        achados: achados,
-        amostra: amostra,
-      })
+      out.piores.push({ cliente: nome, estagio: estagio, nota: pts, achados: ach, trecho: am })
     }
   }
 
-  // nota geral
-  var somaNotas = 0
-  for (var n = 0; n < out.conversas.length; n++) somaNotas += out.conversas[n].nota
-  out.conversas_analisadas = tot.total_conversas
-  out.nota_geral = out.conversas.length > 0 ? Math.round(somaNotas / out.conversas.length) : 0
-
+  out.conversas_com_dialogo = S.n
+  out.nota_geral = S.n > 0 ? Math.round(S.somaNota / S.n) : 0
   out.resumo = {
-    total: tot.total_conversas,
-    link_na_primeira: tot.link_primeiro,
-    investigaram_antes: tot.investigou_antes,
-    ofereceram_sem_investigar: tot.nao_investigou,
-    com_perguntas_demais: tot.excesso_perguntas,
-    com_repeticao: tot.repeticao,
-    tabela_entregue_ok: tot.tabela_ok,
-    tabela_so_link: tot.tabela_ruim,
+    conversas_com_dialogo: S.n,
+    nota_geral: out.nota_geral,
+    link_antes_de_investigar: S.link_antes_investigar,
+    link_na_primeira_resposta: S.link_primeira,
+    nunca_investigou: S.sem_investigar,
+    perguntas_demais: S.perguntas_demais,
+    repeticao: S.repeticao,
+    pediu_tabela: S.tabela_pedida,
+    tabela_so_link: S.tabela_so_link,
+    tabela_completa_ok: S.tabela_ok,
+    passou_contato_credito: S.creditoff,
+    conversas_boas_70mais: S.avancou_estagio,
   }
 
   return e.json(200, out)
