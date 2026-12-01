@@ -102,7 +102,7 @@ routerAdd('GET', '/backend/v1/bia/teste-sky', (e) => {
         pp.getString('url') +
         '\n' +
         'DESCRICAO COMPLETA (fonte da verdade):\n' +
-        String(pp.getString('description') || '').substring(0, 6000) +
+        String(pp.getString('description') || '').substring(0, 14000) +
         '\n' +
         'ITENS E DIFERENCIAIS: ' +
         String(pp.getString('features') || '') +
@@ -112,13 +112,15 @@ routerAdd('GET', '/backend/v1/bia/teste-sky', (e) => {
   } catch (_) {}
 
   var perguntas = [
-    'Oi, vi o anuncio do SKY. Queria entender melhor esse empreendimento.',
-    'Qual o valor do SKY e quais as condicoes de pagamento?',
-    'O que tem de lazer? E qual a metragem dos apartamentos?',
-    'Quantas vagas vem em cada apartamento?',
-    'O que e esquadria Schuco? Isso e bom mesmo?',
-    'Me manda o link pra eu ver as fotos.',
-    'Quais as construtoras e qual o prazo de entrega?',
+    'Oi, vi o anuncio do SKY. Qual o valor?',
+    'Quantas unidades tem e quais tipologias?',
+    'Tem alguma de 3 suites disponivel? Qual o valor e o aporte?',
+    'E a forma de pagamento, como funciona?',
+    'Isso e financiamento bancario ou direto com a construtora?',
+    'E se eu desistir depois de assinar?',
+    'Quando fica pronto e quando eu recebo as chaves?',
+    'Quantas vagas vem?',
+    'Tem alguma unidade de 4 suites ainda livre?',
   ]
 
   var out = { testes: [] }
