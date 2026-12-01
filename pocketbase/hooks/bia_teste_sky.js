@@ -98,12 +98,13 @@ routerAdd('GET', '/backend/v1/bia/teste-sky', (e) => {
         'Valor: ' +
         pp.getString('price_formatted') +
         '\n' +
-        'Descrição: ' +
-        String(pp.getString('description') || '').substring(0, 1400) +
+        'DESCRICAO COMPLETA (fonte da verdade):\n' +
+        String(pp.getString('description') || '').substring(0, 6000) +
         '\n' +
-        'Features: ' +
-        String(pp.getString('features') || '').substring(0, 700) +
-        '\n'
+        'ITENS E DIFERENCIAIS: ' +
+        String(pp.getString('features') || '') +
+        '\n' +
+        'REGRA: este e o imovel que o cliente esta olhando. Responda SOBRE ELE. Nunca troque por outro.\n'
     }
   } catch (_) {}
 
