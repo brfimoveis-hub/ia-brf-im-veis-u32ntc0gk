@@ -1684,6 +1684,55 @@ Sua missão e conduta são regidas EXCLUSIVAMENTE pelo TEXTO ÚNICO DA BIA — v
       const effectiveLeadProfile =
         customer.getString('lead_profile') || collectedLeadData.profile || ''
       const isNameAlreadyKnown = !!(collectedLeadData.name || displayName)
+      // MEMORIA ESTRUTURADA (01/12/2026): le o lead_profile_json gravado nas
+      // interacoes anteriores. Antes ele era salvo e nunca lido de volta — a Bia
+      // esquecia entre uma mensagem e outra. Agora e fonte autoritativa: o que
+      // esta aqui NAO se pergunta de novo.
+      let perfilSalvo = {}
+      try {
+        const rawPj = customer.get('lead_profile_json')
+        if (rawPj) {
+          perfilSalvo =
+            typeof rawPj === 'string' ? JSON.parse(rawPj) : JSON.parse(JSON.stringify(rawPj))
+          if (!perfilSalvo || typeof perfilSalvo !== 'object' || Array.isArray(perfilSalvo))
+            perfilSalvo = {}
+        }
+      } catch (_) {
+        perfilSalvo = {}
+      }
+      const memoTipo = String(perfilSalvo.property_type || '')
+      const memoBairro = String(perfilSalvo.neighborhood || '')
+      const memoDorms = perfilSalvo.bedrooms ? String(perfilSalvo.bedrooms) : ''
+      const memoFaixa = String(perfilSalvo.price_range || '')
+      const memoPagto = String(perfilSalvo.payment_method || '')
+      const memoObjetivo = String(perfilSalvo.objective || '')
+      const memoCredito = String(perfilSalvo.credit_analysis || '')
+      const memoMust = String(perfilSalvo.must_have || '')
+      const memoTiming = String(perfilSalvo.timing || '')
+      const creditLabel =
+        memoCredito === 'ja_fez'
+          ? 'ja fez analise de credito'
+          : memoCredito === 'nao_fez'
+            ? 'NAO fez analise de credito (oferecer a correspondente)'
+            : 'nao informado'
+      const linhasMemo = []
+      if (memoTipo) linhasMemo.push('- Tipo procurado: ' + memoTipo)
+      if (memoBairro) linhasMemo.push('- Bairro/regiao de interesse: ' + memoBairro)
+      if (memoDorms) linhasMemo.push('- Dormitorios: ' + memoDorms)
+      if (memoFaixa) linhasMemo.push('- Faixa de valor: ' + memoFaixa)
+      if (memoPagto) linhasMemo.push('- Forma de pagamento: ' + memoPagto)
+      if (memoObjetivo) linhasMemo.push('- Objetivo: ' + memoObjetivo)
+      if (memoCredito) linhasMemo.push('- Analise de credito: ' + creditLabel)
+      if (memoMust) linhasMemo.push('- Nao pode faltar: ' + memoMust)
+      if (memoTiming)
+        linhasMemo.push('- Prazo: ' + (memoTiming === 'urgente' ? 'com pressa' : 'sem pressa'))
+      const blocoMemo =
+        linhasMemo.length > 0
+          ? '\n### MEMORIA DO CLIENTE (ja respondido em mensagens anteriores — NAO PERGUNTAR DE NOVO):\n' +
+            linhasMemo.join('\n') +
+            '\n'
+          : ''
+
       let collectedDataSummary = `### RESUMO DE DADOS JÁ COLETADOS DESTE CLIENTE (NÃO REPETIR ESTAS PERGUNTAS):
 - Nome do cliente: ${collectedLeadData.name || displayName || 'Não informado ainda'}
 - Perfil do Lead: ${effectiveLeadProfile || 'Não informado'}
@@ -1693,6 +1742,7 @@ Sua missão e conduta são regidas EXCLUSIVAMENTE pelo TEXTO ÚNICO DA BIA — v
 - Região / Bairro: ${collectedLeadData.location || 'Não informada ainda'}
 - Faixa de valor / investimento: ${collectedLeadData.priceRange || 'Não informada ainda'}
 ${collectedLeadData.specificPropertyInterests.length > 0 ? `- Imóvel específico de interesse do anúncio/portal: ${collectedLeadData.specificPropertyInterests.join(', ')}` : ''}
+${blocoMemo}
 
 DIRETRIZES CRÍTICAS ANTI-REPETIÇÃO E FLUXO CONTÍNUO:
 ${
@@ -3803,6 +3853,106 @@ Siga IMEDIATAMENTE as diretrizes da TRILHA B:
         extractedPillarObjective = 'morar'
       }
 
+      // ============================================================
+      // MEMORIA DE PERFIL COMPLETA (01/12/2026)
+      // Antes o lead_profile_json guardava so 3 campos (faixa, pagamento,
+      // objetivo) e — pior — NENHUM codigo o lia de volta no prompt: o que
+      // era gravado nunca voltava para a Bia. Agora ele cobre o funil inteiro
+      // e o resumo do prompt le este objeto como fonte autoritativa.
+      // ============================================================
+      let extractedPillarType = ''
+      if (/\b(?:apartamento|apto|ap\b|flat)\b/i.test(lowerCustIncoming))
+        extractedPillarType = 'apartamento'
+      else if (/\bcasa\b/i.test(lowerCustIncoming)) extractedPillarType = 'casa'
+      else if (/\b(?:terreno|lote|gleba)\b/i.test(lowerCustIncoming))
+        extractedPillarType = 'terreno'
+      else if (/\bcobertura\b/i.test(lowerCustIncoming)) extractedPillarType = 'cobertura'
+      else if (/\b(?:sobrado|sobrados)\b/i.test(lowerCustIncoming)) extractedPillarType = 'sobrado'
+      else if (/\b(?:studio|kitnet|kitinet)\b/i.test(lowerCustIncoming))
+        extractedPillarType = 'studio'
+      else if (/\b(?:s[ií]tio|ch[aá]cara|fazenda|rural)\b/i.test(lowerCustIncoming))
+        extractedPillarType = 'rural'
+
+      let extractedPillarNeighborhood = ''
+      try {
+        const bairrosConhecidos = [
+          'Coqueiros',
+          'Estreito',
+          'Balneário',
+          'Jurerê',
+          'Jurerê Internacional',
+          'Campeche',
+          'Ingleses',
+          'Canasvieiras',
+          'Trindade',
+          'Centro',
+          'Barreiros',
+          'Kobrasol',
+          'Campinas',
+          'Roçado',
+          'Floresta',
+          'Guaporanga',
+          'Serraria',
+          'Saco dos Limões',
+          'Itacorubi',
+          'Lagoa da Conceição',
+          'Rio Vermelho',
+          'São João do Rio Vermelho',
+          'Cachoeira do Bom Jesus',
+        ]
+        for (let bI = 0; bI < bairrosConhecidos.length; bI++) {
+          const bNome = bairrosConhecidos[bI]
+          if (
+            new RegExp('\\b' + bNome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(
+              custIncomingMsg,
+            )
+          ) {
+            extractedPillarNeighborhood = bNome
+            break
+          }
+        }
+      } catch (_) {}
+
+      // Ja fez analise de credito?
+      let extractedPillarCredit = ''
+      if (
+        /n[aã]o\s+(?:fiz|tenho|fiz\s+ainda)|ainda\s+n[aã]o\s+fiz|primeira\s+vez|nunca\s+fiz/i.test(
+          lowerCustIncoming,
+        )
+      ) {
+        if (/cr[eé]dito|an[aá]lise|financiamento|financiar/i.test(lowerCustIncoming))
+          extractedPillarCredit = 'nao_fez'
+      } else if (
+        /(?:j[aá]\s+fiz|j[aá]\s+tenho|aprovad[oa]|pr[eé][-\s]?aprovad)/i.test(lowerCustIncoming)
+      ) {
+        extractedPillarCredit = 'ja_fez'
+      }
+
+      // O que nao pode faltar
+      let extractedPillarMust = ''
+      {
+        const mustMatch = custIncomingMsg.match(
+          /(?:n[aã]o\s+pode\s+faltar|preciso\s+(?:de|ter)|essencial|indispens[aá]vel|quest[aã]o\s+de)\s*[:\-]?\s*([^.!?\n]{3,90})/i,
+        )
+        if (mustMatch && mustMatch[1]) extractedPillarMust = mustMatch[1].trim()
+      }
+
+      // Prazo / urgencia
+      let extractedPillarTiming = ''
+      if (
+        /(?:com\s+pressa|urgente|o\s+quanto\s+antes|para\s+ontem|imediato|mudar\s+agora)/i.test(
+          lowerCustIncoming,
+        )
+      ) {
+        extractedPillarTiming = 'urgente'
+      } else if (
+        /(?:sem\s+pressa|pode\s+esperar|no\s+meu\s+tempo|sem\s+urg[eê]ncia|ano\s+que\s+vem)/i.test(
+          lowerCustIncoming,
+        )
+      ) {
+        extractedPillarTiming = 'sem_pressa'
+      }
+
       // Carregar e fazer merge no lead_profile_json do customer
       try {
         let currentProfileJson = {}
@@ -3854,6 +4004,44 @@ Siga IMEDIATAMENTE as diretrizes da TRILHA B:
         if (extractedPillarObjective && currentProfileJson.objective !== extractedPillarObjective) {
           currentProfileJson.objective = extractedPillarObjective
           profileJsonChanged = true
+        }
+        // Campos adicionais do funil (01/12/2026)
+        if (extractedPillarType && currentProfileJson.property_type !== extractedPillarType) {
+          currentProfileJson.property_type = extractedPillarType
+          profileJsonChanged = true
+        }
+        if (
+          extractedPillarNeighborhood &&
+          currentProfileJson.neighborhood !== extractedPillarNeighborhood
+        ) {
+          currentProfileJson.neighborhood = extractedPillarNeighborhood
+          profileJsonChanged = true
+        }
+        if (extractedPillarCredit && currentProfileJson.credit_analysis !== extractedPillarCredit) {
+          currentProfileJson.credit_analysis = extractedPillarCredit
+          profileJsonChanged = true
+        }
+        if (extractedPillarMust && currentProfileJson.must_have !== extractedPillarMust) {
+          currentProfileJson.must_have = extractedPillarMust
+          profileJsonChanged = true
+        }
+        if (extractedPillarTiming && currentProfileJson.timing !== extractedPillarTiming) {
+          currentProfileJson.timing = extractedPillarTiming
+          profileJsonChanged = true
+        }
+        // Quantidade de dormitorios citada ("3 quartos", "duas suites")
+        try {
+          const dormNum = custIncomingMsg.match(/(\d+)\s*(?:dormit[oó]rios?|quartos?|dorms?)/i)
+          if (dormNum && dormNum[1]) {
+            const dn = parseInt(dormNum[1], 10)
+            if (dn > 0 && dn <= 10 && currentProfileJson.bedrooms !== dn) {
+              currentProfileJson.bedrooms = dn
+              profileJsonChanged = true
+            }
+          }
+        } catch (_) {}
+        if (profileJsonChanged) {
+          currentProfileJson.updated_at = new Date().toISOString()
         }
 
         if (profileJsonChanged) {
