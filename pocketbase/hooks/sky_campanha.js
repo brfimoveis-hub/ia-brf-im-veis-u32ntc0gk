@@ -1,93 +1,32 @@
 // ============================================================================
 // CAMPANHA SKY — ENVIO COM ANTI-SPAM
-// Rotas:
-//   GET  /backend/v1/sky/campanha/estado?k=...      -> situação da campanha
-//   GET  /backend/v1/sky/campanha/testar?k=...      -> DRY RUN: valida 20 sem enviar
-//   POST /backend/v1/sky/campanha/ativar?k=...      -> liga a campanha (após ok)
-//   POST /backend/v1/sky/campanha/pausar?k=...      -> desliga na hora
-//   POST /backend/v1/sky/campanha/enviar?k=...&n=30 -> envia N (respeitando teto)
 //
-// REGRAS DE OURO (checadas em cada contato, nesta ordem):
-//   1. está em wa_optout?            -> não envia, marca bloqueado_optout
-//   2. já está no ledger?            -> não envia, marca duplicado
-//   3. já tem conversa com a BRF?     -> NÃO entra (é lead ativo; a Bia cuida)
-//   4. telefone é celular válido?     -> senão marca falhou
-//   5. teto do dia atingido?          -> para tudo
-//   6. template aprovado?             -> senão recusa
-// Nada disso toca customers, conversations nem a régua.
+// Rotas:
+//   GET  /backend/v1/sky/campanha/estado?k=...
+//   GET  /backend/v1/sky/campanha/testar?k=...      (DRY RUN, não envia)
+//   POST /backend/v1/sky/campanha/ativar?k=...&confirmar=SIM
+//   POST /backend/v1/sky/campanha/pausar?k=...
+//   POST /backend/v1/sky/campanha/enviar?k=...&confirmar=SIM&n=25
+//
+// ANTI-SPAM (checado em CADA contato):
+//   1. wa_optout?            -> bloqueado
+//   2. já no ledger?         -> duplicado
+//   3. já é cliente ativo?   -> pula (a Bia cuida)
+//   4. celular válido?       -> senão falha
+//   5. teto diário?          -> para
+//   6. template aprovado?    -> senão recusa
+//
+// NOTA TÉCNICA: o JSVM do PocketBase executa cada callback em VM separada, então
+// NÃO se pode usar função nem constante no topo do arquivo. Tudo é inline.
 // ============================================================================
 
-var SKY_KEY = 'brf-analista-2026'
-var TPL_NOME = 'brf_sky_convite'
-var TPL_LANG = 'pt_BR'
-var TETO_DIA = 150
-
-function getCtx(e) {
-  var user = null
-  var us = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
-  if (us.length) user = us[0]
-  var u = {
-    user: user,
-    tok: '',
-    pid: '',
-    sec: '',
-  }
-  if (user) {
-    u.tok = (user.getString('meta_whatsapp_access_token') || '').trim()
-    u.pid = (user.getString('meta_whatsapp_phone_number_id') || '').trim()
-    u.sec = (user.getString('meta_app_secret') || '').trim()
-  }
-  return u
-}
-
-function prova(tok, sec) {
-  if (!tok || !sec) return ''
-  try {
-    return '&appsecret_proof=' + $security.hs256(String(tok), sec)
-  } catch (_) {
-    return ''
-  }
-}
-
-function limpaTel(t) {
-  var d = String(t || '').replace(/[^0-9]/g, '')
-  if (d.length === 13 && d.substring(0, 2) === '55') d = d.substring(2)
-  if (d.length === 12 && d.substring(0, 2) === '55') d = d.substring(2)
-  return d
-}
-
-function celularValido(d) {
-  if (d.length === 11 && d.charAt(2) === '9') return true
-  if (d.length === 10 && d.charAt(2) === '9') return true
-  return false
-}
-
-function hoje() {
-  return new Date().toISOString().substring(0, 10)
-}
-
-// quantos envios de template saíram hoje (do ledger, é a fonte da verdade)
-function enviadosHoje() {
-  try {
-    var r = $app.findRecordsByFilter(
-      'wa_send_ledger',
-      "dia = '" + hoje() + "' && status = 'enviado'",
-      '',
-      500,
-      0,
-    )
-    return r.length
-  } catch (_) {
-    return 0
-  }
-}
-
-// ---------------------------------------------------------------- ESTADO
 routerAdd('GET', '/backend/v1/sky/campanha/estado', (e) => {
-  if (String(e.request.url.query().get('k') || '') !== SKY_KEY) {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
     return e.json(403, { erro: 'chave invalida' })
   }
   var out = { ok: true }
+  var hoje = new Date().toISOString().substring(0, 10)
+
   try {
     var camps = $app.findRecordsByFilter(
       'remarketing_campaigns',
@@ -106,8 +45,7 @@ routerAdd('GET', '/backend/v1/sky/campanha/estado', (e) => {
         total: c.getInt('total_recipients'),
         enviados: c.getInt('sent_count'),
         falhas: c.getInt('failed_count'),
-        teto_dia: c.getInt('daily_cap') || TETO_DIA,
-        enviados_hoje_no_ledger: enviadosHoje(),
+        teto_dia: c.getInt('daily_cap'),
       }
     } else {
       out.campanha = null
@@ -115,27 +53,38 @@ routerAdd('GET', '/backend/v1/sky/campanha/estado', (e) => {
   } catch (ex) {
     out.erro = String(ex).substring(0, 200)
   }
+
   try {
-    var fila = $app.findRecordsByFilter(
+    out.enviados_hoje = $app.findRecordsByFilter(
+      'wa_send_ledger',
+      "dia = '" + hoje + "' && status = 'enviado'",
+      '',
+      2000,
+      0,
+    ).length
+  } catch (_) {
+    out.enviados_hoje = 'erro'
+  }
+
+  try {
+    out.fila_queued = $app.findRecordsByFilter(
       'remarketing_recipients',
       "status = 'queued'",
-      'created',
-      1,
+      '',
+      10000,
       0,
-    )
-    out.fila_queued = fila.length
+    ).length
   } catch (_) {}
+
   try {
-    var opt = $app.findRecordsByFilter('wa_optout', '', '', 500, 0)
-    out.optout_total = opt.length
+    out.optout_total = $app.findRecordsByFilter('wa_optout', '', '', 10000, 0).length
   } catch (_) {}
+
   return e.json(200, out)
 })
 
-// ---------------------------------------------------------------- DRY RUN
-// Valida sem enviar absolutamente nada. É o passo de revisão antes de ligar.
 routerAdd('GET', '/backend/v1/sky/campanha/testar', (e) => {
-  if (String(e.request.url.query().get('k') || '') !== SKY_KEY) {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
     return e.json(403, { erro: 'chave invalida' })
   }
   var n = 20
@@ -143,15 +92,16 @@ routerAdd('GET', '/backend/v1/sky/campanha/testar', (e) => {
     var qn = parseInt(String(e.request.url.query().get('n') || '20'), 10)
     if (qn > 0 && qn <= 100) n = qn
   } catch (_) {}
+  var hoje = new Date().toISOString().substring(0, 10)
 
-  var out = { ok: true, dry_run: true, enviaria: [], pularia: [], motivos: {} }
+  var out = { ok: true, dry_run: true, enviaria: [], pularia: [] }
 
-  // template tem que existir e estar aprovado
+  // template
   var tplOk = false
   try {
     var ts = $app.findRecordsByFilter(
       'whatsapp_templates',
-      "name = '" + TPL_NOME + "'",
+      "name = 'brf_sky_convite'",
       '-created',
       1,
       0,
@@ -165,32 +115,39 @@ routerAdd('GET', '/backend/v1/sky/campanha/testar', (e) => {
       }
       tplOk = String(ts[0].getString('status')).toUpperCase() === 'APPROVED'
     } else {
-      out.template = { nome: TPL_NOME, status: 'nao cadastrado no CRM' }
+      out.template = null
     }
   } catch (_) {}
   out.template_aprovado = tplOk
 
-  // opt-outs
+  // conjuntos de bloqueio
   var opts = {}
   try {
-    var os = $app.findRecordsByFilter('wa_optout', '', '', 2000, 0)
-    for (var i = 0; i < os.length; i++) opts[limpaTel(os[i].getString('phone'))] = true
+    var os = $app.findRecordsByFilter('wa_optout', '', '', 20000, 0)
+    for (var i = 0; i < os.length; i++) {
+      var t1 = String(os[i].getString('phone') || '').replace(/[^0-9]/g, '')
+      if (t1.length === 13 && t1.substring(0, 2) === '55') t1 = t1.substring(2)
+      if (t1.length === 12 && t1.substring(0, 2) === '55') t1 = t1.substring(2)
+      if (t1) opts[t1] = true
+    }
   } catch (_) {}
 
-  // ledger
-  var jaEnviados = {}
+  var jaEnv = {}
   try {
-    var ls = $app.findRecordsByFilter('wa_send_ledger', '', '', 5000, 0)
-    for (var j = 0; j < ls.length; j++) jaEnviados[limpaTel(ls[j].getString('phone'))] = true
+    var ls = $app.findRecordsByFilter('wa_send_ledger', "status = 'enviado'", '', 20000, 0)
+    for (var j = 0; j < ls.length; j++) {
+      var t2 = String(ls[j].getString('phone') || '').replace(/[^0-9]/g, '')
+      if (t2) jaEnv[t2] = true
+    }
   } catch (_) {}
 
-  // clientes existentes (não mandar para quem já é lead ativo)
-  var ehCliente = {}
+  var ehCli = {}
   try {
-    var cs = $app.findRecordsByFilter('customers', '', '', 2000, 0)
+    var cs = $app.findRecordsByFilter('customers', '', '', 5000, 0)
     for (var k = 0; k < cs.length; k++) {
-      var tel = limpaTel(cs[k].getString('phone'))
-      if (tel) ehCliente[tel] = true
+      var t3 = String(cs[k].getString('phone') || '').replace(/[^0-9]/g, '')
+      if (t3.length === 13 && t3.substring(0, 2) === '55') t3 = t3.substring(2)
+      if (t3) ehCli[t3] = true
     }
   } catch (_) {}
 
@@ -198,154 +155,200 @@ routerAdd('GET', '/backend/v1/sky/campanha/testar', (e) => {
   var fila = []
   try {
     fila = $app.findRecordsByFilter('remarketing_recipients', "status = 'queued'", 'created', n, 0)
-  } catch (ex) {
-    out.erro_fila = String(ex).substring(0, 160)
+  } catch (ex2) {
+    out.erro_fila = String(ex2).substring(0, 160)
   }
 
   for (var m = 0; m < fila.length; m++) {
     var r = fila[m]
-    var tel2 = limpaTel(r.getString('phone'))
-    var nome = r.getString('customer_name') || r.getString('primeiro_nome') || ''
-    var item = { telefone: tel2, nome: nome }
+    var tel = String(r.getString('phone') || '').replace(/[^0-9]/g, '')
+    if (tel.length === 13 && tel.substring(0, 2) === '55') tel = tel.substring(2)
+    if (tel.length === 12 && tel.substring(0, 2) === '55') tel = tel.substring(2)
+    var nome = r.getString('primeiro_nome') || r.getString('customer_name') || ''
+    var item = { telefone: tel, nome: nome }
+    var celularOk = (tel.length === 11 || tel.length === 10) && tel.charAt(2) === '9'
 
-    if (!celularValido(tel2)) {
+    if (!celularOk) {
       item.motivo = 'telefone nao e celular valido'
       out.pularia.push(item)
-    } else if (opts[tel2]) {
-      item.motivo = 'esta na lista de opt-out'
+    } else if (opts[tel]) {
+      item.motivo = 'lista de opt-out'
       out.pularia.push(item)
-    } else if (jaEnviados[tel2]) {
-      item.motivo = 'ja recebeu este template (ledger)'
+    } else if (jaEnv[tel]) {
+      item.motivo = 'ja recebeu (ledger)'
       out.pularia.push(item)
-    } else if (ehCliente[tel2]) {
-      item.motivo = 'ja e cliente/lead ativo — a Bia cuida'
+    } else if (ehCli[tel]) {
+      item.motivo = 'ja e cliente ativo - a Bia cuida'
       out.pularia.push(item)
     } else {
       out.enviaria.push(item)
     }
   }
 
+  var feitos = 0
+  try {
+    feitos = $app.findRecordsByFilter(
+      'wa_send_ledger',
+      "dia = '" + hoje + "' && status = 'enviado'",
+      '',
+      2000,
+      0,
+    ).length
+  } catch (_) {}
+
   out.resumo = {
     avaliados: fila.length,
     enviaria: out.enviaria.length,
     pularia: out.pularia.length,
-    enviados_hoje: enviadosHoje(),
-    teto_dia: TETO_DIA,
-    restante_hoje: Math.max(0, TETO_DIA - enviadosHoje()),
+    enviados_hoje: feitos,
+    teto_dia: 150,
+    restante_hoje: Math.max(0, 150 - feitos),
   }
   return e.json(200, out)
 })
 
-// ---------------------------------------------------------------- ENVIAR
 routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
-  if (String(e.request.url.query().get('k') || '') !== SKY_KEY) {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
     return e.json(403, { erro: 'chave invalida' })
   }
-  var confirmar = String(e.request.url.query().get('confirmar') || '')
-  if (confirmar !== 'SIM') {
-    return e.json(400, { erro: 'Passe &confirmar=SIM. Sem isso nada e enviado.' })
+  if (String(e.request.url.query().get('confirmar') || '') !== 'SIM') {
+    return e.json(400, { erro: 'Passe &confirmar=SIM' })
   }
 
-  var u = getCtx(e)
-  if (!u.tok || !u.pid) return e.json(500, { erro: 'credenciais ausentes' })
+  // credenciais
+  var user = null
+  try {
+    var us = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
+    if (us.length) user = us[0]
+  } catch (_) {}
+  if (!user) return e.json(500, { erro: 'sem usuario' })
+  var tok = (user.getString('meta_whatsapp_access_token') || '').trim()
+  var pid = (user.getString('meta_whatsapp_phone_number_id') || '').trim()
+  var sec = (user.getString('meta_app_secret') || '').trim()
+  if (!tok || !pid) return e.json(500, { erro: 'credenciais ausentes' })
+  var proof = ''
+  try {
+    if (sec) proof = '&appsecret_proof=' + $security.hs256(String(tok), sec)
+  } catch (_) {}
 
   var querN = 25
   try {
-    var qn2 = parseInt(String(e.request.url.query().get('n') || '25'), 10)
-    if (qn2 > 0 && qn2 <= 100) querN = qn2
+    var qn = parseInt(String(e.request.url.query().get('n') || '25'), 10)
+    if (qn > 0 && qn <= 100) querN = qn
   } catch (_) {}
 
-  // campanha tem que existir e estar ligada
+  // campanha ligada?
   var camp = null
   try {
-    var cs2 = $app.findRecordsByFilter(
+    var cs0 = $app.findRecordsByFilter(
       'remarketing_campaigns',
       "kind = 'sky_campanha'",
       '-created',
       1,
       0,
     )
-    if (cs2.length) camp = cs2[0]
+    if (cs0.length) camp = cs0[0]
   } catch (_) {}
   if (!camp) return e.json(404, { erro: 'campanha do SKY nao criada' })
   if (camp.getString('status') !== 'sending') {
-    return e.json(400, {
-      erro: 'campanha nao esta ativa (status: ' + camp.getString('status') + ')',
-    })
+    return e.json(400, { erro: 'campanha nao esta ativa (' + camp.getString('status') + ')' })
   }
 
   // template aprovado?
-  var tplName = camp.getString('template_name') || TPL_NOME
-  var tplLang = camp.getString('template_language') || TPL_LANG
+  var tplName = camp.getString('template_name') || 'brf_sky_convite'
+  var tplLang = camp.getString('template_language') || 'pt_BR'
   var aprovado = false
   try {
-    var ts2 = $app.findRecordsByFilter(
+    var ts0 = $app.findRecordsByFilter(
       'whatsapp_templates',
       "name = '" + tplName + "'",
       '-created',
       1,
       0,
     )
-    if (ts2.length) aprovado = String(ts2[0].getString('status')).toUpperCase() === 'APPROVED'
+    if (ts0.length) aprovado = String(ts0[0].getString('status')).toUpperCase() === 'APPROVED'
   } catch (_) {}
   if (!aprovado) {
-    return e.json(400, {
-      erro: 'template ' + tplName + ' nao esta APROVADO na Meta. Aguarde a aprovacao.',
-    })
+    return e.json(400, { erro: 'template ' + tplName + ' nao APROVADO. Aguarde a Meta.' })
   }
 
-  // teto do dia
-  var teto = camp.getInt('daily_cap') || TETO_DIA
-  var feitos = enviadosHoje()
+  // teto diário
+  var hoje = new Date().toISOString().substring(0, 10)
+  var teto = camp.getInt('daily_cap')
+  if (!teto || teto < 1) teto = 150
+  var feitos = 0
+  try {
+    feitos = $app.findRecordsByFilter(
+      'wa_send_ledger',
+      "dia = '" + hoje + "' && status = 'enviado'",
+      '',
+      5000,
+      0,
+    ).length
+  } catch (_) {}
   var restante = Math.max(0, teto - feitos)
   if (restante <= 0) {
     return e.json(429, { erro: 'teto diario atingido', enviados_hoje: feitos, teto: teto })
   }
   var limite = Math.min(querN, restante)
 
-  // opt-outs, ledger e clientes
-  var opts2 = {}
+  // conjuntos
+  var opts = {}
   try {
-    var os2 = $app.findRecordsByFilter('wa_optout', '', '', 5000, 0)
-    for (var a = 0; a < os2.length; a++) opts2[limpaTel(os2[a].getString('phone'))] = true
-  } catch (_) {}
-  var jaEnv2 = {}
-  try {
-    var ls2 = $app.findRecordsByFilter('wa_send_ledger', "status = 'enviado'", '', 20000, 0)
-    for (var b = 0; b < ls2.length; b++) jaEnv2[limpaTel(ls2[b].getString('phone'))] = true
-  } catch (_) {}
-  var ehCli2 = {}
-  try {
-    var cs3 = $app.findRecordsByFilter('customers', '', '', 5000, 0)
-    for (var c2 = 0; c2 < cs3.length; c2++) {
-      var t3 = limpaTel(cs3[c2].getString('phone'))
-      if (t3) ehCli2[t3] = true
+    var os = $app.findRecordsByFilter('wa_optout', '', '', 20000, 0)
+    for (var a = 0; a < os.length; a++) {
+      var ta = String(os[a].getString('phone') || '').replace(/[^0-9]/g, '')
+      if (ta.length === 13 && ta.substring(0, 2) === '55') ta = ta.substring(2)
+      if (ta.length === 12 && ta.substring(0, 2) === '55') ta = ta.substring(2)
+      if (ta) opts[ta] = true
     }
   } catch (_) {}
 
-  var fila2 = []
+  var jaEnv = {}
   try {
-    fila2 = $app.findRecordsByFilter(
+    var ls = $app.findRecordsByFilter('wa_send_ledger', "status = 'enviado'", '', 20000, 0)
+    for (var b = 0; b < ls.length; b++) {
+      var tb = String(ls[b].getString('phone') || '').replace(/[^0-9]/g, '')
+      if (tb) jaEnv[tb] = true
+    }
+  } catch (_) {}
+
+  var ehCli = {}
+  try {
+    var cs = $app.findRecordsByFilter('customers', '', '', 5000, 0)
+    for (var c2 = 0; c2 < cs.length; c2++) {
+      var tc = String(cs[c2].getString('phone') || '').replace(/[^0-9]/g, '')
+      if (tc.length === 13 && tc.substring(0, 2) === '55') tc = tc.substring(2)
+      if (tc) ehCli[tc] = true
+    }
+  } catch (_) {}
+
+  // fila
+  var fila = []
+  try {
+    fila = $app.findRecordsByFilter(
       'remarketing_recipients',
       "status = 'queued'",
       'created',
-      limite * 3,
+      limite * 4,
       0,
     )
-  } catch (ex2) {
-    return e.json(500, { erro: 'fila: ' + String(ex2).substring(0, 160) })
+  } catch (exF) {
+    return e.json(500, { erro: 'fila: ' + String(exF).substring(0, 160) })
   }
 
-  var res = { ok: true, enviados: [], pulados: [], falhas: [], parou_por: '' }
+  var res = { ok: true, enviados: [], pulados: [], falhas: [] }
   var conta = 0
 
-  for (var f = 0; f < fila2.length && conta < limite; f++) {
-    var rec = fila2[f]
-    var tel = limpaTel(rec.getString('phone'))
+  for (var f = 0; f < fila.length && conta < limite; f++) {
+    var rec = fila[f]
+    var tel = String(rec.getString('phone') || '').replace(/[^0-9]/g, '')
+    if (tel.length === 13 && tel.substring(0, 2) === '55') tel = tel.substring(2)
+    if (tel.length === 12 && tel.substring(0, 2) === '55') tel = tel.substring(2)
     var nome = rec.getString('primeiro_nome') || rec.getString('customer_name') || ''
+    var celularOk = (tel.length === 11 || tel.length === 10) && tel.charAt(2) === '9'
 
-    // ---- regra 1: opt-out
-    if (opts2[tel]) {
+    if (opts[tel]) {
       rec.set('status', 'failed')
       rec.set('motivo_falha', 'opt-out')
       try {
@@ -354,8 +357,7 @@ routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
       res.pulados.push({ tel: tel, motivo: 'opt-out' })
       continue
     }
-    // ---- regra 2: duplicado
-    if (jaEnv2[tel]) {
+    if (jaEnv[tel]) {
       rec.set('status', 'failed')
       rec.set('motivo_falha', 'duplicado')
       try {
@@ -364,8 +366,7 @@ routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
       res.pulados.push({ tel: tel, motivo: 'duplicado' })
       continue
     }
-    // ---- regra 3: já é cliente ativo
-    if (ehCli2[tel]) {
+    if (ehCli[tel]) {
       rec.set('status', 'failed')
       rec.set('motivo_falha', 'ja e cliente ativo')
       try {
@@ -374,8 +375,7 @@ routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
       res.pulados.push({ tel: tel, motivo: 'ja e cliente' })
       continue
     }
-    // ---- regra 4: celular valido
-    if (!celularValido(tel)) {
+    if (!celularOk) {
       rec.set('status', 'failed')
       rec.set('motivo_falha', 'telefone invalido')
       try {
@@ -385,9 +385,9 @@ routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
       continue
     }
 
-    // ---- envio
     var nomeOk = String(nome || '').trim()
     if (!nomeOk) nomeOk = 'tudo bem'
+
     var payload = {
       messaging_product: 'whatsapp',
       to: '55' + tel,
@@ -404,9 +404,9 @@ routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
     var erroTxt = ''
     try {
       var r1 = $http.send({
-        url: 'https://graph.facebook.com/v21.0/' + u.pid + '/messages' + prova(u.tok, u.sec),
+        url: 'https://graph.facebook.com/v21.0/' + pid + '/messages' + proof,
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + u.tok },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
         body: JSON.stringify(payload),
         timeout: 30,
       })
@@ -420,10 +420,9 @@ routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
         erroTxt = String(ej.message || r1.statusCode) + ' | ' + String(ej.error_user_msg || '')
       }
     } catch (exE) {
-      erroTxt = 'rede: ' + String(exE).substring(0, 120)
+      erroTxt = 'rede: ' + String(exE).substring(0, 110)
     }
 
-    // ---- ledger (sempre)
     try {
       var colL = $app.findCollectionByNameOrId('wa_send_ledger')
       var lg = new Record(colL)
@@ -434,44 +433,37 @@ routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
       lg.set('status', okEnvio ? 'enviado' : 'falhou')
       lg.set('wamid', wamid)
       lg.set('erro', erroTxt.substring(0, 380))
-      lg.set('dia', hoje())
+      lg.set('dia', hoje)
       $app.saveNoValidate(lg)
-    } catch (exL) {
-      res.erro_ledger = String(exL).substring(0, 140)
-    }
+    } catch (_) {}
 
     if (okEnvio) {
       conta++
-      jaEnv2[tel] = true
+      jaEnv[tel] = true
       rec.set('status', 'sent')
       rec.set('whatsapp_message_id', wamid)
       rec.set('sent_at', new Date().toISOString().replace('T', ' ').substring(0, 19))
-      res.enviados.push({ tel: tel, nome: nomeOk, wamid: wamid.substring(0, 20) })
+      res.enviados.push({ tel: tel, nome: nomeOk })
     } else {
       rec.set('status', 'failed')
       rec.set('motivo_falha', erroTxt.substring(0, 180))
-      res.falhas.push({ tel: tel, erro: erroTxt.substring(0, 140) })
+      res.falhas.push({ tel: tel, erro: erroTxt.substring(0, 130) })
     }
     try {
       $app.save(rec)
     } catch (_) {}
   }
 
-  // atualiza contadores da campanha
   try {
-    var enviadosTotal = camp.getInt('sent_count') + res.enviados.length
-    var falhasTotal = camp.getInt('failed_count') + res.falhas.length
-    camp.set('sent_count', enviadosTotal)
-    camp.set('failed_count', falhasTotal)
+    var eTot = camp.getInt('sent_count') + res.enviados.length
+    var fTot = camp.getInt('failed_count') + res.falhas.length
+    camp.set('sent_count', eTot)
+    camp.set('failed_count', fTot)
     camp.set('sent_today', feitos + res.enviados.length)
-    camp.set('last_send_day', hoje())
-    if (enviadosTotal + falhasTotal >= camp.getInt('total_recipients')) {
-      camp.set('status', 'completed')
-    }
+    camp.set('last_send_day', hoje)
+    if (eTot + fTot >= camp.getInt('total_recipients')) camp.set('status', 'completed')
     $app.saveNoValidate(camp)
-  } catch (exC) {
-    res.erro_contador = String(exC).substring(0, 140)
-  }
+  } catch (_) {}
 
   res.resumo = {
     enviados: res.enviados.length,
@@ -483,9 +475,8 @@ routerAdd('POST', '/backend/v1/sky/campanha/enviar', (e) => {
   return e.json(200, res)
 })
 
-// ---------------------------------------------------------------- ATIVAR/PAUSAR
 routerAdd('POST', '/backend/v1/sky/campanha/ativar', (e) => {
-  if (String(e.request.url.query().get('k') || '') !== SKY_KEY) {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
     return e.json(403, { erro: 'chave invalida' })
   }
   if (String(e.request.url.query().get('confirmar') || '') !== 'SIM') {
@@ -501,7 +492,6 @@ routerAdd('POST', '/backend/v1/sky/campanha/ativar', (e) => {
     )
     if (!cs.length) return e.json(404, { erro: 'campanha nao criada' })
     var c = cs[0]
-    // só ativa com template aprovado
     var tpl = c.getString('template_name')
     var ok = false
     try {
@@ -514,7 +504,7 @@ routerAdd('POST', '/backend/v1/sky/campanha/ativar', (e) => {
       )
       if (ts.length) ok = String(ts[0].getString('status')).toUpperCase() === 'APPROVED'
     } catch (_) {}
-    if (!ok) return e.json(400, { erro: 'template ' + tpl + ' nao aprovado. Nao ativo.' })
+    if (!ok) return e.json(400, { erro: 'template ' + tpl + ' nao aprovado' })
     c.set('status', 'sending')
     $app.save(c)
     return e.json(200, { ok: true, status: 'sending', template: tpl })
@@ -524,7 +514,7 @@ routerAdd('POST', '/backend/v1/sky/campanha/ativar', (e) => {
 })
 
 routerAdd('POST', '/backend/v1/sky/campanha/pausar', (e) => {
-  if (String(e.request.url.query().get('k') || '') !== SKY_KEY) {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
     return e.json(403, { erro: 'chave invalida' })
   }
   try {
