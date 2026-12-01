@@ -70,7 +70,10 @@ routerAdd('POST', '/backend/v1/bia/lm347/regras', (e) => {
     '.\n' +
     'Compare SEMPRE a cota na tabela antes de chamar a unidade de livre. Se a cota ' +
     'tiver [RESERVADA] na tabela, ela esta reservada — o cliente nao pode escolher.\n' +
-    'Total: 36 apartamentos disponiveis e 8 reservados, de 44.\n\n' +
+    'Total: 36 apartamentos disponiveis e 8 reservados, de 44.\n' +
+    'Ao falar de FAIXA DE PRECO, use as cotas LIVRES: o teto das 4 suites disponiveis ' +
+    'e a cota 3102 (R$ 5.531.891,37). NAO cite a 3101 como exemplo de unidade ' +
+    'disponivel — ela esta reservada; o valor e o mesmo, mas a cota e outra.\n\n' +
     '=== CUSTO TOTAL E APORTE — NAO CONFUNDA ===\n' +
     '- CUSTO TOTAL = o valor global da participacao. E o "preco" do apartamento ' +
     '(ex.: R$ 3.138.863,74 na cota 1901).\n' +
