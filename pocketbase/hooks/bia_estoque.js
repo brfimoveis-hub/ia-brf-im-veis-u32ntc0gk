@@ -54,25 +54,29 @@ routerAdd('GET', '/backend/v1/bia/estoque', (e) => {
       dif = u.join(', ')
     }
 
+    // formato compacto, identico ao do motor (01/12/2026)
+    var precoC = ''
+    if (precoTxt)
+      precoC = precoTxt
+        .replace('A partir de ', '')
+        .replace(' (consultar tabela atualizada)', '')
+        .substring(0, 30)
+    else if (preco > 0) precoC = 'R$ ' + Math.round(preco)
+    else precoC = 'sob consulta'
     var linha =
       code +
-      ' | ' +
-      tipo +
-      ' | ' +
-      (bairro ? bairro + ', ' : '') +
-      cidade +
-      (dorms > 0 ? ' | ' + dorms + ' dorm' : '') +
-      (suites > 0 ? ' (' + suites + ' suite' + (suites > 1 ? 's' : '') + ')' : '') +
-      (vagas > 0 ? ' | ' + vagas + ' vaga' + (vagas > 1 ? 's' : '') : '') +
-      (area > 0 ? ' | ' + Math.round(area) + 'm2' : '') +
-      ' | ' +
-      (precoTxt
-        ? precoTxt.replace('A partir de ', '').substring(0, 40)
-        : preco > 0
-          ? 'R$ ' + Math.round(preco)
-          : 'sob consulta') +
-      (dif ? ' | ' + dif : '') +
-      (url ? ' | ' + url : '')
+      '|' +
+      tipo.substring(0, 14) +
+      '|' +
+      (bairro || cidade) +
+      (dorms > 0 ? '|' + dorms : '') +
+      (suites > 0 ? '/' + suites + 's' : '') +
+      (vagas > 0 ? '|' + vagas + 'v' : '') +
+      (area > 0 ? '|' + Math.round(area) + 'm' : '') +
+      '|' +
+      precoC +
+      (dif ? '|' + dif.substring(0, 45) : '') +
+      (url ? '|' + url : '')
     linhas.push(linha)
 
     if (preco > 0 && preco <= 500000) faixas.ate_500k++
