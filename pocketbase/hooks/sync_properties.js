@@ -1480,7 +1480,15 @@ cronAdd('sync_properties_dispatcher', '* * * * *', () => {
         .info(
           '[SYNC_PROPERTIES] Encontrada solicitação queued. Disparando sincronização em segundo plano...',
         )
-      runCatalogSyncProcess('manual_dispatcher')
+      // CORRECAO 01/12/2026: runCatalogSyncProcess nao existe dentro do escopo
+      // deste callback (o Skip roda cada callback em pool de VM separado), entao
+      // esta chamada lancava ReferenceError. Os outros crons ja chamam a rota
+      // interna; este passa a fazer o mesmo.
+      $http.send({
+        url: 'http://127.0.0.1:8090/backend/v1/sync-properties-cron?source=manual_dispatcher',
+        method: 'POST',
+        timeout: 120,
+      })
     }
   } catch (dispatchErr) {
     $app.logger().warn('[SYNC_PROPERTIES] Erro no dispatcher cron: ' + dispatchErr.message)
