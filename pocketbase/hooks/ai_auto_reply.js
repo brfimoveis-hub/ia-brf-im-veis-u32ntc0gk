@@ -1797,6 +1797,12 @@ ${
       targetSpecificProp = null
       hasFreeSearchIntent = false
 
+      // 01/12/2026: ficha contínua do imóvel em foco (SKY etc.). O laço abaixo
+      // gerava uma linha por imóvel; a ficha completa, sozinha, ia junto e o
+      // corte de CATALOGO_MAX_CHARS comia o fim. Agora montamos DEPOIS do laço,
+      // a partir do primeiro imóvel identificado.
+      let fichaFocoProp = null
+      let pFeatRawForFoco = ''
       try {
         // Build search text using current customer message AND recent customer messages
         let customerHistoryTexts = [customerMessage.toLowerCase()]
@@ -2558,12 +2564,18 @@ ${
             if (pBaths > 0) propertyContext += `Banheiros: ${pBaths}\n`
             if (pParking > 0) propertyContext += `Vagas de garagem: ${pParking}\n`
             if (pArea > 0) propertyContext += `Área Privativa: ${pArea} m²\n`
-            if (pDesc) propertyContext += `FICHA DO IMÓVEL: ${pDesc}\n`
+            // 01/12/2026: a ficha ia INTEIRA por imóvel e, com 40+ imóveis no
+            // contexto, o corte de CATALOGO_MAX_CHARS mordia o detalhe dos
+            // últimos e inflava o custo. Guardamos os dois campos crus aqui e
+            // montamos a ficha CONTÍNUA de um imóvel só (o em foco), depois do
+            // laço. Aqui vai só um resumo curto.
+            if (pDesc) propertyContext += `Resumo: ${String(pDesc).substring(0, 320)}\n`
             // 01/12/2026: o motor NUNCA enviava os 'features' do imóvel — a Bia
             // só via a descrição. Foi assim que ela errou "quantas vagas" e
             // esqueceu o imóvel em foco. Agora os itens vão no contexto, um por linha.
             try {
               const pFeatRaw = p.getString('features')
+              pFeatRawForFoco = pFeatRaw || ''
               if (pFeatRaw) {
                 const pFeatList = JSON.parse(pFeatRaw)
                 if (
@@ -2585,6 +2597,19 @@ ${
               }
             } catch (_featErr) {}
             propertyContext += '\n'
+            // guarda o imóvel em foco para montar a ficha completa depois
+            if (!fichaFocoProp) {
+              fichaFocoProp = {
+                code: pCode,
+                title: pTitle,
+                desc: String(pDesc || ''),
+                feat: String(pFeatRawForFoco || ''),
+                url: pUrl,
+                neigh: pNeigh,
+                city: pCity,
+                price: pPrice,
+              }
+            }
           })
         }
       } catch (propErr) {
@@ -2598,6 +2623,51 @@ ${
           pErrLog.set('details', String(propErr))
           $app.saveNoValidate(pErrLog)
         } catch (_) {}
+      }
+
+      // FICHA COMPLETA DO IMÓVEL EM FOCO (montada uma vez, depois do laço).
+      // O detalhe do imóvel que o cliente está olhando vai inteiro (até 6.000
+      // chars), porque é dele que ele faz perguntas: vagas, lazer, acabamento.
+      if (fichaFocoProp && fichaFocoProp.code) {
+        try {
+          propertyContext += '\n=== FICHA COMPLETA DO IMÓVEL EM FOCO ===\n'
+          propertyContext += 'Codigo: ' + fichaFocoProp.code + '\n'
+          propertyContext += 'Nome: ' + fichaFocoProp.title + '\n'
+          if (fichaFocoProp.neigh || fichaFocoProp.city) {
+            propertyContext +=
+              'Localizacao: ' +
+              (fichaFocoProp.neigh || '') +
+              (fichaFocoProp.city ? ', ' + fichaFocoProp.city : '') +
+              '\n'
+          }
+          propertyContext += 'Valor: ' + (fichaFocoProp.price || 'sob consulta') + '\n'
+          propertyContext += 'Link oficial: ' + (fichaFocoProp.url || '') + '\n'
+          if (fichaFocoProp.desc) {
+            propertyContext +=
+              'DESCRICAO COMPLETA (fonte da verdade para este imovel):\n' +
+              String(fichaFocoProp.desc).substring(0, 6000) +
+              '\n'
+          }
+          if (fichaFocoProp.feat) {
+            try {
+              var ff = JSON.parse(fichaFocoProp.feat)
+              if (Object.prototype.toString.call(ff) === '[object Array]') {
+                var fl = []
+                for (var fj = 0; fj < ff.length; fj++) {
+                  var fv = String(ff[fj] || '')
+                    .replace(/\u0000/g, '')
+                    .trim()
+                  if (fv && fv.length > 2 && !/^(null|undefined|n\/a)/i.test(fv)) fl.push(fv)
+                }
+                if (fl.length) propertyContext += 'ITENS E DIFERENCIAIS: ' + fl.join(' · ') + '\n'
+              }
+            } catch (_fe2) {}
+          }
+          propertyContext +=
+            'REGRA: este e o imovel que o cliente esta olhando. Responda SOBRE ELE. ' +
+            'Nunca troque por outro imovel nem liste outros antes de o cliente recusar ' +
+            'explicitamente. Item que nao esteja nesta ficha NAO EXISTE para fins de resposta.\n'
+        } catch (_focoErr) {}
       }
 
       if (!propertyContext) {
