@@ -2414,7 +2414,11 @@ ${
                 var uteis = []
                 for (var fI = 0; fI < arrFeat.length && uteis.length < 2; fI++) {
                   var fx = arrFeat[fI].trim()
-                  if (fx && fx.length > 3) uteis.push(fx)
+                  // "null" e "undefined" aparecem como texto no campo features de
+                  // vários imóveis — nunca servir isso como diferencial.
+                  if (!fx || fx.length < 4) continue
+                  if (/^(null|undefined|n\/a|na|sem informa)/i.test(fx)) continue
+                  uteis.push(fx)
                 }
                 cpDif = uteis.join(', ')
               }
