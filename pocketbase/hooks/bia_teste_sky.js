@@ -81,7 +81,7 @@ routerAdd('GET', '/backend/v1/bia/teste-sky', (e) => {
   // detalhe do SKY, como viria em foco
   var detalheSky = ''
   try {
-    var ps = $app.findRecordsByFilter('properties', "code = 'LM343'", '', 1, 0)
+    var ps = $app.findRecordsByFilter('properties', "code = 'LM347'", '', 1, 0)
     if (ps.length) {
       var pp = ps[0]
       detalheSky =
@@ -108,9 +108,13 @@ routerAdd('GET', '/backend/v1/bia/teste-sky', (e) => {
   } catch (_) {}
 
   var perguntas = [
-    'Oi, vi o SKY no site. Me conta mais sobre ele.',
-    'Qual o valor do SKY e quais as condições de pagamento?',
-    'Tenho até 2 milhões. O SKY cabe no meu bolso?',
+    'Oi, vi o anuncio do SKY. Queria entender melhor esse empreendimento.',
+    'Qual o valor do SKY e quais as condicoes de pagamento?',
+    'O que tem de lazer? E qual a metragem dos apartamentos?',
+    'Quantas vagas vem em cada apartamento?',
+    'O que e esquadria Schuco? Isso e bom mesmo?',
+    'Me manda o link pra eu ver as fotos.',
+    'Quais as construtoras e qual o prazo de entrega?',
   ]
 
   var out = { testes: [] }
