@@ -70,6 +70,10 @@ routerAdd('POST', '/backend/v1/bia/lm347/gravar', (e) => {
     { typology: '3 suítes', area: 'a partir de 180 m²', price: 'sob consulta', available: true },
     { typology: '4 suítes', area: 'até 278,50 m²', price: 'sob consulta', available: true },
   ]
+  // Complemento: dois pontos que a fonte trata de um jeito que a IA confunde.
+  DESCRICAO +=
+    '\n\nREALIZACAO: Planner (responsavel pelo empreendimento).\n\nVAGAS: a pagina oficial NAO informa quantas vagas cada apartamento tem. O que ela diz: cada apartamento recebe, na entrega, um carregador de carro eletrico instalado e funcionando em UMA das suas vagas; as demais vagas recebem apenas a infraestrutura. Portanto NAO afirme numero de vagas: diga que vai confirmar com o responsavel.\n\nTIPO DE VENDA: preco de custo. O valor final depende da unidade, do andar e da posicao, e nao esta publicado.'
+
   var URL_SKY =
     'https://lancamentos.conectaimob.app.br/empreendimento/336e1864d8c656f45cdc21a452bcd69e6f89a1a39f7b8a76955a37d2e267fe0f'
 
