@@ -173,3 +173,44 @@ routerAdd('POST', '/backend/v1/bia/lm347/gravar', (e) => {
 
   return e.json(200, out)
 })
+
+// Remove o cadastro ANTIGO do SKY (LM343), que foi substituido pelo LM347.
+// POST /backend/v1/bia/lm347/limpar-antigo?k=brf-analista-2026&confirmar=SIM
+routerAdd('POST', '/backend/v1/bia/lm347/limpar-antigo', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  if (String(e.request.url.query().get('confirmar') || '') !== 'SIM') {
+    return e.json(400, { erro: 'Passe &confirmar=SIM' })
+  }
+  var out = { ok: true, passos: [] }
+  var ps = []
+  try {
+    ps = $app.findRecordsByFilter('properties', "code = 'LM343'", '', 5, 0)
+  } catch (ex) {
+    return e.json(500, { erro: String(ex).substring(0, 160) })
+  }
+  for (var i = 0; i < ps.length; i++) {
+    var titulo = String(ps[i].getString('title') || '').substring(0, 40)
+    try {
+      $app.delete(ps[i])
+      out.passos.push('LM343 removido (era: ' + titulo + ')')
+    } catch (ex2) {
+      out.ok = false
+      out.passos.push('falha ao remover LM343: ' + String(ex2).substring(0, 120))
+    }
+  }
+  if (!ps.length) out.passos.push('LM343 nao encontrado (ja limpo)')
+
+  try {
+    var rest = $app.findRecordsByFilter('properties', "code ~ 'LM343' || code ~ 'LM347'", '', 10, 0)
+    out.restantes = []
+    for (var j = 0; j < rest.length; j++) {
+      out.restantes.push(rest[j].getString('code'))
+    }
+    var tot = $app.findRecordsByFilter('properties', 'is_active = true', '', 500, 0)
+    out.total_ativos = tot.length
+  } catch (_) {}
+
+  return e.json(200, out)
+})
