@@ -505,6 +505,80 @@ routerAdd('POST', '/backend/v1/sky/campanha/ativar', (e) => {
   }
 })
 
+// ---------------------------------------------------------- OPT-OUT (admin)
+// POST /backend/v1/sky/optout?k=...&tel=...&motivo=...&nome=...
+// Registra a exclusão. Roda no servidor, então funciona mesmo com as regras
+// de acesso fechadas (que é o estado seguro das coleções novas).
+routerAdd('POST', '/backend/v1/sky/optout', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var tel = String(e.request.url.query().get('tel') || '').replace(/[^0-9]/g, '')
+  if (tel.length === 13 && tel.substring(0, 2) === '55') tel = tel.substring(2)
+  if (tel.length === 12 && tel.substring(0, 2) === '55') tel = tel.substring(2)
+  if (!tel) return e.json(400, { erro: 'tel obrigatorio' })
+
+  var motivo = String(e.request.url.query().get('motivo') || 'manual')
+  var nome = String(e.request.url.query().get('nome') || '')
+  var origem = String(e.request.url.query().get('origem') || 'api')
+
+  try {
+    var ja = $app.findRecordsByFilter('wa_optout', "phone = '" + tel + "'", '', 1, 0)
+    if (ja.length) {
+      return e.json(200, { ok: true, ja_existia: true, phone: tel })
+    }
+  } catch (_) {}
+
+  try {
+    var col = $app.findCollectionByNameOrId('wa_optout')
+    var rec = new Record(col)
+    rec.set('phone', tel)
+    rec.set('phone_e164', '55' + tel)
+    rec.set('nome', nome.substring(0, 130))
+    rec.set('motivo', motivo)
+    rec.set('origem', origem.substring(0, 110))
+    rec.set('permanente', true)
+    $app.saveNoValidate(rec)
+  } catch (ex) {
+    return e.json(500, { erro: String(ex).substring(0, 200) })
+  }
+
+  // marca os destinatários pendentes desse telefone como opted_out
+  try {
+    var ds = $app.findRecordsByFilter('sky_destinatario', "phone = '" + tel + "'", '', 20, 0)
+    for (var i = 0; i < ds.length; i++) {
+      ds[i].set('status', 'opted_out')
+      ds[i].set('motivo', 'opt-out')
+      $app.saveNoValidate(ds[i])
+    }
+  } catch (_) {}
+
+  return e.json(200, { ok: true, phone: tel, registrado: true })
+})
+
+// GET /backend/v1/sky/optout/lista?k=...
+routerAdd('GET', '/backend/v1/sky/optout/lista', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  try {
+    var todos = $app.findRecordsByFilter('wa_optout', '', '-created', 1000, 0)
+    var out = { ok: true, total: todos.length, itens: [] }
+    for (var i = 0; i < todos.length; i++) {
+      out.itens.push({
+        phone: todos[i].getString('phone'),
+        nome: todos[i].getString('nome'),
+        motivo: todos[i].getString('motivo'),
+        origem: todos[i].getString('origem'),
+        quando: String(todos[i].getString('created') || '').substring(0, 16),
+      })
+    }
+    return e.json(200, out)
+  } catch (ex) {
+    return e.json(500, { erro: String(ex).substring(0, 160) })
+  }
+})
+
 routerAdd('POST', '/backend/v1/sky/campanha/pausar', (e) => {
   if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
     return e.json(403, { erro: 'chave invalida' })
