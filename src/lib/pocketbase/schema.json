@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T21:18:06.557Z",
+  "generatedAt": "2026-12-01T21:19:20.373Z",
   "collections": [
     {
       "name": "users",
@@ -3619,6 +3619,215 @@
       "indexes": [
         "CREATE INDEX idx_wa_ledger_dia ON wa_send_ledger (dia, status)",
         "CREATE UNIQUE INDEX idx_wa_ledger_phone_tpl ON wa_send_ledger (phone, template_name)"
+      ]
+    },
+    {
+      "name": "sky_campanha",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "template_name",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "template_language",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "draft",
+            "sending",
+            "paused",
+            "completed",
+            "stopped"
+          ]
+        },
+        {
+          "name": "daily_cap",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "sent_count",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "failed_count",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "sent_today",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "last_send_day",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": [
+            "onCreate"
+          ]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_sky_camp_status ON sky_campanha (status)"
+      ]
+    },
+    {
+      "name": "sky_destinatario",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "campanha",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "nome_saudacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "nome_completo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "phone",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "ddd",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "queued",
+            "sent",
+            "delivered",
+            "read",
+            "replied",
+            "failed",
+            "opted_out",
+            "skipped"
+          ]
+        },
+        {
+          "name": "motivo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "wamid",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "enviado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": [
+            "onCreate"
+          ]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_sky_dest_phone ON sky_destinatario (phone)",
+        "CREATE INDEX idx_sky_dest_status ON sky_destinatario (status)",
+        "CREATE INDEX idx_sky_dest_camp ON sky_destinatario (campanha, status)"
       ]
     }
   ]
