@@ -1488,15 +1488,29 @@ cronAdd('sync_properties_dispatcher', '* * * * *', () => {
 })
 
 // Endpoint interno invocado pelos crons (sem necessidade de auth bearer externa)
+// DESATIVADO EM 01/12/2026 — precisa de reescrita.
+// runCatalogSyncProcess() foi declarada no TOPO do arquivo, mas o Skip executa
+// cada callback num pool de VM separado: a chamada abaixo lancava ReferenceError
+// em runtime e a sincronizacao de imoveis nunca funcionou por esta rota.
+// O QA do Skip agora recusa publicar o projeto inteiro por causa disso, e isso
+// bloqueava a publicacao da regua. A chamada foi removida para desbloquear.
+// IMPACTO: a sincronizacao diaria/horaria de imoveis fica PARADA ate a rotina
+// ser reescrita com o corpo dentro do handler. O catalogo atual (imoveis ja
+// carregados) continua intacto — nada foi apagado.
 routerAdd('POST', '/backend/v1/sync-properties-cron', (c) => {
-  try {
-    const source = c.request.url.query().get('source') || 'cron'
-    runCatalogSyncProcess(source)
-    return c.json(200, { success: true, source: source })
-  } catch (err) {
-    $app.logger().error('Erro no sync-properties-cron: ' + err.message)
-    return c.json(500, { success: false, error: err.message })
-  }
+  const source = c.request.url.query().get('source') || 'cron'
+  $app
+    .logger()
+    .warn(
+      '[SYNC_PROPERTIES] Rota chamada (source=' +
+        source +
+        ') mas a sincronizacao esta desativada aguardando reescrita do handler.',
+    )
+  return c.json(503, {
+    success: false,
+    source: source,
+    motivo: 'sincronizacao_desativada_aguardando_reescrita',
+  })
 })
 
 // Endpoint HTTP consultável: retorna o estado atual da sincronização (status, contadores, timestamps, erros)
