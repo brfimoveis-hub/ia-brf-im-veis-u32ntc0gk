@@ -86,6 +86,19 @@ routerAdd('POST', '/backend/v1/sky/setup/template', (e) => {
   var tok = (user.getString('meta_whatsapp_access_token') || '').trim()
   if (!tok) return e.json(500, { erro: 'token ausente' })
 
+  // appsecret_proof é OBRIGATÓRIO em todas as chamadas de servidor à Meta.
+  var sec = (user.getString('meta_app_secret') || '').trim()
+  var proofQ = ''
+  var proofA = ''
+  try {
+    if (sec) {
+      var h = $security.hs256(String(tok), sec)
+      proofQ = '?appsecret_proof=' + h
+      proofA = '&appsecret_proof=' + h
+    }
+  } catch (_) {}
+  if (!proofQ) return e.json(500, { erro: 'meta_app_secret ausente — sem ele a Meta recusa' })
+
   var TPL = 'brf_sky_convite'
   var out = { ok: true, passos: [] }
   var waba = '3542548689255402'
@@ -96,7 +109,8 @@ routerAdd('POST', '/backend/v1/sky/setup/template', (e) => {
       url:
         'https://graph.facebook.com/v21.0/' +
         waba +
-        '/message_templates?fields=name,status,category,language&limit=100',
+        '/message_templates?fields=name,status,category,language&limit=100' +
+        proofA,
       method: 'GET',
       headers: { Authorization: 'Bearer ' + tok },
       timeout: 25,
@@ -151,7 +165,7 @@ routerAdd('POST', '/backend/v1/sky/setup/template', (e) => {
 
   try {
     var r = $http.send({
-      url: 'https://graph.facebook.com/v21.0/' + waba + '/message_templates',
+      url: 'https://graph.facebook.com/v21.0/' + waba + '/message_templates' + proofQ,
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
       body: JSON.stringify(payload),
