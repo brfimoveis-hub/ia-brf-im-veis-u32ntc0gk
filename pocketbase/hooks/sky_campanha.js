@@ -556,6 +556,44 @@ routerAdd('POST', '/backend/v1/sky/optout', (e) => {
   return e.json(200, { ok: true, phone: tel, registrado: true })
 })
 
+// DELETE de um opt-out (para corrigir registro indevido)
+// POST /backend/v1/sky/optout/remover?k=...&tel=...
+routerAdd('POST', '/backend/v1/sky/optout/remover', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var tel = String(e.request.url.query().get('tel') || '').replace(/[^0-9]/g, '')
+  if (tel.length === 13 && tel.substring(0, 2) === '55') tel = tel.substring(2)
+  if (!tel) return e.json(400, { erro: 'tel obrigatorio' })
+
+  var removidos = 0
+  try {
+    var os = $app.findRecordsByFilter('wa_optout', "phone = '" + tel + "'", '', 10, 0)
+    for (var i = 0; i < os.length; i++) {
+      try {
+        $app.delete(os[i])
+        removidos++
+      } catch (_) {}
+    }
+  } catch (ex) {
+    return e.json(500, { erro: String(ex).substring(0, 160) })
+  }
+
+  // devolve o destinatário para a fila
+  try {
+    var ds = $app.findRecordsByFilter('sky_destinatario', "phone = '" + tel + "'", '', 10, 0)
+    for (var j = 0; j < ds.length; j++) {
+      if (String(ds[j].getString('status')) === 'opted_out') {
+        ds[j].set('status', 'queued')
+        ds[j].set('motivo', '')
+        $app.saveNoValidate(ds[j])
+      }
+    }
+  } catch (_) {}
+
+  return e.json(200, { ok: true, phone: tel, removidos: removidos })
+})
+
 // GET /backend/v1/sky/optout/lista?k=...
 routerAdd('GET', '/backend/v1/sky/optout/lista', (e) => {
   if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
