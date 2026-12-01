@@ -2422,6 +2422,9 @@ ${
                 }
                 cpDif = uteis.join(', ')
               }
+              // Linha do estoque: campos ESTRUTURADOS (os confiaveis) e, por
+              // ultimo, o texto do cadastro entre aspas — assim a IA distingue
+              // "dado confirmado" de "descricao do anuncio" e nao vira invencao.
               var linha =
                 cpCode +
                 ' | ' +
