@@ -11,8 +11,13 @@ routerAdd('POST', '/backend/v1/bia/lm343/corrigir-link', (e) => {
     return e.json(400, { erro: 'Passe &confirmar=SIM' })
   }
 
+  // ATENCAO — /343/ no site JA PERTENCE AO AP343 (Capoeiras, R$ 495 mil).
+  // O numero da URL do site NAO e o codigo do imovel; e o id interno do site.
+  // Como o SKY ainda nao tem pagina no brfimoveis.com.br, alinhar ao padrao
+  // /343/ mandaria o cliente para OUTRO imovel. Entao a URL correta e a fonte
+  // oficial ConectaImob, que mostra o SKY de verdade e tem botao de WhatsApp.
   var NOVA =
-    'https://www.brfimoveis.com.br/343/imoveis/venda-lancamento-agronomica-florianopolis-sc'
+    'https://lancamentos.conectaimob.app.br/empreendimento/336e1864d8c656f45cdc21a452bcd69e6f89a1a39f7b8a76955a37d2e267fe0f'
   var out = { ok: true, antes: '', depois: '', backup: '' }
 
   var ps = []
