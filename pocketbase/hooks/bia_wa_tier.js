@@ -93,6 +93,38 @@ routerAdd('GET', '/backend/v1/bia/wa/tier', (e) => {
     out.erro_waba = String(ex2).substring(0, 160)
   }
 
+  // 2.b) o limite de mensagens costuma estar NO NUMERO, com outro nome de campo
+  try {
+    var tentativas = [
+      'messaging_limit',
+      'messaging_limit_tier',
+      'throughput',
+      'quality_rating',
+      'name_status',
+      'platform_type',
+      'eligibility_for_authentication',
+    ]
+    out.limites = {}
+    for (var ti = 0; ti < tentativas.length; ti++) {
+      var f = tentativas[ti]
+      try {
+        var rr = $http.send({
+          url: 'https://graph.facebook.com/v21.0/' + phoneId + '?fields=' + f + proof(tok),
+          method: 'GET',
+          headers: { Authorization: 'Bearer ' + tok },
+          timeout: 15,
+        })
+        if (rr.json && !rr.json.error) out.limites[f] = rr.json[f]
+        else
+          out.limites[f] =
+            'erro: ' +
+            String((rr.json && rr.json.error && rr.json.error.message) || '').substring(0, 70)
+      } catch (_e) {
+        out.limites[f] = 'falha'
+      }
+    }
+  } catch (_) {}
+
   // 3) templates direto da Meta (status real)
   try {
     var r3 = $http.send({
