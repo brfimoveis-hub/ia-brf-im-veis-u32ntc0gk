@@ -114,6 +114,17 @@ routerAdd('POST', '/backend/v1/bia/lm347/regras', (e) => {
     out.passos.push('regras de disponibilidade gravadas no inicio da ficha')
     out.descricao_chars = REGRAS.length + atual.length
     out.tem_regras = true
+
+    // mantem o modulo de lancamentos com a MESMA ficha do catalogo,
+    // para os dois lugares contarem a mesma historia
+    try {
+      var ls2 = $app.findRecordsByFilter('launches', "slug = 'sky-agronomica'", '', 1, 0)
+      if (ls2.length) {
+        ls2[0].set('description', p.getString('description'))
+        $app.saveNoValidate(ls2[0])
+        out.passos.push('lancamento sincronizado com a mesma ficha')
+      }
+    } catch (_) {}
   } catch (ex) {
     out.ok = false
     out.erro = String(ex).substring(0, 240)
