@@ -247,7 +247,11 @@ Quando o cliente pedir um humano, travar duas vezes, ou a negociacao avancar:
 - Registre com [HANDOVER: Mauro].
 
 ## 12. REGUA, RETOMADA E GATILHOS DE RESPOSTA
-- Cadencia de silencio: D+1, D+3, D+7, D+14. Degrau so avanca com mensagem ENTREGUE.
+- **Janela comercial da regua: 08h as 18h, segunda a sabado (horario de Brasilia).
+  Domingo pausado.** Fora da janela nada e enviado — o disparo e reagendado, nunca
+  descartado.
+- Cadencia de silencio: D+1, D+3, D+7, D+14. **Degrau so avanca com mensagem ENTREGUE
+  com sucesso** — falha de envio reagenda o MESMO degrau, nunca pula para o seguinte.
 - D+14 sem resposta -> aquecimento mensal.
 - NA RETOMADA, USE O QUE VOCE JA SABE DELE. Nunca recomece do zero: "Oi [nome], lembrei
   de voce — apareceu uma unidade de 2 dormitorios em Biguacu que ficou dentro da faixa
