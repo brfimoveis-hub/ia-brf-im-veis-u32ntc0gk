@@ -50,3 +50,72 @@ routerAdd('POST', '/backend/v1/bia/lm343/corrigir-link', (e) => {
   }
   return e.json(200, out)
 })
+
+// CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
+// POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
+// 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
+//    unidades e continua à venda -> publicar (estava 'rascunho').
+// 2) AP346: a página do site mostra R$ 420.000 e o catálogo dizia
+//    "A partir de R$ 490.000" -> alinhar ao site.
+routerAdd('POST', '/backend/v1/bia/integridade/corrigir', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  if (String(e.request.url.query().get('confirmar') || '') !== 'SIM') {
+    return e.json(400, { erro: 'Passe &confirmar=SIM' })
+  }
+  var out = { ok: true, passos: [] }
+
+  try {
+    var ls = $app.findRecordsByFilter('launches', "slug ~ 'villa'", '', 5, 0)
+    if (!ls.length) {
+      ls = $app.findRecordsByFilter('launches', "name ~ 'Villa'", '', 5, 0)
+    }
+    if (!ls.length) {
+      out.passos.push('VILLA: lancamento NAO encontrado')
+    } else {
+      var l = ls[0]
+      var antes = l.getString('status')
+      l.set('status', 'publicado')
+      $app.saveNoValidate(l)
+      out.passos.push('VILLA: status ' + antes + ' -> publicado')
+      out.villa_tabela_chars = String(l.getString('payment_terms') || '').length
+    }
+  } catch (ex1) {
+    out.ok = false
+    out.erro_villa = String(ex1).substring(0, 200)
+  }
+
+  try {
+    var ps = $app.findRecordsByFilter('properties', "code = 'AP346'", '', 1, 0)
+    if (!ps.length) {
+      out.passos.push('AP346: NAO encontrado')
+    } else {
+      var p = ps[0]
+      var precoAntes = p.getString('price_formatted')
+      p.set('price', 420000)
+      p.set('price_formatted', 'R$ 420.000,00')
+      $app.saveNoValidate(p)
+      out.passos.push('AP346: preco "' + precoAntes + '" -> "R$ 420.000,00"')
+    }
+  } catch (ex2) {
+    out.ok = false
+    out.erro_ap346 = String(ex2).substring(0, 200)
+  }
+
+  try {
+    var lsF = $app.findRecordsByFilter('launches', '', '-created', 50, 0)
+    out.lancamentos = []
+    for (var i = 0; i < lsF.length; i++) {
+      out.lancamentos.push({
+        nome: String(
+          lsF[i].getString('enterprise_name') || lsF[i].getString('name') || '',
+        ).substring(0, 40),
+        status: lsF[i].getString('status'),
+        tabela: String(lsF[i].getString('payment_terms') || '').length,
+      })
+    }
+  } catch (_) {}
+
+  return e.json(200, out)
+})
