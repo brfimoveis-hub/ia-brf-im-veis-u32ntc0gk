@@ -2558,7 +2558,32 @@ ${
             if (pBaths > 0) propertyContext += `Banheiros: ${pBaths}\n`
             if (pParking > 0) propertyContext += `Vagas de garagem: ${pParking}\n`
             if (pArea > 0) propertyContext += `Área Privativa: ${pArea} m²\n`
-            if (pDesc) propertyContext += `Destaques: ${pDesc}\n`
+            if (pDesc) propertyContext += `FICHA DO IMÓVEL: ${pDesc}\n`
+            // 01/12/2026: o motor NUNCA enviava os 'features' do imóvel — a Bia
+            // só via a descrição. Foi assim que ela errou "quantas vagas" e
+            // esqueceu o imóvel em foco. Agora os itens vão no contexto, um por linha.
+            try {
+              const pFeatRaw = p.getString('features')
+              if (pFeatRaw) {
+                const pFeatList = JSON.parse(pFeatRaw)
+                if (
+                  Object.prototype.toString.call(pFeatList) === '[object Array]' &&
+                  pFeatList.length > 0
+                ) {
+                  const limpos = []
+                  for (let fi = 0; fi < pFeatList.length; fi++) {
+                    let fx = String(pFeatList[fi] || '').trim()
+                    fx = fx.replace(/\u0000/g, '').trim()
+                    if (!fx || fx.length < 3) continue
+                    if (/^(null|undefined|n\/a|na|sem informa)/i.test(fx)) continue
+                    limpos.push(fx)
+                  }
+                  if (limpos.length > 0) {
+                    propertyContext += `ITENS E DIFERENCIAIS CADASTRADOS: ${limpos.join(' · ')}\n`
+                  }
+                }
+              }
+            } catch (_featErr) {}
             propertyContext += '\n'
           })
         }
