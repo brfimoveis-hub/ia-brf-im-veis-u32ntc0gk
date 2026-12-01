@@ -20,14 +20,23 @@ routerAdd('GET', '/backend/v1/bia/lancamentos/faltando', (e) => {
     var pt = String(l.getString('payment_terms') || '')
     var desc = String(l.getString('description') || '')
     var dif = String(l.getString('differentials') || '')
+    // Contagem honesta: se 'units' vier como texto serializado, length conta
+    // caracteres e vira numero falso ("185 unidades"). Só conta se for array.
     var units = l.get('units')
-    var nU = units && units.length !== undefined ? units.length : 0
-    var item = {
-      nome: nome,
-      status: l.getString('status'),
-      unidades: nU,
-      falta: [],
+    var nU = 0
+    try {
+      if (units) {
+        if (Object.prototype.toString.call(units) === '[object Array]') {
+          nU = units.length
+        } else if (typeof units === 'string') {
+          var parsedU = JSON.parse(units)
+          if (Object.prototype.toString.call(parsedU) === '[object Array]') nU = parsedU.length
+        }
+      }
+    } catch (_) {
+      nU = 0
     }
+    var item = { nome: nome, status: l.getString('status'), unidades: nU, falta: [] }
     if (pt.length < 20)
       item.falta.push('tabela de pagamento (entrada, parcelas, reforços, financiamento)')
     if (desc.length < 120) item.falta.push('descrição completa do empreendimento')
