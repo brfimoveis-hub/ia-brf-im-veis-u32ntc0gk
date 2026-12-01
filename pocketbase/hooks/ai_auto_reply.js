@@ -1244,14 +1244,25 @@ onRecordAfterCreateSuccess(function (e) {
             /1\.\s*GESTÃO DE INTERRUPÇÕES\s*[\u2010-\u2015\-—].*?sem confrontar o cliente\.?/gi,
             '',
           )
+          // CORREÇÃO 01/12/2026 — negação preservada:
+          // antes, a instrução que pedia "não mande link de cara" era REESCRITA
+          // para "apresente ... com os links oficiais" (o motor invertia a
+          // orientação do proprietário). Agora a substituição respeita a negação.
           .replace(
             /responda\s+(?:EXATAMENTE\s*:\s*)?["'“«]Com certeza,\s*vou te passar os valores agora mesmo.*?["'”»]/gi,
-            'apresente os imóveis e valores do catálogo imediatamente com os links oficiais.',
+            (trecho) => {
+              if (/n[aã]o\s+(?:mande|enviar|envie)\s+(?:o\s+)?link/i.test(txt)) return ''
+              return 'apresente o imóvel em conversa consultiva, com o valor do catálogo e sem despejar link.'
+            },
           )
           .replace(
             /Com certeza,\s*vou te passar os valores agora mesmo[.\s]*Apenas para eu te enviar a unidade com o melhor custo[\u2010-\u2015\-]benefício para o seu perfil,?\s*o que é mais importante para você além do valor\??/gi,
-            'Apresente os imóveis e valores reais do catálogo imediatamente com os links oficiais.',
+            (trecho) => {
+              if (/n[aã]o\s+(?:mande|enviar|envie)\s+(?:o\s+)?link/i.test(txt)) return ''
+              return 'Apresente o imóvel em conversa consultiva, com o valor real do catálogo e sem despejar link.'
+            },
           )
+=======
       }
 
       const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
@@ -4775,19 +4786,36 @@ Motivos: <descreva sucintamente em 1 a 2 linhas o que corrigir>`
               motherFeedback.toLowerCase().startsWith('aprovado')
 
             // GUARDA 0 — ATENDIMENTO A PEDIDO DE EBOOK/TABELA/MATERIAL COM DADOS VÁLIDOS:
-            if (
-              !isApproved &&
-              isEbookOrTableRequested &&
-              (responseText.includes('brfimoveis.com.br') ||
-                (matchedLaunch &&
-                  responseText.includes(
-                    matchedLaunch.getString('enterprise_name') ||
-                      matchedLaunch.getString('name') ||
-                      '',
-                  )))
-            ) {
+            const module0GateResponseHasRealContent = () => {
+              if (!isEbookOrTableRequested || !responseText) return false
+              // Preço, parcela, entrada, sinal, reforço, financiamento ou metragem real.
+              const temNumeroReal = /R\$\s*\d[\d.]{2,}/i.test(responseText)
+              const temCondicao = /(entrada|parcela|sinal|ato|refor[cç]o|financiad[oa]|mensais?|anuais?)/i.test(
+                responseText,
+              )
+              const temDadoImovel =
+                /(\d+\s*(?:m²|m2|metros|dormit[oó]rios?|quartos?|su[ií]tes?|vagas?))/i.test(responseText)
+              const temNomeDoImovel = !!(
+                matchedLaunch &&
+                responseText.includes(
+                  matchedLaunch.getString('enterprise_name') || matchedLaunch.getString('name') || '',
+                )
+              )
+              // Aprova se entregou NÚMERO/CONDIÇÃO real, ou o nome do imóvel em foco
+              // junto de algum dado concreto. Link isolado não conta.
+              return (temNumeroReal && (temCondicao || temNomeDoImovel)) || (temNomeDoImovel && temDadoImovel)
+            }
+
+            // CORREÇÃO 01/12/2026 (v0.0.1614):
+            // Antes, esta guarda anulava a reprovação SÓ porque a resposta continha um
+            // link do site. Isso ensinou a Bia (a cada mensagem) que responder com link
+            // era o caminho aprovado para pedido de tabela — foi a causa medida das
+            // duplicatas "pede tabela -> recebe link -> cliente repete -> recebe link".
+            // Agora a regra exige CONTEÚDO: números de preço/parcela/entrada na resposta.
+            // Link sozinho NÃO aprova mais.
+            if (module0GateResponseHasRealContent()) {
               console.log(
-                '[AI_REPLY] [MÃE IA] Anulando reprovação: resposta entrega dados/link oficial do imóvel/lançamento em foco solicitado pelo cliente.',
+                '[AI_REPLY] [MÃE IA] Anulando reprovação: resposta entrega dados reais do imóvel/lançamento solicitado pelo cliente.',
               )
               isApproved = true
             }
