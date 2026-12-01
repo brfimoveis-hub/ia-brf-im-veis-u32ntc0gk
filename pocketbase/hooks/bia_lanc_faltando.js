@@ -20,18 +20,15 @@ routerAdd('GET', '/backend/v1/bia/lancamentos/faltando', (e) => {
     var pt = String(l.getString('payment_terms') || '')
     var desc = String(l.getString('description') || '')
     var dif = String(l.getString('differentials') || '')
-    // Contagem honesta: se 'units' vier como texto serializado, length conta
-    // caracteres e vira numero falso ("185 unidades"). Só conta se for array.
-    var units = l.get('units')
+    // ARMADILHA MEDIDA 01/12/2026: l.get('units') devolve Uint8Array (bytes do
+    // JSON) e .length e o numero de BYTES — por isso o Vistage "tinha" 13.333
+    // unidades. O caminho certo e getString + JSON.parse.
     var nU = 0
     try {
-      if (units) {
-        if (Object.prototype.toString.call(units) === '[object Array]') {
-          nU = units.length
-        } else if (typeof units === 'string') {
-          var parsedU = JSON.parse(units)
-          if (Object.prototype.toString.call(parsedU) === '[object Array]') nU = parsedU.length
-        }
+      var rawU2 = String(l.getString('units') || '')
+      if (rawU2) {
+        var parsedU = JSON.parse(rawU2)
+        if (Object.prototype.toString.call(parsedU) === '[object Array]') nU = parsedU.length
       }
     } catch (_) {
       nU = 0

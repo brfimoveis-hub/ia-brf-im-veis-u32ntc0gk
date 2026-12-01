@@ -17,17 +17,16 @@ routerAdd('GET', '/backend/v1/bia/lancamentos', (e) => {
 
   for (var i = 0; i < ls.length; i++) {
     var l = ls[i]
-    // Contagem honesta: 'units' pode vir como texto serializado, e aí
-    // length conta caracteres, não unidades (ex.: "13333 unidades" no Vistage).
-    var units = l.get('units')
+    // Contagem honesta. ARMADILHA MEDIDA em 01/12/2026: no pod, l.get('units')
+    // devolve um Uint8Array (os BYTES do JSON), cujo .length e o numero de
+    // bytes, nao de unidades — foi assim que o SKY "apareceu" com 185 unidades
+    // (185 bytes) e o Vistage com 13.333. O caminho certo e getString + JSON.parse.
     var nUnits = 0
     try {
-      if (units) {
-        if (Object.prototype.toString.call(units) === '[object Array]') nUnits = units.length
-        else if (typeof units === 'string') {
-          var pu = JSON.parse(units)
-          if (Object.prototype.toString.call(pu) === '[object Array]') nUnits = pu.length
-        }
+      var rawU = String(l.getString('units') || '')
+      if (rawU) {
+        var pu = JSON.parse(rawU)
+        if (Object.prototype.toString.call(pu) === '[object Array]') nUnits = pu.length
       }
     } catch (_) {
       nUnits = 0
