@@ -97,7 +97,7 @@ routerAdd('GET', '/backend/v1/bia/teste-alto-padrao', (e) => {
     var r = { id: perguntas[q].id, pergunta: perguntas[q].msg, resposta: '', erro: '' }
     try {
       var res = $ai.chat({
-        model: { endpoint: 'chat', name: 'gemini-2.5-flash' },
+        model: 'fast',
         messages: [
           {
             role: 'system',
