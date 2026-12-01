@@ -1,12 +1,13 @@
 // ============================================================================
-// SKY — SETUP (template na Meta + campanha + importação da lista)
+// SKY — SETUP: template na Meta + campanha + importação da lista
 //
 // GET  /backend/v1/sky/setup/estado?k=...
 // POST /backend/v1/sky/setup/template?k=...&confirmar=SIM
 // POST /backend/v1/sky/setup/campanha?k=...&confirmar=SIM
+// POST /backend/v1/sky/setup/importar?k=...&confirmar=SIM&n=100&lote=1
 //
-// NÃO envia mensagem nenhuma. Só cria template e monta a campanha.
-// Tudo inline: o JSVM do PocketBase não compartilha escopo entre callbacks.
+// NÃO envia mensagem nenhuma. Só cria template e popula a fila.
+// Tudo inline: o JSVM não compartilha escopo entre callbacks.
 // ============================================================================
 
 routerAdd('GET', '/backend/v1/sky/setup/estado', (e) => {
@@ -28,49 +29,41 @@ routerAdd('GET', '/backend/v1/sky/setup/estado', (e) => {
           nome: ts[0].getString('name'),
           status: ts[0].getString('status'),
           categoria: ts[0].getString('category'),
-          idioma: ts[0].getString('language'),
         }
       : null
-  } catch (_) {
-    out.template = 'erro'
-  }
+  } catch (_) {}
 
   try {
-    var cs = $app.findRecordsByFilter(
-      'remarketing_campaigns',
-      "kind = 'sky_campanha'",
-      '-created',
-      1,
-      0,
-    )
+    var cs = $app.findRecordsByFilter('sky_campanha', '', '-created', 1, 0)
     out.campanha = cs.length
       ? {
           id: cs[0].id,
-          nome: cs[0].getString('name'),
+          nome: cs[0].getString('nome'),
           status: cs[0].getString('status'),
-          total: cs[0].getInt('total_recipients'),
-          teto_dia: cs[0].getInt('daily_cap'),
           template: cs[0].getString('template_name'),
+          daily_cap: cs[0].getInt('daily_cap'),
+          total: cs[0].getInt('total'),
         }
       : null
-  } catch (_) {
-    out.campanha = 'erro'
-  }
+  } catch (_) {}
 
   try {
-    out.fila = $app.findRecordsByFilter(
-      'remarketing_recipients',
+    out.fila = $app.findRecordsByFilter('sky_destinatario', '', '', 20000, 0).length
+  } catch (_) {}
+  try {
+    out.fila_queued = $app.findRecordsByFilter(
+      'sky_destinatario',
       "status = 'queued'",
       '',
-      10000,
+      20000,
       0,
     ).length
   } catch (_) {}
   try {
-    out.optout = $app.findRecordsByFilter('wa_optout', '', '', 10000, 0).length
+    out.optout = $app.findRecordsByFilter('wa_optout', '', '', 20000, 0).length
   } catch (_) {}
   try {
-    out.ledger = $app.findRecordsByFilter('wa_send_ledger', '', '', 10000, 0).length
+    out.ledger = $app.findRecordsByFilter('wa_send_ledger', '', '', 20000, 0).length
   } catch (_) {}
 
   return e.json(200, out)
@@ -90,24 +83,14 @@ routerAdd('POST', '/backend/v1/sky/setup/template', (e) => {
     if (us.length) user = us[0]
   } catch (_) {}
   if (!user) return e.json(500, { erro: 'sem usuario' })
-
   var tok = (user.getString('meta_whatsapp_access_token') || '').trim()
-  var sec = (user.getString('meta_app_secret') || '').trim()
   if (!tok) return e.json(500, { erro: 'token ausente' })
 
   var TPL = 'brf_sky_convite'
-  var BODY =
-    'Bom dia, {{1}}.\n\n' +
-    'Como ja consta em nossos arquivos, temos a satisfacao de apresentar o SKY - nem a Agronomica, ' +
-    'polo de maior valorizacao da Grande Florianopolis.\n\n' +
-    'Se fizer sentido para voce ou para sua empresa neste momento, sera um prazer receber voce em ' +
-    'uma reuniao na sede do SKY, onde apresentamos o projeto completo.\n\n' +
-    'Se preferir nao receber mensagens, basta responder NAO.'
-
   var out = { ok: true, passos: [] }
   var waba = '3542548689255402'
 
-  // já existe?
+  // já existe na Meta?
   try {
     var r0 = $http.send({
       url:
@@ -125,16 +108,17 @@ routerAdd('POST', '/backend/v1/sky/setup/template', (e) => {
           out.status_meta = r0.json.data[i].status
           out.passos.push('template ja existe na Meta: ' + r0.json.data[i].status)
           try {
-            var ts0 = $app.findRecordsByFilter(
+            var t0 = $app.findRecordsByFilter(
               'whatsapp_templates',
               "name = '" + TPL + "'",
               '-created',
               1,
               0,
             )
-            if (ts0.length) {
-              ts0[0].set('status', r0.json.data[i].status)
-              $app.saveNoValidate(ts0[0])
+            if (t0.length) {
+              t0[0].set('status', r0.json.data[i].status)
+              $app.saveNoValidate(t0[0])
+              out.passos.push('status sincronizado no CRM')
             }
           } catch (_) {}
           return e.json(200, out)
@@ -142,6 +126,14 @@ routerAdd('POST', '/backend/v1/sky/setup/template', (e) => {
       }
     }
   } catch (_) {}
+
+  var BODY =
+    'Bom dia, {{1}}.\n\n' +
+    'Como ja consta em nossos arquivos, temos a satisfacao de apresentar o SKY, na Agronomica, ' +
+    'polo de maior valorizacao da Grande Florianopolis.\n\n' +
+    'Se fizer sentido para voce ou para sua empresa neste momento, sera um prazer receber voce em ' +
+    'uma reuniao na sede do SKY, onde apresentamos o projeto completo.\n\n' +
+    'Se preferir nao receber mensagens, basta responder NAO.'
 
   var payload = {
     name: TPL,
@@ -215,49 +207,37 @@ routerAdd('POST', '/backend/v1/sky/setup/campanha', (e) => {
     return e.json(400, { erro: 'Passe &confirmar=SIM' })
   }
 
-  var user = null
-  try {
-    var us = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
-    if (us.length) user = us[0]
-  } catch (_) {}
-  if (!user) return e.json(500, { erro: 'sem usuario' })
-
-  var out = { ok: true, passos: [] }
   var teto = 150
   try {
     var qt = parseInt(String(e.request.url.query().get('teto') || '150'), 10)
     if (qt > 0 && qt <= 250) teto = qt
   } catch (_) {}
 
+  var out = { ok: true, passos: [] }
+
   try {
-    var cs = $app.findRecordsByFilter(
-      'remarketing_campaigns',
-      "kind = 'sky_campanha'",
-      '-created',
-      1,
-      0,
-    )
+    var cs = $app.findRecordsByFilter('sky_campanha', '', '-created', 1, 0)
     if (cs.length) {
+      cs[0].set('daily_cap', teto)
+      $app.saveNoValidate(cs[0])
       out.campanha_id = cs[0].id
-      out.passos.push('campanha ja existia (id ' + cs[0].id + ')')
+      out.passos.push('campanha ja existia — teto atualizado para ' + teto)
     } else {
-      var colC = $app.findCollectionByNameOrId('remarketing_campaigns')
+      var colC = $app.findCollectionByNameOrId('sky_campanha')
       var camp = new Record(colC)
-      camp.set('user_id', user.id)
-      camp.set('name', 'SKY - Agronomica')
-      camp.set('segment', 'lista celular 48/47 depurada')
-      camp.set('message_text', 'convite SKY (template brf_sky_convite)')
+      camp.set('nome', 'SKY - Agronomica')
       camp.set('template_name', 'brf_sky_convite')
       camp.set('template_language', 'pt_BR')
       camp.set('status', 'draft')
-      camp.set('kind', 'sky_campanha')
       camp.set('daily_cap', teto)
+      camp.set('total', 0)
+      camp.set('sent_count', 0)
+      camp.set('failed_count', 0)
       camp.set('sent_today', 0)
-      camp.set('batch_size', 25)
-      camp.set('batch_interval_minutes', 60)
+      camp.set('observacao', 'lista celular 48/47 depurada - convite SKY')
       $app.save(camp)
       out.campanha_id = camp.id
-      out.passos.push('campanha criada (teto diario ' + teto + ')')
+      out.passos.push('campanha criada com teto diario ' + teto)
     }
   } catch (exC) {
     return e.json(500, { erro: 'campanha: ' + String(exC).substring(0, 220) })
