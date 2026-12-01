@@ -51,6 +51,54 @@ routerAdd('POST', '/backend/v1/bia/lm343/corrigir-link', (e) => {
   return e.json(200, out)
 })
 
+// DIAGNOSTICO: por que a contagem de unidades vira 185/13333?
+// GET /backend/v1/bia/unidades/tipo?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/unidades/tipo', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { itens: [] }
+  var ls = $app.findRecordsByFilter('launches', '', '-created', 20, 0)
+  for (var i = 0; i < ls.length; i++) {
+    var l = ls[i]
+    var u = l.get('units')
+    var it = {
+      nome: String(l.getString('enterprise_name') || l.getString('name')).substring(0, 28),
+    }
+    it.tipoof = typeof u
+    try {
+      it.tostring = Object.prototype.toString.call(u)
+    } catch (ex) {
+      it.tostring = 'ERRO ' + String(ex).substring(0, 40)
+    }
+    try {
+      it.len = u && u.length !== undefined ? u.length : 'sem length'
+    } catch (ex) {
+      it.len = 'ERRO'
+    }
+    try {
+      it.json_len = JSON.stringify(u).length
+    } catch (ex) {
+      it.json_len = 'ERRO'
+    }
+    try {
+      it.json_head = JSON.stringify(u).substring(0, 150)
+    } catch (ex) {
+      it.json_head = 'ERRO'
+    }
+    try {
+      var raw = l.getString('units')
+      it.getString_tipo = typeof raw
+      it.getString_len = (raw || '').length
+      it.getString_head = String(raw).substring(0, 120)
+    } catch (ex) {
+      it.getString_head = 'ERRO ' + String(ex).substring(0, 40)
+    }
+    out.itens.push(it)
+  }
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
