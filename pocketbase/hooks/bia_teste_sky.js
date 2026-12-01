@@ -98,6 +98,9 @@ routerAdd('GET', '/backend/v1/bia/teste-sky', (e) => {
         'Valor: ' +
         pp.getString('price_formatted') +
         '\n' +
+        'Link oficial: ' +
+        pp.getString('url') +
+        '\n' +
         'DESCRICAO COMPLETA (fonte da verdade):\n' +
         String(pp.getString('description') || '').substring(0, 6000) +
         '\n' +

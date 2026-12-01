@@ -79,6 +79,18 @@ routerAdd('POST', '/backend/v1/bia/lm347/gravar', (e) => {
 
   var out = { ok: true, passos: [], pendencias: [] }
 
+  // O codigo antigo (LM343) foi substituido pelo LM347; garante que nenhum
+  // resquicio do LM343 fique ativo no catalogo nem na descricao.
+  try {
+    var antigos = $app.findRecordsByFilter('properties', "code = 'LM343'", '', 5, 0)
+    for (var ai = 0; ai < antigos.length; ai++) {
+      try {
+        $app.delete(antigos[ai])
+        out.passos.push('LM343 residual removido')
+      } catch (_) {}
+    }
+  } catch (_) {}
+
   try {
     var ps = $app.findRecordsByFilter('properties', "code = 'LM347'", '', 1, 0)
     var p = null
