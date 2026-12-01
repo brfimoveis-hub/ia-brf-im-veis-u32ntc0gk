@@ -2370,8 +2370,93 @@ ${
             }
           }
         }
+        // ==========================================================
+        // CATÁLOGO COMPLETO (01/12/2026) — pedido do Mauro: "a Bia precisa
+        // ter conhecimento profundo de TODOS os imóveis do site".
+        //
+        // Antes ela recebia no máximo 6 imóveis por mensagem e o bloco era
+        // cortado em 7.000 caracteres — com 53 imóveis ativos, ela conhecia
+        // ~11% do estoque e não conseguia casar o que o cliente pede com o
+        // que a BRF tem.
+        //
+        // Agora, além dos imóveis em foco, entra um PANORAMA COMPLETO e COMPACTO
+        // de todo o estoque ativo (uma linha por imóvel, com bairro, tipo,
+        // dormitórios, metragem, preço e os 2 principais diferenciais). O
+        // imóvel em foco continua vindo completo, como antes.
+        // ==========================================================
+        try {
+          var catalogoTodos = $app.findRecordsByFilter(
+            'properties',
+            'is_active = true',
+            '-price',
+            200,
+            0,
+          )
+          if (catalogoTodos && catalogoTodos.length > 0) {
+            var linhasCatalogo = []
+            for (var cIdx = 0; cIdx < catalogoTodos.length; cIdx++) {
+              var cp = catalogoTodos[cIdx]
+              var cpCode = (cp.getString('code') || '').trim()
+              var cpTipo = cp.getString('property_type') || ''
+              var cpBairro = cp.getString('neighborhood') || ''
+              var cpCidade = cp.getString('city') || ''
+              var cpDorms = cp.getInt('bedrooms')
+              var cpSuites = cp.getInt('suites')
+              var cpVagas = cp.getInt('parking_spaces')
+              var cpArea = cp.getFloat('area_privativa')
+              var cpPreco = cp.getFloat('price')
+              var cpPrecoTxt = cp.getString('price_formatted') || ''
+              var cpUrl = cp.getString('url') || ''
+              var cpFeat = String(cp.getString('features') || '').replace(/[\[\]"]/g, '')
+              var cpDif = ''
+              if (cpFeat) {
+                var arrFeat = cpFeat.split(',')
+                var uteis = []
+                for (var fI = 0; fI < arrFeat.length && uteis.length < 2; fI++) {
+                  var fx = arrFeat[fI].trim()
+                  if (fx && fx.length > 3) uteis.push(fx)
+                }
+                cpDif = uteis.join(', ')
+              }
+              var linha =
+                cpCode +
+                ' | ' +
+                cpTipo +
+                ' | ' +
+                (cpBairro ? cpBairro + ', ' : '') +
+                cpCidade +
+                (cpDorms > 0 ? ' | ' + cpDorms + ' dorm' : '') +
+                (cpSuites > 0 ? ' (' + cpSuites + ' suíte' + (cpSuites > 1 ? 's' : '') + ')' : '') +
+                (cpVagas > 0 ? ' | ' + cpVagas + ' vaga' + (cpVagas > 1 ? 's' : '') : '') +
+                (cpArea > 0 ? ' | ' + Math.round(cpArea) + 'm²' : '') +
+                ' | ' +
+                (cpPrecoTxt
+                  ? cpPrecoTxt.replace('A partir de ', '').substring(0, 40)
+                  : cpPreco > 0
+                    ? 'R$ ' + Math.round(cpPreco)
+                    : 'sob consulta') +
+                (cpDif ? ' | ' + cpDif : '') +
+                (cpUrl ? ' | ' + cpUrl : '')
+              linhasCatalogo.push(linha)
+            }
+            propertyContext +=
+              '\n[ESTOQUE COMPLETO ATIVO — ' +
+              catalogoTodos.length +
+              ' IMÓVEIS]\n' +
+              'Este é o estoque real da BRF Imóveis hoje. Use para casar o que o cliente pede com o que existe. ' +
+              'Formato: código | tipo | bairro, cidade | dormitórios | vagas | metragem | preço | diferenciais | link.\n\n' +
+              linhasCatalogo.join('\n') +
+              '\n\n'
+            console.log(
+              '[AI_REPLY] Estoque completo injetado: ' + catalogoTodos.length + ' imóveis ativos.',
+            )
+          }
+        } catch (catErr) {
+          console.warn('[AI_REPLY] Aviso ao montar estoque completo: ' + String(catErr))
+        }
+
         if (matchedProps.length > 0) {
-          propertyContext = '\n[CATÁLOGO DE IMÓVEIS REAIS - BRF IMÓVEIS (www.brfimoveis.com.br)]\n'
+          propertyContext += '\n[IMÓVEIS EM FOCO NESTA CONVERSA — DETALHE COMPLETO]\n'
           propertyContext +=
             'ESTES IMÓVEIS ESTÃO CONFIRMADOS E DISPONÍVEIS NO CATÁLOGO. Se o cliente perguntou por eles ou por opções semelhantes, CONFIRME que temos sim disponíveis e apresente as informações e links oficiais abaixo:\n\n'
 
@@ -4244,10 +4329,17 @@ DIRETRIZ OBRIGATÓRIA: Responda informando o valor "a partir de ${matchedTargetP
           ? (combinedContextText || '').substring(0, 14000) +
             '\n... [contexto RAG truncado a 14000 caracteres]'
           : combinedContextText || ''
+      // CORRECAO 01/12/2026: era 7.000 caracteres, o que cortava o estoque antes
+      // de chegar ao fim (53 imóveis). Agora 26.000 — cabe o estoque completo
+      // (uma linha por imóvel) mais o detalhe dos imóveis em foco. O panorama
+      // vem PRIMEIRO, então um corte eventual atinge só o detalhe do fim.
+      const CATALOGO_MAX_CHARS = 26000
       const safePropertyContext =
-        (propertyContext || '').length > 7000
-          ? (propertyContext || '').substring(0, 7000) +
-            '\n... [catálogo truncado a 7000 caracteres]'
+        (propertyContext || '').length > CATALOGO_MAX_CHARS
+          ? (propertyContext || '').substring(0, CATALOGO_MAX_CHARS) +
+            '\n... [catálogo truncado a ' +
+            CATALOGO_MAX_CHARS +
+            ' caracteres]'
           : propertyContext || ''
 
       // REGRA DE CADÊNCIA UNIVERSAL: As cadências de movimentação são ÚNICAS para todo e qualquer atendimento,
