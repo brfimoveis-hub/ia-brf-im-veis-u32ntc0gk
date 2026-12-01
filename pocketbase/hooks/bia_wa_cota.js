@@ -111,6 +111,41 @@ routerAdd('GET', '/backend/v1/bia/wa/cota', (e) => {
     out.erro_conv = String(ex4).substring(0, 160)
   }
 
+  // ---------- 4.b) envios x falhas de hoje, por tipo de mensagem ----------
+  try {
+    var hoje = new Date().toISOString().substring(0, 10) + ' 00:00:00'
+    var lg = $app.findRecordsByFilter(
+      'system_logs',
+      "created >= '" + hoje + "'",
+      '-created',
+      1000,
+      0,
+    )
+    var tipos = {}
+    for (var z = 0; z < lg.length; z++) {
+      var tz = String(lg[z].getString('type') || '(vazio)')
+      tipos[tz] = (tipos[tz] || 0) + 1
+    }
+    out.hoje_por_tipo = tipos
+  } catch (ex6) {
+    out.erro_hoje = String(ex6).substring(0, 160)
+  }
+
+  // ---------- 4.c) quantos clientes a régua REALMENTE tocou hoje ----------
+  try {
+    var hoje2 = new Date().toISOString().substring(0, 10)
+    var step = $app.findRecordsByFilter(
+      'system_logs',
+      "type = 'cadence_step_advance' && created >= '" + hoje2 + " 00:00:00'",
+      '-created',
+      500,
+      0,
+    )
+    out.regua_hoje = step.length
+  } catch (_) {
+    out.regua_hoje = 'erro'
+  }
+
   // ---------- 5) analytics de conversa da Meta (se a conta expõe) ----------
   var user = null
   try {
