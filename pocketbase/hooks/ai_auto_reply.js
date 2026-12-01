@@ -2645,7 +2645,11 @@ ${
           if (fichaFocoProp.desc) {
             propertyContext +=
               'DESCRICAO COMPLETA (fonte da verdade para este imovel):\n' +
-              String(fichaFocoProp.desc).substring(0, 6000) +
+              // 01/12/2026: era 6.000. A tabela de unidades do SKY sozinha tem
+              // ~5.100 chars, e ela PRECISA caber inteira: um cliente de alto
+              // padrao pergunta valor e o valor tem de estar aqui. 14.000 cabe
+              // a ficha + a tabela, dentro do CATALOGO_MAX_CHARS de 40.000.
+              String(fichaFocoProp.desc).substring(0, 14000) +
               '\n'
           }
           if (fichaFocoProp.feat) {
