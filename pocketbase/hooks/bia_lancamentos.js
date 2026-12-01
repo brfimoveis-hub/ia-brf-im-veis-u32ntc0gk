@@ -17,9 +17,21 @@ routerAdd('GET', '/backend/v1/bia/lancamentos', (e) => {
 
   for (var i = 0; i < ls.length; i++) {
     var l = ls[i]
+    // Contagem honesta: 'units' pode vir como texto serializado, e aí
+    // length conta caracteres, não unidades (ex.: "13333 unidades" no Vistage).
     var units = l.get('units')
     var nUnits = 0
-    if (units && units.length !== undefined) nUnits = units.length
+    try {
+      if (units) {
+        if (Object.prototype.toString.call(units) === '[object Array]') nUnits = units.length
+        else if (typeof units === 'string') {
+          var pu = JSON.parse(units)
+          if (Object.prototype.toString.call(pu) === '[object Array]') nUnits = pu.length
+        }
+      }
+    } catch (_) {
+      nUnits = 0
+    }
     var pt = String(l.getString('payment_terms') || '')
     var desc = String(l.getString('description') || '')
     var dif = String(l.getString('differentials') || '')
