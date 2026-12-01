@@ -2435,11 +2435,13 @@ ${
         // imóvel em foco continua vindo completo, como antes.
         // ==========================================================
         try {
+          // Antes limitava a 200 imoveis — o teto real agora e o espaco no prompt
+          // (40.000 chars), nao uma contagem fixa. 500 cobre anos de crescimento.
           var catalogoTodos = $app.findRecordsByFilter(
             'properties',
             'is_active = true',
             '-price',
-            200,
+            500,
             0,
           )
           if (catalogoTodos && catalogoTodos.length > 0) {
@@ -2472,36 +2474,45 @@ ${
                 }
                 cpDif = uteis.join(', ')
               }
-              // Linha do estoque: campos ESTRUTURADOS (os confiaveis) e, por
-              // ultimo, o texto do cadastro entre aspas — assim a IA distingue
-              // "dado confirmado" de "descricao do anuncio" e nao vira invencao.
+              // FORMATO COMPACTO (01/12/2026) — medido: o formato anterior
+              // gastava ~224 chars por imóvel (11407 para 51). Este gasta ~94,
+              // o que deixa espaco real para centenas de imoveis no mesmo teto.
+              // O link antigo tem ~110 chars e NAO pode ser encurtado: testado,
+              // brfimoveis.com.br/317 responde 404; a URL completa e o link valido.
+              var precoCompacto = ''
+              if (cpPrecoTxt) {
+                precoCompacto = cpPrecoTxt
+                  .replace('A partir de ', '')
+                  .replace(' (consultar tabela atualizada)', '')
+                  .substring(0, 30)
+              } else if (cpPreco > 0) {
+                precoCompacto = 'R$ ' + Math.round(cpPreco)
+              } else {
+                precoCompacto = 'sob consulta'
+              }
               var linha =
                 cpCode +
-                ' | ' +
-                cpTipo +
-                ' | ' +
-                (cpBairro ? cpBairro + ', ' : '') +
-                cpCidade +
-                (cpDorms > 0 ? ' | ' + cpDorms + ' dorm' : '') +
-                (cpSuites > 0 ? ' (' + cpSuites + ' suíte' + (cpSuites > 1 ? 's' : '') + ')' : '') +
-                (cpVagas > 0 ? ' | ' + cpVagas + ' vaga' + (cpVagas > 1 ? 's' : '') : '') +
-                (cpArea > 0 ? ' | ' + Math.round(cpArea) + 'm²' : '') +
-                ' | ' +
-                (cpPrecoTxt
-                  ? cpPrecoTxt.replace('A partir de ', '').substring(0, 40)
-                  : cpPreco > 0
-                    ? 'R$ ' + Math.round(cpPreco)
-                    : 'sob consulta') +
-                (cpDif ? ' | ' + cpDif : '') +
-                (cpUrl ? ' | ' + cpUrl : '')
+                '|' +
+                cpTipo.substring(0, 14) +
+                '|' +
+                (cpBairro || cpCidade) +
+                (cpDorms > 0 ? '|' + cpDorms : '') +
+                (cpSuites > 0 ? '/' + cpSuites + 's' : '') +
+                (cpVagas > 0 ? '|' + cpVagas + 'v' : '') +
+                (cpArea > 0 ? '|' + Math.round(cpArea) + 'm' : '') +
+                '|' +
+                precoCompacto +
+                (cpDif ? '|' + cpDif.substring(0, 45) : '') +
+                (cpUrl ? '|' + cpUrl : '')
               linhasCatalogo.push(linha)
             }
             propertyContext +=
               '\n[ESTOQUE COMPLETO ATIVO — ' +
               catalogoTodos.length +
               ' IMÓVEIS]\n' +
-              'Este é o estoque real da BRF Imóveis hoje. Use para casar o que o cliente pede com o que existe. ' +
-              'Formato: código | tipo | bairro, cidade | dormitórios | vagas | metragem | preço | diferenciais | link.\n\n' +
+              'Estoque real da BRF Imóveis hoje. Use para casar o que o cliente pede com o que existe. ' +
+              'Leia assim: codigo|tipo|bairro|dorms/suites|vagas|metragem|preco|diferenciais|link. ' +
+              'Ex.: AP317|Apartamento|Coqueiros|4/4s|2v|300m|R$ 4.700.000,00|Frente mar, 4 suites|https://...\n\n' +
               linhasCatalogo.join('\n') +
               '\n\n'
             console.log(
@@ -4528,7 +4539,10 @@ DIRETRIZ OBRIGATÓRIA: Responda informando o valor "a partir de ${matchedTargetP
       // de chegar ao fim (53 imóveis). Agora 26.000 — cabe o estoque completo
       // (uma linha por imóvel) mais o detalhe dos imóveis em foco. O panorama
       // vem PRIMEIRO, então um corte eventual atinge só o detalhe do fim.
-      const CATALOGO_MAX_CHARS = 26000
+      // 01/12/2026: 7.000 -> 26.000 -> 40.000. O estoque no formato compacto
+      // gasta ~94 chars por imovel (+~110 do link), entao 40.000 acomoda com
+      // folga o catalogo de hoje (51) e centenas de imoveis no futuro.
+      const CATALOGO_MAX_CHARS = 40000
       const safePropertyContext =
         (propertyContext || '').length > CATALOGO_MAX_CHARS
           ? (propertyContext || '').substring(0, CATALOGO_MAX_CHARS) +
