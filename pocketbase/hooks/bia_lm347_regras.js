@@ -81,7 +81,12 @@ routerAdd('POST', '/backend/v1/bia/lm347/regras', (e) => {
     '(ex.: R$ 1.050.000,00 na cota 1901). NAO e o preco do imovel.\n' +
     'Quando o cliente perguntar "quanto custa", a resposta e o CUSTO TOTAL. ' +
     'Quando perguntar "quanto tenho que dar de entrada", a resposta e o APORTE. ' +
-    'Nunca apresente o aporte como se fosse o valor do apartamento.\n\n' +
+    'Nunca apresente o aporte como se fosse o valor do apartamento.\n' +
+    'REGRA DE OURO: se o cliente perguntou o valor, RESPONDA O VALOR na mesma ' +
+    'mensagem, antes de qualquer pergunta. Ex.: "as 3 suites partem de R$ 3.138.863,74 ' +
+    'e as 4 suites vao ate R$ 5.531.891,37". NUNCA responda so com uma pergunta de ' +
+    'qualificacao quando ele pediu um numero — isso faz o cliente de alto padrao ' +
+    'desistir. Depois de dar o numero, ai sim faca uma pergunta.\n\n' +
     '=== NAO HA FINANCIAMENTO BANCARIO ===\n' +
     'Esta venda NAO tem financiamento bancario, nao tem FGTS e nao e direto com ' +
     'construtora no sentido tradicional. O pagamento e: aporte inicial em ate 8x + ' +
