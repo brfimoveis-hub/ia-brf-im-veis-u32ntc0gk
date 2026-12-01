@@ -51,6 +51,128 @@ routerAdd('POST', '/backend/v1/bia/lm343/corrigir-link', (e) => {
   return e.json(200, out)
 })
 
+// PAINEL DA ROTINA MATINAL: mede o que o resumo das 7h precisa.
+// GET /backend/v1/bia/painel?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/painel', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { agora: new Date().toISOString() }
+
+  // ---- fila da regua ----
+  try {
+    var cs = $app.findRecordsByFilter('customers', '', '-created', 900, 0)
+    var vencidos = 0,
+      futuros = 0,
+      sem = 0
+    var idade = { '0-3d': 0, '4-7d': 0, '8-15d': 0, '16-30d': 0, '>30d': 0 }
+    var agora = new Date().getTime()
+    for (var i = 0; i < cs.length; i++) {
+      var nf = String(cs[i].getString('next_follow_up_at') || '')
+      if (!nf) {
+        sem++
+        continue
+      }
+      var t = 0
+      try {
+        t = new Date(nf.replace(' ', 'T')).getTime()
+      } catch (_) {
+        continue
+      }
+      if (!t) {
+        sem++
+        continue
+      }
+      var dias = (agora - t) / 86400000
+      if (dias < 0) {
+        futuros++
+        continue
+      }
+      vencidos++
+      if (dias <= 3) idade['0-3d']++
+      else if (dias <= 7) idade['4-7d']++
+      else if (dias <= 15) idade['8-15d']++
+      else if (dias <= 30) idade['16-30d']++
+      else idade['>30d']++
+    }
+    out.regua = {
+      clientes: cs.length,
+      vencidos: vencidos,
+      futuros: futuros,
+      sem_agendamento: sem,
+      idade: idade,
+      acima_do_teto_7d: idade['8-15d'] + idade['16-30d'] + idade['>30d'],
+    }
+  } catch (ex1) {
+    out.erro_regua = String(ex1).substring(0, 160)
+  }
+
+  // ---- conversas e respostas de hoje ----
+  try {
+    var agora2 = new Date()
+    var virada = new Date(agora2.getTime() - 24 * 3600 * 1000)
+      .toISOString()
+      .replace('T', ' ')
+      .substring(0, 19)
+    var logs = $app.findRecordsByFilter(
+      'system_logs',
+      "created >= '" + virada + "'",
+      '-created',
+      500,
+      0,
+    )
+    var porTipo = {}
+    for (var j = 0; j < logs.length; j++) {
+      var tp = String(logs[j].getString('type') || 'sem_tipo')
+      porTipo[tp] = (porTipo[tp] || 0) + 1
+    }
+    out.logs_24h = { total: logs.length, por_tipo: porTipo }
+  } catch (ex2) {
+    out.erro_logs = String(ex2).substring(0, 160)
+  }
+
+  // ---- estagio dos clientes (onde travou) ----
+  try {
+    var todos = $app.findRecordsByFilter('customers', '', '-created', 1000, 0)
+    var porEstagio = {}
+    for (var k = 0; k < todos.length; k++) {
+      var st = String(
+        todos[k].getString('follow_up_stage') || todos[k].getString('stage') || '(sem estagio)',
+      )
+      porEstagio[st] = (porEstagio[st] || 0) + 1
+    }
+    out.por_estagio = porEstagio
+  } catch (ex3) {
+    out.erro_estagio = String(ex3).substring(0, 160)
+  }
+
+  // ---- controle de envio do dia ----
+  try {
+    var caps = $app.findRecordsByFilter('app_controls', "name = 'regua_daily_cap'", '', 1, 0)
+    out.teto_diario = caps.length ? caps[0].getBool('is_active') : 'nao configurado'
+    var ativo = $app.findRecordsByFilter(
+      'app_controls',
+      "name = 'regua_automations_active'",
+      '',
+      1,
+      0,
+    )
+    out.regua_ligada = ativo.length ? ativo[0].getBool('is_active') : 'nao configurado'
+    var idadeCtl = $app.findRecordsByFilter(
+      'app_controls',
+      "name = 'regua_max_idade_horas'",
+      '',
+      1,
+      0,
+    )
+    out.teto_idade_horas = idadeCtl.length ? idadeCtl[0].getBool('is_active') : 'padrao 168'
+  } catch (ex4) {
+    out.erro_flags = String(ex4).substring(0, 160)
+  }
+
+  return e.json(200, out)
+})
+
 // DIAGNOSTICO: por que a contagem de unidades vira 185/13333?
 // GET /backend/v1/bia/unidades/tipo?k=brf-analista-2026
 routerAdd('GET', '/backend/v1/bia/unidades/tipo', (e) => {
