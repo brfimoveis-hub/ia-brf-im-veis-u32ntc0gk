@@ -176,6 +176,39 @@ routerAdd('GET', '/backend/v1/bia/painel', (e) => {
   return e.json(200, out)
 })
 
+// CORRECAO AP317 (02/12/2026) — o campo features dizia "4 vagas", mas a
+// estrutura (parking_spaces) e a propria pagina do site dizem 2 vagas
+// cobertas + hobby-box + vaga nautica. Era essa a origem do "4 vagas" que a
+// Bia repetia para o cliente e que o teste de 01/12 nao conseguiu travar.
+// POST /backend/v1/bia/fix-ap317?k=brf-analista-2026&confirmar=SIM
+routerAdd('POST', '/backend/v1/bia/fix-ap317', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  if (String(e.request.url.query().get('confirmar') || '') !== 'SIM') {
+    return e.json(400, { erro: 'Passe &confirmar=SIM' })
+  }
+  var out = { ok: true }
+  try {
+    var ps = $app.findRecordsByFilter('properties', "code = 'AP317'", '', 1, 0)
+    if (!ps.length) return e.json(404, { erro: 'AP317 nao encontrado' })
+    var p = ps[0]
+    out.antes = p.getString('features')
+    out.vagas_estrutura = p.getInt('parking_spaces')
+    var nova =
+      '["Frente mar (Baia Sul)","4 suites","300 m2 privativos","2 vagas cobertas + hobby-box + vaga nautica","Living imponente"]'
+    p.set('features', nova)
+    p.set('parking_spaces', 2)
+    $app.saveNoValidate(p)
+    out.depois = p.getString('features')
+    out.ok = true
+  } catch (ex) {
+    out.ok = false
+    out.erro = String(ex).substring(0, 200)
+  }
+  return e.json(200, out)
+})
+
 // DIAGNOSTICO: por que a contagem de unidades vira 185/13333?
 // GET /backend/v1/bia/unidades/tipo?k=brf-analista-2026
 routerAdd('GET', '/backend/v1/bia/unidades/tipo', (e) => {
