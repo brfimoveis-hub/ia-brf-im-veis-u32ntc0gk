@@ -416,6 +416,213 @@ routerAdd('POST', '/backend/v1/bia/audio/testar-real', (e) => {
   return e.json(200, out)
 })
 
+// PROVA DO appsecret_proof (02/12/2026) — a Meta recusa o GET da mídia sem a
+// prova. Esta rota baixa o último áudio recebido e transcreve pelo Groq,
+// exatamente como o webhook corrigido faz agora.
+// GET /backend/v1/bia/audio/prova?k=brf-analista-2026&media=ID
+routerAdd('GET', '/backend/v1/bia/audio/prova', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, passos: [], comparativo: {} }
+
+  var user = null
+  try {
+    var us = $app.findRecordsByFilter('users', "meta_whatsapp_access_token != ''", '-updated', 1, 0)
+    if (us.length) user = us[0]
+  } catch (_) {}
+  if (!user) return e.json(500, { erro: 'sem usuario/token' })
+  var token = user.getString('meta_whatsapp_access_token') || ''
+  var sec = (user.getString('meta_app_secret') || '').trim()
+  if (!sec) sec = (user.getString('meta_instagram_app_secret') || '').trim()
+  out.tem_app_secret = !!sec
+
+  // media id: do parâmetro, ou procuramos no histórico de conversas
+  var mediaId = String(e.request.url.query().get('media') || '')
+  out.media_origem = mediaId ? 'parametro' : ''
+
+  if (!mediaId) {
+    // procura mensagem de áudio recente: a conversa guarda '[Áudio'
+    try {
+      var convs = $app.findRecordsByFilter(
+        'conversations',
+        "sender = 'customer'",
+        '-created',
+        30,
+        0,
+      )
+      out.conversas_olhadas = convs.length
+      for (var i = 0; i < convs.length; i++) {
+        var ct = String(convs[i].getString('content') || '')
+        if (ct.indexOf('[Áudio') !== -1) {
+          out.achou_marca_audio = ct.substring(0, 80)
+          break
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (!mediaId) {
+    out.aviso = 'Preciso do media_id: passe &media=ID ou mande um audio novo.'
+    out.ok = false
+    return e.json(200, out)
+  }
+
+  var proof = ''
+  try {
+    if (sec) proof = '&appsecret_proof=' + $security.hs256(String(token), sec)
+  } catch (_) {}
+
+  // --- A) SEM a prova (como estava antes)
+  try {
+    var a = $http.send({
+      url: 'https://graph.facebook.com/v21.0/' + mediaId + '?fields=url,mime_type,file_size',
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token },
+      timeout: 20,
+    })
+    out.comparativo.sem_proof_status = a.statusCode
+    out.comparativo.sem_proof_url = !!(a.json && a.json.url)
+    try {
+      out.comparativo.sem_proof_erro = String(
+        (a.json && a.json.error && a.json.error.message) || '',
+      ).substring(0, 140)
+    } catch (_) {}
+  } catch (exA) {
+    out.comparativo.sem_proof_erro = String(exA).substring(0, 120)
+  }
+
+  // --- B) COM a prova (como ficou agora)
+  var url = ''
+  var mime = 'audio/ogg'
+  try {
+    var b = $http.send({
+      url:
+        'https://graph.facebook.com/v21.0/' + mediaId + '?fields=url,mime_type,file_size' + proof,
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token },
+      timeout: 20,
+    })
+    out.comparativo.com_proof_status = b.statusCode
+    if (b.json) {
+      url = String(b.json.url || '')
+      mime = String(b.json.mime_type || 'audio/ogg')
+      out.comparativo.file_size = b.json.file_size || 0
+    }
+    out.comparativo.com_proof_url = !!url
+    try {
+      out.comparativo.com_proof_erro = String(
+        (b.json && b.json.error && b.json.error.message) || '',
+      ).substring(0, 140)
+    } catch (_) {}
+  } catch (exB) {
+    out.comparativo.com_proof_erro = String(exB).substring(0, 120)
+  }
+
+  out.passos.push({
+    p: '1. GET da midia com appsecret_proof',
+    ok: !!url,
+    status: out.comparativo.com_proof_status,
+  })
+  if (!url) {
+    out.ok = false
+    out.erro = 'mesmo com a prova nao veio URL'
+    return e.json(200, out)
+  }
+
+  // --- C) download
+  var bin = null
+  try {
+    var d = $http.send({
+      url: url,
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token },
+      timeout: 40,
+    })
+    out.passos.push({
+      p: '2. download',
+      ok: d.statusCode === 200,
+      bytes: d.body ? d.body.length : 0,
+    })
+    if (d.statusCode === 200 && d.body && d.body.length > 0) bin = d.body
+  } catch (exD) {
+    out.passos.push({ p: '2. download', ok: false, erro: String(exD).substring(0, 120) })
+  }
+  if (!bin) {
+    out.ok = false
+    return e.json(200, out)
+  }
+
+  // --- D) Groq
+  var gk = ''
+  try {
+    gk = String($secrets.get('GROQ_API_KEY') || $os.getenv('GROQ_API_KEY') || '')
+  } catch (_) {}
+  out.tem_groq = !!gk
+  if (!gk) {
+    out.ok = false
+    out.erro = 'sem GROQ_API_KEY'
+    return e.json(200, out)
+  }
+
+  var bnd = '----ProvaAudio' + $security.randomString(16)
+  var ext = mime.indexOf('ogg') !== -1 ? 'ogg' : mime.indexOf('mpeg') !== -1 ? 'mp3' : 'bin'
+  var head =
+    '--' +
+    bnd +
+    '\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3-turbo\r\n' +
+    '--' +
+    bnd +
+    '\r\nContent-Disposition: form-data; name="language"\r\n\r\npt\r\n' +
+    '--' +
+    bnd +
+    '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\ntext\r\n' +
+    '--' +
+    bnd +
+    '\r\nContent-Disposition: form-data; name="file"; filename="audio.' +
+    ext +
+    '"\r\nContent-Type: ' +
+    mime +
+    '\r\n\r\n'
+  var foot = '\r\n--' + bnd + '--\r\n'
+  var hb = new Uint8Array(head.length)
+  for (var h = 0; h < head.length; h++) hb[h] = head.charCodeAt(h)
+  var fb = new Uint8Array(foot.length)
+  for (var f = 0; f < foot.length; f++) fb[f] = foot.charCodeAt(f)
+  var payload = new Uint8Array(hb.length + bin.length + fb.length)
+  payload.set(hb, 0)
+  payload.set(bin, hb.length)
+  payload.set(fb, hb.length + bin.length)
+
+  try {
+    var g = $http.send({
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + gk,
+        'Content-Type': 'multipart/form-data; boundary=' + bnd,
+      },
+      body: payload,
+      timeout: 70,
+    })
+    var txt = ''
+    try {
+      if (g.json && g.json.text) txt = String(g.json.text).trim()
+      else if (typeof g.body === 'string') txt = String(g.body).trim()
+    } catch (_) {}
+    out.passos.push({ p: '3. Groq transcreve', ok: g.statusCode === 200, status: g.statusCode })
+    out.transcricao = txt
+    out.sucesso = g.statusCode === 200 && !!txt
+    if (!out.sucesso) {
+      out.erro_groq = String((g.json && JSON.stringify(g.json)) || g.body || '').substring(0, 250)
+    }
+  } catch (exG) {
+    out.passos.push({ p: '3. Groq', ok: false, erro: String(exG).substring(0, 130) })
+  }
+
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
