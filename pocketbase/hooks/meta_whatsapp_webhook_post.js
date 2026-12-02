@@ -1066,6 +1066,27 @@ function handleMetaWhatsAppWebhookPost(e) {
               // recebia "não consegui ouvir seu áudio" — 132 vezes em 24h.
               // Agora basta ter a mídia e o token do WhatsApp.
               if (mediaId && waUserToken) {
+                // CORREÇÃO 02/12/2026 (2ª): a Meta EXIGE appsecret_proof em
+                // chamadas de servidor. O GET da mídia ia sem ele e a Meta
+                // recusava — por isso nenhum áudio era transcrito, nem pelo
+                // Google nem pelo Groq. O arquivo inteiro não tinha sequer
+                // uma ocorrência de appsecret_proof.
+                var waAppSecret = ''
+                try {
+                  waAppSecret =
+                    (user && user.getString('meta_app_secret')) ||
+                    (user && user.getString('meta_instagram_app_secret')) ||
+                    String($os.getenv('META_APP_SECRET') || '')
+                } catch (_) {}
+                var waProof = ''
+                try {
+                  if (waAppSecret && waUserToken) {
+                    waProof =
+                      '&appsecret_proof=' +
+                      $security.hs256(String(waUserToken), String(waAppSecret))
+                  }
+                } catch (_) {}
+
                 // 1. Obter URL do arquivo de mídia na Graph API v21.0.
                 // CORREÇÃO v0.0.1502: a Graph v21.0 só devolve 'url' quando o
                 // campo é pedido explicitamente — o GET sem ?fields= retorna
@@ -1075,7 +1096,8 @@ function handleMetaWhatsAppWebhookPost(e) {
                   url:
                     'https://graph.facebook.com/v21.0/' +
                     mediaId +
-                    '?fields=url,mime_type,file_size',
+                    '?fields=url,mime_type,file_size' +
+                    waProof,
                   method: 'GET',
                   headers: {
                     Authorization: 'Bearer ' + waUserToken,
@@ -2320,14 +2342,31 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
               // Mesma correção do 1º bloco: não exigir chave da OpenAI para
               // sequer tentar transcrever.
               if (mediaIdSecond && waUserTokenSecond) {
-                // CORREÇÃO v0.0.1502: a Graph v21.0 só devolve 'url' quando o
-                // campo é pedido explicitamente via ?fields=url (o GET sem
-                // fields retorna só {id} e a transcrição falhava sempre).
+                // CORREÇÃO 02/12/2026 (2ª): appsecret_proof obrigatório também
+                // aqui — sem ele a Meta recusa o GET da mídia e nenhuma
+                // transcrição acontece.
+                var waAppSecretSecond = ''
+                try {
+                  waAppSecretSecond =
+                    (user && user.getString('meta_app_secret')) ||
+                    (user && user.getString('meta_instagram_app_secret')) ||
+                    String($os.getenv('META_APP_SECRET') || '')
+                } catch (_) {}
+                var waProofSecond = ''
+                try {
+                  if (waAppSecretSecond && waUserTokenSecond) {
+                    waProofSecond =
+                      '&appsecret_proof=' +
+                      $security.hs256(String(waUserTokenSecond), String(waAppSecretSecond))
+                  }
+                } catch (_) {}
+
                 var mediaMetaResSecond = $http.send({
                   url:
                     'https://graph.facebook.com/v21.0/' +
                     mediaIdSecond +
-                    '?fields=url,mime_type,file_size',
+                    '?fields=url,mime_type,file_size' +
+                    waProofSecond,
                   method: 'GET',
                   headers: {
                     Authorization: 'Bearer ' + waUserTokenSecond,
