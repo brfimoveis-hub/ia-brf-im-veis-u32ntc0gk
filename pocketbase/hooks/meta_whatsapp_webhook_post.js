@@ -1369,6 +1369,27 @@ function handleMetaWhatsAppWebhookPost(e) {
                               body: whisperPayloadBytes,
                               timeout: 45,
                             })
+                            // Diagnóstico 02/12: grava o status real do Groq em
+                            // system_logs, porque o console do pod não é visível.
+                            try {
+                              var dbgCol = $app.findCollectionByNameOrId('system_logs')
+                              var dbg = new Record(dbgCol)
+                              dbg.set('user_id', userId || '')
+                              dbg.set('type', 'audio_groq_try')
+                              dbg.set(
+                                'message',
+                                'Groq respondeu status ' + (groqRes ? groqRes.statusCode : 0),
+                              )
+                              dbg.set(
+                                'details',
+                                String(
+                                  (groqRes &&
+                                    (groqRes.json ? JSON.stringify(groqRes.json) : groqRes.body)) ||
+                                    '',
+                                ).substring(0, 400),
+                              )
+                              $app.saveNoValidate(dbg)
+                            } catch (_) {}
                             if (groqRes && groqRes.statusCode === 200) {
                               whisperRes = groqRes
                               console.log('[AI_TRANSCRIBE][GROQ] transcrito com sucesso')
