@@ -742,9 +742,13 @@ routerAdd('GET', '/backend/v1/bia/webhook/saude', (e) => {
   } catch (_) {}
 
   // 1. apps inscritos no WABA (a Meta só entrega se a inscrição existir)
+  var prQ = ''
+  try {
+    if (sec) prQ = '?appsecret_proof=' + $security.hs256(String(tok), String(sec))
+  } catch (_) {}
   try {
     var r = $http.send({
-      url: 'https://graph.facebook.com/v21.0/3542548689255402/subscribed_apps' + pr,
+      url: 'https://graph.facebook.com/v21.0/3542548689255402/subscribed_apps' + prQ,
       method: 'GET',
       headers: { Authorization: 'Bearer ' + tok },
       timeout: 25,
@@ -790,7 +794,7 @@ routerAdd('GET', '/backend/v1/bia/webhook/saude', (e) => {
     var q = $http.send({
       url:
         'https://graph.facebook.com/v21.0/1239571259250639?fields=quality_rating,name_status,status' +
-        pr,
+        prQ,
       method: 'GET',
       headers: { Authorization: 'Bearer ' + tok },
       timeout: 20,
@@ -849,11 +853,6 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
   if (!sec) sec = (user.getString('meta_instagram_app_secret') || '').trim()
   out.tem_app_secret = !!sec
   if (!pid) return e.json(500, { erro: 'sem phone_number_id' })
-
-  var pr = ''
-  try {
-    if (sec) pr = '?appsecret_proof=' + $security.hs256(String(tok), sec)
-  } catch (_) {}
 
   // ---------- 1. gera a fala
   var FRASE = 'Ola, bom dia. Quero saber o valor do apartamento de tres quartos em Florianopolis.'
