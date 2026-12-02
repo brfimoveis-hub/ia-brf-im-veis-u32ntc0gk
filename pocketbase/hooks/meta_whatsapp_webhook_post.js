@@ -2297,14 +2297,18 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
           } else if (msg.type === 'audio' || msg.type === 'voice') {
             content = '[Áudio Recebido]'
             try {
-              var mediaId = (msg.audio && msg.audio.id) || (msg.voice && msg.voice.id) || ''
-              var waUserToken =
+              // CORREÇÃO 02/12/2026: este bloco usava mediaIdSecond e
+              // waUserTokenSecond, que NUNCA foram declaradas — o erro real
+              // era "mediaIdSecond is not defined", e por isso TODO áudio caía
+              // em "não consegui ouvir". Declara as duas aqui.
+              var mediaIdSecond = (msg.audio && msg.audio.id) || (msg.voice && msg.voice.id) || ''
+              var waUserTokenSecond =
                 (user && user.getString('meta_whatsapp_access_token')) ||
                 (user && user.getString('meta_page_access_token')) ||
                 ''
-              if (!waUserToken) {
+              if (!waUserTokenSecond) {
                 try {
-                  var tokenUsers = $app.findRecordsByFilter(
+                  var tokenUsersSecond = $app.findRecordsByFilter(
                     'users',
                     "meta_whatsapp_access_token != ''",
                     '-created',
