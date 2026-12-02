@@ -799,6 +799,242 @@ routerAdd('GET', '/backend/v1/bia/webhook/saude', (e) => {
   return e.json(200, out)
 })
 
+// PROVA AUTOSSUFICIENTE (02/12/2026) — não precisa de cliente mandar áudio.
+// 1. Gera fala em português (TTS)
+// 2. Sobe na Meta e obtém um media_id REAL
+// 3. Baixa COM appsecret_proof (o que o webhook faz)
+// 4. Transcreve no Groq (o que o webhook faz)
+// Se os 4 passos passarem, o caminho do webhook está provado.
+// GET /backend/v1/bia/audio/prova-total?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, passos: [] }
+
+  // ---------- chaves
+  var ttsKey = ''
+  var groqKey = ''
+  try {
+    ttsKey = String($secrets.get('GOOGLE_TTS_API_KEY') || '')
+  } catch (_) {}
+  try {
+    groqKey = String($secrets.get('GROQ_API_KEY') || '')
+  } catch (_) {}
+  out.chaves = { tts: !!ttsKey, groq: !!groqKey }
+  if (!ttsKey || !groqKey) {
+    out.ok = false
+    out.erro = 'chave faltando'
+    return e.json(200, out)
+  }
+
+  // ---------- credenciais Meta
+  var user = null
+  try {
+    var us = $app.findRecordsByFilter('users', "meta_whatsapp_access_token != ''", '-updated', 1, 0)
+    if (us.length) user = us[0]
+  } catch (_) {}
+  if (!user) return e.json(500, { erro: 'sem token' })
+  var tok = user.getString('meta_whatsapp_access_token') || ''
+  var pid = user.getString('meta_whatsapp_phone_number_id') || ''
+  var sec = (user.getString('meta_app_secret') || '').trim()
+  if (!sec) sec = (user.getString('meta_instagram_app_secret') || '').trim()
+  out.tem_app_secret = !!sec
+  if (!pid) return e.json(500, { erro: 'sem phone_number_id' })
+
+  var pr = ''
+  try {
+    if (sec) pr = '?appsecret_proof=' + $security.hs256(String(tok), sec)
+  } catch (_) {}
+
+  // ---------- 1. gera a fala
+  var FRASE = 'Ola, bom dia. Quero saber o valor do apartamento de tres quartos em Florianopolis.'
+  var b64 = ''
+  try {
+    var t = $http.send({
+      url: 'https://texttospeech.googleapis.com/v1/text:synthesize',
+      method: 'POST',
+      headers: { 'X-Goog-Api-Key': ttsKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        input: { text: FRASE },
+        voice: { languageCode: 'pt-BR', name: 'pt-BR-Chirp3-HD-Sulafat' },
+        audioConfig: { audioEncoding: 'OGG_OPUS', sampleRateHertz: 48000 },
+      }),
+      timeout: 45,
+    })
+    if (t.json && t.json.audioContent) b64 = String(t.json.audioContent)
+    out.passos.push({ p: '1. gera fala pt-BR', ok: !!b64, status: t.statusCode })
+  } catch (ex1) {
+    out.passos.push({ p: '1. gera fala', ok: false, erro: String(ex1).substring(0, 110) })
+  }
+  if (!b64) {
+    out.ok = false
+    out.erro = 'nao gerou audio'
+    return e.json(200, out)
+  }
+
+  var bytes = null
+  try {
+    bytes = new Uint8Array(Buffer.from(b64, 'base64'))
+  } catch (_) {}
+  out.tamanho = bytes ? bytes.length : 0
+  if (!bytes) {
+    out.ok = false
+    return e.json(200, out)
+  }
+
+  // ---------- 2. sobe na Meta -> media_id REAL
+  var mediaId = ''
+  try {
+    var bnd = '----SubirAudio' + $security.randomString(16)
+    var head =
+      '--' +
+      bnd +
+      '\r\nContent-Disposition: form-data; name="messaging_product"\r\n\r\nwhatsapp\r\n' +
+      '--' +
+      bnd +
+      '\r\nContent-Disposition: form-data; name="type"\r\n\r\naudio/ogg\r\n' +
+      '--' +
+      bnd +
+      '\r\nContent-Disposition: form-data; name="file"; filename="teste.ogg"\r\n' +
+      'Content-Type: audio/ogg\r\n\r\n'
+    var foot = '\r\n--' + bnd + '--\r\n'
+    var hb = new Uint8Array(head.length)
+    for (var i1 = 0; i1 < head.length; i1++) hb[i1] = head.charCodeAt(i1)
+    var fb = new Uint8Array(foot.length)
+    for (var i2 = 0; i2 < foot.length; i2++) fb[i2] = foot.charCodeAt(i2)
+    var pl = new Uint8Array(hb.length + bytes.length + fb.length)
+    pl.set(hb, 0)
+    pl.set(bytes, hb.length)
+    pl.set(fb, hb.length + bytes.length)
+
+    var up = $http.send({
+      url: 'https://graph.facebook.com/v21.0/' + pid + '/media' + pr,
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + tok,
+        'Content-Type': 'multipart/form-data; boundary=' + bnd,
+      },
+      body: pl,
+      timeout: 70,
+    })
+    if (up.json && up.json.id) mediaId = String(up.json.id)
+    out.passos.push({
+      p: '2. sobe na Meta (media_id real)',
+      ok: !!mediaId,
+      status: up.statusCode,
+      id: mediaId,
+    })
+    if (!mediaId) {
+      out.erro_meta = String((up.json && JSON.stringify(up.json)) || '').substring(0, 250)
+    }
+  } catch (ex2) {
+    out.passos.push({ p: '2. sobe na Meta', ok: false, erro: String(ex2).substring(0, 120) })
+  }
+  if (!mediaId) {
+    out.ok = false
+    out.erro = 'nao consegui subir para a Meta'
+    return e.json(200, out)
+  }
+
+  // ---------- 3. baixa COM appsecret_proof (igual ao webhook)
+  var bin = null
+  try {
+    var g = $http.send({
+      url: 'https://graph.facebook.com/v21.0/' + mediaId + '?fields=url,mime_type,file_size' + pr,
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + tok },
+      timeout: 25,
+    })
+    var url = g.json ? String(g.json.url || '') : ''
+    out.passos.push({ p: '3a. GET midia com appsecret_proof', ok: !!url, status: g.statusCode })
+    if (url) {
+      var d = $http.send({
+        url: url,
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + tok },
+        timeout: 40,
+      })
+      out.passos.push({
+        p: '3b. download do binario',
+        ok: d.statusCode === 200,
+        bytes: d.body ? d.body.length : 0,
+      })
+      if (d.statusCode === 200 && d.body && d.body.length > 0) bin = d.body
+    }
+    if (!url) {
+      out.erro_download = String((g.json && JSON.stringify(g.json)) || '').substring(0, 220)
+    }
+  } catch (ex3) {
+    out.passos.push({ p: '3. download', ok: false, erro: String(ex3).substring(0, 120) })
+  }
+  if (!bin) {
+    out.ok = false
+    out.erro = 'nao baixou o audio'
+    return e.json(200, out)
+  }
+
+  // ---------- 4. transcreve no Groq (igual ao webhook)
+  var bnd2 = '----ProvaTotal' + $security.randomString(16)
+  var h2 =
+    '--' +
+    bnd2 +
+    '\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3-turbo\r\n' +
+    '--' +
+    bnd2 +
+    '\r\nContent-Disposition: form-data; name="language"\r\n\r\npt\r\n' +
+    '--' +
+    bnd2 +
+    '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\ntext\r\n' +
+    '--' +
+    bnd2 +
+    '\r\nContent-Disposition: form-data; name="file"; filename="audio.ogg"\r\nContent-Type: audio/ogg\r\n\r\n'
+  var f2 = '\r\n--' + bnd2 + '--\r\n'
+  var hb2 = new Uint8Array(h2.length)
+  for (var j1 = 0; j1 < h2.length; j1++) hb2[j1] = h2.charCodeAt(j1)
+  var fb2 = new Uint8Array(f2.length)
+  for (var j2 = 0; j2 < f2.length; j2++) fb2[j2] = f2.charCodeAt(j2)
+  var pl2 = new Uint8Array(hb2.length + bin.length + fb2.length)
+  pl2.set(hb2, 0)
+  pl2.set(bin, hb2.length)
+  pl2.set(fb2, hb2.length + bin.length)
+
+  var texto = ''
+  try {
+    var gr = $http.send({
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + groqKey,
+        'Content-Type': 'multipart/form-data; boundary=' + bnd2,
+      },
+      body: pl2,
+      timeout: 70,
+    })
+    try {
+      if (gr.json && gr.json.text) texto = String(gr.json.text).trim()
+      else if (typeof gr.body === 'string') texto = String(gr.body).trim()
+    } catch (_) {}
+    out.passos.push({ p: '4. Groq transcreve', ok: !!texto, status: gr.statusCode })
+    if (!texto) {
+      out.erro_groq = String((gr.json && JSON.stringify(gr.json)) || gr.body || '').substring(
+        0,
+        250,
+      )
+    }
+  } catch (ex4) {
+    out.passos.push({ p: '4. Groq', ok: false, erro: String(ex4).substring(0, 120) })
+  }
+
+  out.frase_original = FRASE
+  out.transcricao = texto
+  out.ok = !!texto
+  out.veredito = texto
+    ? 'CADEIA COMPLETA FUNCIONA: Meta -> download com prova -> Groq -> texto'
+    : 'falhou na transcricao'
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
