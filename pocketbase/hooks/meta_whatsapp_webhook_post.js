@@ -1767,7 +1767,14 @@ function handleMetaWhatsAppWebhookPost(e) {
               customer.set('user_id', userId)
               customer.set('name', contactName)
               customer.set('phone', phone)
-              customer.set('status', 'Novo')
+              // CORREÇÃO 02/12/2026 — CAUSA RAIZ DA BIA NÃO RESPONDER:
+              // customers.status é um SELECT que só aceita os estágios
+              // numerados ("1. Acolhimento" ... "10. Pós-venda").
+              // O código gravava 'Novo', valor inexistente → o save lançava
+              // "Invalid value Novo.", o catch fazia `continue`, e a mensagem
+              // era DESCARTADA. Nenhuma conversa era gravada, então o motor
+              // da Bia (que escuta conversations) nunca disparava.
+              customer.set('status', '1. Acolhimento')
 
               recordOriginOnCustomer(customer, originInfo)
 
@@ -3123,7 +3130,9 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
               customer.set('user_id', userId)
               customer.set('name', contactName)
               customer.set('phone', phone)
-              customer.set('status', 'Novo')
+              // Mesma correção do 1º bloco: 'Novo' não existe no select de
+              // customers.status. Use o primeiro estágio real.
+              customer.set('status', '1. Acolhimento')
 
               recordOriginOnCustomer(customer, originInfo)
 
