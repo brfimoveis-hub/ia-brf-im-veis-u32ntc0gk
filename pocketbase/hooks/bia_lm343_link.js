@@ -1303,6 +1303,67 @@ routerAdd('GET', '/backend/v1/bia/ia/teste', (e) => {
   return e.json(200, out)
 })
 
+// Rastreamento passo a passo do webhook (02/12/2026)
+// GET /backend/v1/bia/trace?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/trace', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, etapas: [] }
+
+  // 1. a coleção conversations aceita escrita?
+  try {
+    var col = $app.findCollectionByNameOrId('conversations')
+    out.conversations = {
+      existe: true,
+      createRule: String(col.createRule || 'null'),
+      campos_obrigatorios: [],
+    }
+    try {
+      var f = col.fields
+      for (var i = 0; i < f.length; i++) {
+        if (f[i].required && !f[i].system) out.conversations.campos_obrigatorios.push(f[i].name)
+      }
+    } catch (_) {}
+  } catch (ex) {
+    out.conversations = { existe: false, erro: String(ex).substring(0, 120) }
+  }
+
+  // 2. consigo gravar um registro de teste?
+  try {
+    var us = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
+    var u = us.length ? us[0] : null
+    var cs = $app.findRecordsByFilter('customers', '', '-created', 1, 0)
+    if (!cs.length) {
+      out.escrita = { ok: false, motivo: 'nenhum cliente para vincular' }
+    } else {
+      var convCol = $app.findCollectionByNameOrId('conversations')
+      var teste = new Record(convCol)
+      teste.set('customer_id', cs[0].id)
+      teste.set('user_id', u ? u.id : '')
+      teste.set('sender', 'system')
+      teste.set('content', '[teste de escrita ' + new Date().toISOString() + ']')
+      teste.set('channel', 'whatsapp')
+      $app.save(teste)
+      out.escrita = { ok: true, id_criado: teste.id }
+      // apaga o teste
+      try {
+        $app.delete(teste)
+      } catch (_) {}
+    }
+  } catch (ex2) {
+    out.escrita = { ok: false, erro: String(ex2).substring(0, 400) }
+  }
+
+  // 3. o motor ve conversas? conta por sender
+  try {
+    var total = $app.findRecordsByFilter('conversations', '', '', 1, 0)
+    out.conversas_existentes = total.length
+  } catch (_) {}
+
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
