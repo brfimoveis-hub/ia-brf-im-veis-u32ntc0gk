@@ -938,7 +938,13 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
       out.erro_meta = String((up.json && JSON.stringify(up.json)) || '').substring(0, 250)
     }
   } catch (ex2) {
-    out.passos.push({ p: '2. sobe na Meta', ok: false, erro: String(ex2).substring(0, 120) })
+    out.passos.push({
+      p: '2. sobe na Meta',
+      ok: false,
+      erro: String(ex2).substring(0, 300),
+      tipo: typeof ex2,
+    })
+    out.erro_upload_completo = String(ex2)
   }
   if (!mediaId) {
     out.ok = false
