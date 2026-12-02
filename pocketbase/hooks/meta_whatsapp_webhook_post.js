@@ -1314,6 +1314,50 @@ function handleMetaWhatsAppWebhookPost(e) {
                         timeout: 30,
                       })
 
+                      // ---- PLANO B (v0.0.1696): Groq > OpenAI > Google.
+                      // O broker interno do pod NÃO tem /v1/audio/transcriptions
+                      // (testado 02/12: 404 em todas as variantes). O pod ALCANÇA
+                      // api.groq.com e api.openai.com. Groq tem Whisper em tier
+                      // grátis: 2.000 req/dia e 28.800 s de áudio/dia.
+                      if (!whisperRes || whisperRes.statusCode !== 200) {
+                        var groqKey = ''
+                        try {
+                          groqKey = String($secrets.get('GROQ_API_KEY') || '')
+                        } catch (_) {}
+                        if (!groqKey) {
+                          try {
+                            groqKey = String($os.getenv('GROQ_API_KEY') || '')
+                          } catch (_) {}
+                        }
+                        if (groqKey) {
+                          try {
+                            var groqRes = $http.send({
+                              url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+                              method: 'POST',
+                              headers: {
+                                Authorization: 'Bearer ' + groqKey,
+                                'Content-Type': 'multipart/form-data; boundary=' + whisperBoundary,
+                              },
+                              body: whisperPayloadBytes.buffer,
+                              timeout: 45,
+                            })
+                            if (groqRes && groqRes.statusCode === 200) {
+                              whisperRes = groqRes
+                              console.log('[AI_TRANSCRIBE][GROQ] transcrito com sucesso')
+                            } else {
+                              console.log(
+                                '[AI_TRANSCRIBE][GROQ] recusado status=' +
+                                  (groqRes ? groqRes.statusCode : 0),
+                              )
+                            }
+                          } catch (eGroq) {
+                            console.log(
+                              '[AI_TRANSCRIBE][GROQ] erro: ' + String(eGroq).substring(0, 120),
+                            )
+                          }
+                        }
+                      }
+
                       if (whisperRes && whisperRes.statusCode === 200) {
                         if (whisperRes.json && whisperRes.json.text) {
                           transcriptionText = String(whisperRes.json.text).trim()
@@ -2489,6 +2533,43 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                         body: whisperPayloadBytesSecond.buffer,
                         timeout: 30,
                       })
+
+                      // ---- PLANO B (v0.0.1696): Groq antes de desistir.
+                      if (!whisperResSecond || whisperResSecond.statusCode !== 200) {
+                        var groqKeySecond = ''
+                        try {
+                          groqKeySecond = String($secrets.get('GROQ_API_KEY') || '')
+                        } catch (_) {}
+                        if (!groqKeySecond) {
+                          try {
+                            groqKeySecond = String($os.getenv('GROQ_API_KEY') || '')
+                          } catch (_) {}
+                        }
+                        if (groqKeySecond) {
+                          try {
+                            var groqResSecond = $http.send({
+                              url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+                              method: 'POST',
+                              headers: {
+                                Authorization: 'Bearer ' + groqKeySecond,
+                                'Content-Type':
+                                  'multipart/form-data; boundary=' + whisperBoundarySecond,
+                              },
+                              body: whisperPayloadBytesSecond.buffer,
+                              timeout: 45,
+                            })
+                            if (groqResSecond && groqResSecond.statusCode === 200) {
+                              whisperResSecond = groqResSecond
+                              console.log('[AI_TRANSCRIBE][GROQ] transcrito com sucesso (2o bloco)')
+                            }
+                          } catch (eGroqSecond) {
+                            console.log(
+                              '[AI_TRANSCRIBE][GROQ] erro: ' +
+                                String(eGroqSecond).substring(0, 120),
+                            )
+                          }
+                        }
+                      }
 
                       if (whisperResSecond && whisperResSecond.statusCode === 200) {
                         if (whisperResSecond.json && whisperResSecond.json.text) {
