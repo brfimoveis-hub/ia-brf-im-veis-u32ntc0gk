@@ -1322,6 +1322,37 @@ function handleMetaWhatsAppWebhookPost(e) {
                     }
 
                     var whisperRes = null
+                    // DIAGNÓSTICO 02/12: grava se a chave do Groq é visível
+                    // DENTRO deste handler (o webhook tem contexto diferente
+                    // das rotas comuns — pode não ver o mesmo segredo).
+                    try {
+                      var dkCol = $app.findCollectionByNameOrId('system_logs')
+                      var dk = new Record(dkCol)
+                      dk.set('user_id', userId || '')
+                      dk.set('type', 'audio_groq_key')
+                      var k1 = ''
+                      var k2 = ''
+                      try {
+                        k1 = String($secrets.get('GROQ_API_KEY') || '')
+                      } catch (_) {}
+                      try {
+                        k2 = String($os.getenv('GROQ_API_KEY') || '')
+                      } catch (_) {}
+                      dk.set(
+                        'message',
+                        'secrets=' + (k1 ? 'SIM' : 'NAO') + ' env=' + (k2 ? 'SIM' : 'NAO'),
+                      )
+                      dk.set(
+                        'details',
+                        (
+                          'media=' +
+                          mediaId +
+                          ' | transcriptionText=' +
+                          (transcriptionText ? 'preenchido' : 'vazio')
+                        ).substring(0, 400),
+                      )
+                      $app.saveNoValidate(dk)
+                    } catch (_) {}
                     if (!transcriptionText) {
                       whisperRes = $http.send({
                         url:
