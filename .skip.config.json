@@ -32,10 +32,10 @@
     "README.md"
   ],
   "deployment": {
-    "lastDevBuildRef": "afcbab6",
-    "lastProdBuildRef": "afcbab6",
-    "publishedAt": "2026-12-02T09:48:06.566Z",
-    "lastPublishedRef": "afcbab6"
+    "lastDevBuildRef": "3e498a5",
+    "lastProdBuildRef": "3e498a5",
+    "publishedAt": "2026-12-02T09:50:05.667Z",
+    "lastPublishedRef": "3e498a5"
   },
   "migrations": {
     "applied": [
