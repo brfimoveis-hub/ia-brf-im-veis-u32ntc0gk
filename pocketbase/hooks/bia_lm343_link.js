@@ -917,7 +917,11 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
     pl.set(fb, hb.length + bytes.length)
 
     var up = $http.send({
-      url: 'https://graph.facebook.com/v21.0/' + pid + '/media' + prUpload,
+      url:
+        'https://graph.facebook.com/v21.0/' +
+        pid +
+        '/media' +
+        (sec ? '?appsecret_proof=' + $security.hs256(String(tok), String(sec)) : ''),
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + tok,
@@ -957,7 +961,10 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
   try {
     var g = $http.send({
       url:
-        'https://graph.facebook.com/v21.0/' + mediaId + '?fields=url,mime_type,file_size' + prQuery,
+        'https://graph.facebook.com/v21.0/' +
+        mediaId +
+        '?fields=url,mime_type,file_size' +
+        (sec ? '&appsecret_proof=' + $security.hs256(String(tok), String(sec)) : ''),
       method: 'GET',
       headers: { Authorization: 'Bearer ' + tok },
       timeout: 25,
