@@ -1375,15 +1375,11 @@ function handleMetaWhatsAppWebhookPost(e) {
                         timeout: 30,
                       })
 
-                      // ---- GROQ DIRETO (v0.0.1725) --------------------------
-                      // Decisão 02/12: o broker interno responde 404 sempre, e
-                      // passar por ele só gasta tempo. Aqui chamamos o Groq
-                      // DIRETO com exatamente o padrão que a rota
-                      // /bia/audio/prova-total comprovou funcionar:
-                      //   - multipart com Uint8Array (nunca .buffer)
-                      //   - response_format=json
-                      //   - Authorization: Bearer GROQ_API_KEY
-                      // Se der certo, nem tentamos o broker.
+                      // ---- GROQ DIRETO (v0.0.1725, corrigido 1727) ----------
+                      // O multipart acima usa o modelo 'whisper-1', que é nome
+                      // da OpenAI. O Groq recusa com "model_not_found".
+                      // Aqui montamos um multipart PRÓPRIO com o modelo certo
+                      // do Groq: whisper-large-v3-turbo.
                       var groqOk = false
                       if (!transcriptionText) {
                         var gKey = ''
@@ -1395,16 +1391,48 @@ function handleMetaWhatsAppWebhookPost(e) {
                             gKey = String($os.getenv('GROQ_API_KEY') || '')
                           } catch (_) {}
                         }
-                        if (gKey && whisperPayloadBytes && whisperPayloadBytes.length) {
+                        if (
+                          gKey &&
+                          mediaBinaryRes &&
+                          mediaBinaryRes.body &&
+                          mediaBinaryRes.body.length
+                        ) {
                           try {
+                            // multipart PRÓPRIO para o Groq, com o modelo certo
+                            var gB = '----GroqBRF' + $security.randomString(16)
+                            var gHead =
+                              '--' +
+                              gB +
+                              '\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3-turbo\r\n' +
+                              '--' +
+                              gB +
+                              '\r\nContent-Disposition: form-data; name="language"\r\n\r\npt\r\n' +
+                              '--' +
+                              gB +
+                              '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n' +
+                              '--' +
+                              gB +
+                              '\r\nContent-Disposition: form-data; name="file"; filename="audio.ogg"\r\nContent-Type: audio/ogg\r\n\r\n'
+                            var gFoot = '\r\n--' + gB + '--\r\n'
+                            var gHB = new Uint8Array(gHead.length)
+                            for (var gH = 0; gH < gHead.length; gH++) gHB[gH] = gHead.charCodeAt(gH)
+                            var gFB = new Uint8Array(gFoot.length)
+                            for (var gF = 0; gF < gFoot.length; gF++) gFB[gF] = gFoot.charCodeAt(gF)
+                            var gPL = new Uint8Array(
+                              gHB.length + mediaBinaryRes.body.length + gFB.length,
+                            )
+                            gPL.set(gHB, 0)
+                            gPL.set(mediaBinaryRes.body, gHB.length)
+                            gPL.set(gFB, gHB.length + mediaBinaryRes.body.length)
+
                             var gRes = $http.send({
                               url: 'https://api.groq.com/openai/v1/audio/transcriptions',
                               method: 'POST',
                               headers: {
                                 Authorization: 'Bearer ' + gKey,
-                                'Content-Type': 'multipart/form-data; boundary=' + whisperBoundary,
+                                'Content-Type': 'multipart/form-data; boundary=' + gB,
                               },
-                              body: whisperPayloadBytes,
+                              body: gPL,
                               timeout: 70,
                             })
                             // grava o resultado real do Groq no log
