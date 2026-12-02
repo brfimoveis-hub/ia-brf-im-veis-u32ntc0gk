@@ -1728,6 +1728,26 @@ function handleMetaWhatsAppWebhookPost(e) {
             }
           }
 
+          // TRAÇO 02/12/2026: marca cada etapa para achar onde para
+          try {
+            var trC = $app.findCollectionByNameOrId('system_logs')
+            var trL = new Record(trC)
+            trL.set('type', 'webhook_trace')
+            trL.set('message', 'chegou ao bloco do cliente')
+            trL.set(
+              'details',
+              (
+                'phone=' +
+                phone +
+                ' | content=' +
+                String(content).substring(0, 40) +
+                ' | userId=' +
+                userId
+              ).substring(0, 400),
+            )
+            $app.saveNoValidate(trL)
+          } catch (_) {}
+
           // Localiza cliente existente por telefone para deduplicação
           var customer = null
           try {
@@ -1802,6 +1822,24 @@ function handleMetaWhatsAppWebhookPost(e) {
           }
 
           // Gravação da mensagem na conversa
+          // TRAÇO: passou do cliente e vai deduplicar
+          try {
+            var trC2 = $app.findCollectionByNameOrId('system_logs')
+            var trL2 = new Record(trC2)
+            trL2.set('type', 'webhook_trace')
+            trL2.set('message', 'passou do cliente')
+            trL2.set(
+              'details',
+              (
+                'customer=' +
+                (customer ? customer.id : 'NULO') +
+                ' | isNew=' +
+                isNewCustomer
+              ).substring(0, 400),
+            )
+            $app.saveNoValidate(trL2)
+          } catch (_) {}
+
           var isDuplicate = false
           try {
             var recentMsgs = $app.findRecordsByFilter(
@@ -1857,6 +1895,15 @@ function handleMetaWhatsAppWebhookPost(e) {
               newMsg.set('channel', 'whatsapp')
               if (scheduleAt0 && !isSystemMsg) newMsg.set('next_follow_up_at', scheduleAt0)
               $app.save(newMsg)
+              // TRAÇO: salvou
+              try {
+                var trC4 = $app.findCollectionByNameOrId('system_logs')
+                var trL4 = new Record(trC4)
+                trL4.set('type', 'webhook_trace')
+                trL4.set('message', 'CONVERSA GRAVADA id=' + newMsg.id)
+                trL4.set('details', ('customer=' + customer.id).substring(0, 200))
+                $app.saveNoValidate(trL4)
+              } catch (_) {}
               if (scheduleAt0 && !isSystemMsg) {
                 console.log(
                   '[AI_QUEUE] Mensagem FORA da janela de envio agendada para ' +
@@ -3136,6 +3183,15 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
 
           if (!isDuplicate) {
             try {
+              // TRAÇO: entrou no bloco de gravação
+              try {
+                var trC3 = $app.findCollectionByNameOrId('system_logs')
+                var trL3 = new Record(trC3)
+                trL3.set('type', 'webhook_trace')
+                trL3.set('message', 'entrou no bloco de gravar conversa')
+                trL3.set('details', ('customer=' + customer.id).substring(0, 200))
+                $app.saveNoValidate(trL3)
+              } catch (_) {}
               var convCol = $app.findCollectionByNameOrId('conversations')
               var newMsg = new Record(convCol)
               newMsg.set('customer_id', customer.id)
