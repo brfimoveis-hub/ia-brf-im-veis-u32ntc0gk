@@ -254,7 +254,7 @@ routerAdd('GET', '/backend/v1/bia/unidades/tipo', (e) => {
     }
     out.itens.push(it)
   }
-  return e.json(200, itens.length ? out : out)
+  return e.json(200, out)
 })
 
 // TESTE REAL DO ÁUDIO (02/12/2026) — pega o último áudio que falhou de verdade
