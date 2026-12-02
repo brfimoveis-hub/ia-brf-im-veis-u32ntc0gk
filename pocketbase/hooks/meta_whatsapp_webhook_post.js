@@ -1375,12 +1375,79 @@ function handleMetaWhatsAppWebhookPost(e) {
                         timeout: 30,
                       })
 
-                      // ---- PLANO B (v0.0.1696): Groq > OpenAI > Google.
-                      // O broker interno do pod NÃO tem /v1/audio/transcriptions
-                      // (testado 02/12: 404 em todas as variantes). O pod ALCANÇA
-                      // api.groq.com e api.openai.com. Groq tem Whisper em tier
-                      // grátis: 2.000 req/dia e 28.800 s de áudio/dia.
-                      if (!whisperRes || whisperRes.statusCode !== 200) {
+                      // ---- GROQ DIRETO (v0.0.1725) --------------------------
+                      // Decisão 02/12: o broker interno responde 404 sempre, e
+                      // passar por ele só gasta tempo. Aqui chamamos o Groq
+                      // DIRETO com exatamente o padrão que a rota
+                      // /bia/audio/prova-total comprovou funcionar:
+                      //   - multipart com Uint8Array (nunca .buffer)
+                      //   - response_format=json
+                      //   - Authorization: Bearer GROQ_API_KEY
+                      // Se der certo, nem tentamos o broker.
+                      var groqOk = false
+                      if (!transcriptionText) {
+                        var gKey = ''
+                        try {
+                          gKey = String($secrets.get('GROQ_API_KEY') || '')
+                        } catch (_) {}
+                        if (!gKey) {
+                          try {
+                            gKey = String($os.getenv('GROQ_API_KEY') || '')
+                          } catch (_) {}
+                        }
+                        if (gKey && whisperPayloadBytes && whisperPayloadBytes.length) {
+                          try {
+                            var gRes = $http.send({
+                              url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+                              method: 'POST',
+                              headers: {
+                                Authorization: 'Bearer ' + gKey,
+                                'Content-Type': 'multipart/form-data; boundary=' + whisperBoundary,
+                              },
+                              body: whisperPayloadBytes,
+                              timeout: 70,
+                            })
+                            if (gRes && gRes.statusCode === 200) {
+                              var gTxt = ''
+                              try {
+                                if (gRes.json && gRes.json.text) {
+                                  gTxt = String(gRes.json.text)
+                                } else if (gRes.body && gRes.body.length) {
+                                  var gArr = []
+                                  for (var gI = 0; gI < gRes.body.length; gI++) {
+                                    gArr.push(gRes.body[gI])
+                                  }
+                                  gTxt = String.fromCharCode.apply(null, gArr)
+                                  try {
+                                    var gp = JSON.parse(gTxt)
+                                    if (gp && gp.text) gTxt = String(gp.text)
+                                  } catch (_) {}
+                                  try {
+                                    gTxt = decodeURIComponent(escape(gTxt))
+                                  } catch (_) {}
+                                }
+                              } catch (_) {}
+                              gTxt = String(gTxt || '').trim()
+                              if (gTxt) {
+                                transcriptionText = gTxt
+                                groqOk = true
+                                console.log('[AI_TRANSCRIBE][GROQ] ok: ' + gTxt.substring(0, 120))
+                              }
+                            } else {
+                              console.log(
+                                '[AI_TRANSCRIBE][GROQ] status=' + (gRes ? gRes.statusCode : 0),
+                              )
+                            }
+                          } catch (gErr) {
+                            console.log(
+                              '[AI_TRANSCRIBE][GROQ] excecao: ' + String(gErr).substring(0, 120),
+                            )
+                          }
+                        }
+                      }
+
+                      // broker antigo: só se o Groq não resolveu
+                      if (!transcriptionText && (!whisperRes || whisperRes.statusCode !== 200)) {
                         var groqKey = ''
                         try {
                           groqKey = String($secrets.get('GROQ_API_KEY') || '')
