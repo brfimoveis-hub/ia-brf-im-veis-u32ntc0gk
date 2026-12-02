@@ -1231,6 +1231,47 @@ routerAdd('GET', '/backend/v1/bia/audio/groq-result', (e) => {
   return e.json(200, out)
 })
 
+// POR QUE A BIA NÃO RESPONDEU (02/12/2026)
+// GET /backend/v1/bia/reply/erro?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/reply/erro', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, erros: [], diagnosticos: [] }
+  try {
+    var r = $app.findRecordsByFilter(
+      'system_logs',
+      "type = 'whatsapp_ai_reply_error'",
+      '-created',
+      6,
+      0,
+    )
+    out.total_erros = r.length
+    for (var i = 0; i < r.length; i++) {
+      out.erros.push({
+        quando: String(r[i].getString('created') || '').substring(0, 19),
+        msg: String(r[i].getString('message') || '').substring(0, 200),
+        det: String(r[i].getString('details') || '').substring(0, 400),
+      })
+    }
+  } catch (ex) {
+    out.erro_leitura = String(ex).substring(0, 160)
+  }
+  // tambem pega as transcricoes de hoje (para saber se o audio chegou)
+  try {
+    var t = $app.findRecordsByFilter('system_logs', "type = 'audio_transcribed'", '-created', 6, 0)
+    out.total_transcritos = t.length
+    for (var j = 0; j < t.length; j++) {
+      out.diagnosticos.push({
+        quando: String(t[j].getString('created') || '').substring(0, 19),
+        msg: String(t[j].getString('message') || '').substring(0, 120),
+        det: String(t[j].getString('details') || '').substring(0, 200),
+      })
+    }
+  } catch (_) {}
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
