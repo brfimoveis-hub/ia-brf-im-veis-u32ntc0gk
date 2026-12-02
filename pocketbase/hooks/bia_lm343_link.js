@@ -1069,6 +1069,145 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
   return e.json(200, out)
 })
 
+// TESTE FINAL (02/12/2026) — usa o ÚLTIMO áudio REAL que chegou de cliente,
+// com o caminho exato do webhook, e mostra a transcrição.
+// GET /backend/v1/bia/audio/ultimo-real?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/audio/ultimo-real', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, passos: [] }
+
+  // Pega o wamid da última mensagem e o media_id do último erro
+  var mediaId = ''
+  try {
+    var regs = $app.findRecordsByFilter(
+      'system_logs',
+      "type = 'audio_transcription_failed'",
+      '-created',
+      1,
+      0,
+    )
+    if (regs.length) {
+      var det = String(regs[0].getString('details') || '')
+      var m = det.match(/media=([A-Za-z0-9]+)/)
+      if (m) mediaId = m[1]
+      out.quando_falhou = String(regs[0].getString('created') || '').substring(0, 19)
+    }
+  } catch (_) {}
+  out.media_id = mediaId || '(nao encontrado no log)'
+
+  if (!mediaId) {
+    out.ok = false
+    out.dica = 'Os erros antigos nao guardaram o media_id. Um audio novo vai guardar.'
+    return e.json(200, out)
+  }
+
+  var user = null
+  try {
+    var us = $app.findRecordsByFilter('users', "meta_whatsapp_access_token != ''", '-updated', 1, 0)
+    if (us.length) user = us[0]
+  } catch (_) {}
+  var tok = user.getString('meta_whatsapp_access_token') || ''
+  var sec = (user.getString('meta_app_secret') || '').trim()
+  var prQ = ''
+  try {
+    if (sec) prQ = '&appsecret_proof=' + $security.hs256(String(tok), String(sec))
+  } catch (_) {}
+
+  // baixa
+  var bin = null
+  try {
+    var g = $http.send({
+      url: 'https://graph.facebook.com/v21.0/' + mediaId + '?fields=url,mime_type,file_size' + prQ,
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + tok },
+      timeout: 25,
+    })
+    var url = g.json ? String(g.json.url || '') : ''
+    out.passos.push({ p: 'GET midia', ok: !!url, status: g.statusCode })
+    if (url) {
+      var d = $http.send({
+        url: url,
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + tok },
+        timeout: 40,
+      })
+      out.passos.push({
+        p: 'download',
+        ok: d.statusCode === 200,
+        bytes: d.body ? d.body.length : 0,
+      })
+      if (d.statusCode === 200 && d.body && d.body.length > 0) bin = d.body
+    }
+  } catch (ex) {
+    out.passos.push({ p: 'download', ok: false, erro: String(ex).substring(0, 130) })
+  }
+  if (!bin) {
+    out.ok = false
+    return e.json(200, out)
+  }
+
+  // transcreve
+  var gk = ''
+  try {
+    gk = String($secrets.get('GROQ_API_KEY') || '')
+  } catch (_) {}
+  if (!gk) {
+    out.ok = false
+    out.erro = 'sem GROQ'
+    return e.json(200, out)
+  }
+
+  var b = '----Real' + $security.randomString(16)
+  var head =
+    '--' +
+    b +
+    '\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3-turbo\r\n' +
+    '--' +
+    b +
+    '\r\nContent-Disposition: form-data; name="language"\r\n\r\npt\r\n' +
+    '--' +
+    b +
+    '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n' +
+    '--' +
+    b +
+    '\r\nContent-Disposition: form-data; name="file"; filename="audio.ogg"\r\nContent-Type: audio/ogg\r\n\r\n'
+  var foot = '\r\n--' + b + '--\r\n'
+  var hb = new Uint8Array(head.length)
+  for (var i = 0; i < head.length; i++) hb[i] = head.charCodeAt(i)
+  var fb = new Uint8Array(foot.length)
+  for (var j = 0; j < foot.length; j++) fb[j] = foot.charCodeAt(j)
+  var pl = new Uint8Array(hb.length + bin.length + fb.length)
+  pl.set(hb, 0)
+  pl.set(bin, hb.length)
+  pl.set(fb, hb.length + bin.length)
+
+  try {
+    var gr = $http.send({
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + gk,
+        'Content-Type': 'multipart/form-data; boundary=' + b,
+      },
+      body: pl,
+      timeout: 70,
+    })
+    var txt = ''
+    try {
+      if (gr.json && gr.json.text) txt = String(gr.json.text).trim()
+    } catch (_) {}
+    out.passos.push({ p: 'GROQ transcreve', ok: !!txt, status: gr.statusCode })
+    out.transcricao = txt
+    out.ok = !!txt
+  } catch (ex2) {
+    out.passos.push({ p: 'GROQ', ok: false, erro: String(ex2).substring(0, 130) })
+  }
+
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
