@@ -1892,6 +1892,16 @@ function handleMetaWhatsAppWebhookPost(e) {
               $app
                 .logger()
                 .error('Failed to save conversation from WhatsApp webhook', 'error', String(err))
+              // 02/12/2026: esse erro era 100% silencioso (só no logger, que não
+              // é visível). Grava no system_logs para eu conseguir ver.
+              try {
+                var ec = $app.findCollectionByNameOrId('system_logs')
+                var el = new Record(ec)
+                el.set('type', 'conversation_save_failed')
+                el.set('message', 'Falha ao gravar a conversa do WhatsApp')
+                el.set('details', String(err).substring(0, 500))
+                $app.saveNoValidate(el)
+              } catch (_) {}
             }
           }
         }
@@ -1899,6 +1909,14 @@ function handleMetaWhatsAppWebhookPost(e) {
     }
   } catch (err) {
     $app.logger().error('Error processing WhatsApp Webhook', 'error', String(err))
+    try {
+      var ecTop = $app.findCollectionByNameOrId('system_logs')
+      var elTop = new Record(ecTop)
+      elTop.set('type', 'webhook_fatal')
+      elTop.set('message', 'Erro fatal no processamento do webhook')
+      elTop.set('details', String(err).substring(0, 500))
+      $app.saveNoValidate(elTop)
+    } catch (_) {}
   }
 
   return e.string(200, 'EVENT_RECEIVED')
