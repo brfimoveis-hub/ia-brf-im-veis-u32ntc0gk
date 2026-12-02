@@ -2770,58 +2770,107 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
 
                     var whisperResSecond = null
                     if (!transcriptionTextSecond) {
-                      whisperResSecond = $http.send({
-                        url:
-                          (
-                            $os.getenv('SKIP_AI_BROKER_URL') ||
-                            $os.getenv('SKIP_AI_CHAT_URL') ||
-                            $os.getenv('SKIP_AI_GATEWAY_URL') ||
-                            'https://api.openai.com'
-                          )
-                            .replace(/\/+$/, '')
-                            .replace(/\/v1$/, '') + '/v1/audio/transcriptions',
-                        method: 'POST',
-                        headers: {
-                          Authorization: 'Bearer ' + openAiKeySecond,
-                          'Content-Type': 'multipart/form-data; boundary=' + whisperBoundarySecond,
-                        },
-                        body: whisperPayloadBytesSecond.buffer,
-                        timeout: 30,
-                      })
-
-                      // ---- PLANO B (v0.0.1696): Groq antes de desistir.
-                      if (!whisperResSecond || whisperResSecond.statusCode !== 200) {
-                        var groqKeySecond = ''
+                      var whisperResSecond = null
+                      // CORREÇÃO 02/12 (v0.0.1728) — este é o handler que a Meta
+                      // de fato aciona (rota com {userId}). Ele ainda usava o
+                      // broker com model=whisper-1. Agora chama o Groq DIRETO,
+                      // com o modelo correto e multipart próprio.
+                      if (!transcriptionTextSecond) {
+                        var gKey2 = ''
                         try {
-                          groqKeySecond = String($secrets.get('GROQ_API_KEY') || '')
+                          gKey2 = String($secrets.get('GROQ_API_KEY') || '')
                         } catch (_) {}
-                        if (!groqKeySecond) {
+                        if (!gKey2) {
                           try {
-                            groqKeySecond = String($os.getenv('GROQ_API_KEY') || '')
+                            gKey2 = String($os.getenv('GROQ_API_KEY') || '')
                           } catch (_) {}
                         }
-                        if (groqKeySecond) {
+                        if (
+                          gKey2 &&
+                          mediaBinaryResSecond &&
+                          mediaBinaryResSecond.body &&
+                          mediaBinaryResSecond.body.length
+                        ) {
                           try {
-                            var groqResSecond = $http.send({
+                            var gB2 = '----GroqBRF2' + $security.randomString(16)
+                            var gH2 =
+                              '--' +
+                              gB2 +
+                              '\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3-turbo\r\n' +
+                              '--' +
+                              gB2 +
+                              '\r\nContent-Disposition: form-data; name="language"\r\n\r\npt\r\n' +
+                              '--' +
+                              gB2 +
+                              '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n' +
+                              '--' +
+                              gB2 +
+                              '\r\nContent-Disposition: form-data; name="file"; filename="audio.ogg"\r\nContent-Type: audio/ogg\r\n\r\n'
+                            var gF2 = '\r\n--' + gB2 + '--\r\n'
+                            var gHB2 = new Uint8Array(gH2.length)
+                            for (var gI2 = 0; gI2 < gH2.length; gI2++)
+                              gHB2[gI2] = gH2.charCodeAt(gI2)
+                            var gFB2 = new Uint8Array(gF2.length)
+                            for (var gJ2 = 0; gJ2 < gF2.length; gJ2++)
+                              gFB2[gJ2] = gF2.charCodeAt(gJ2)
+                            var gPL2 = new Uint8Array(
+                              gHB2.length + mediaBinaryResSecond.body.length + gFB2.length,
+                            )
+                            gPL2.set(gHB2, 0)
+                            gPL2.set(mediaBinaryResSecond.body, gHB2.length)
+                            gPL2.set(gFB2, gHB2.length + mediaBinaryResSecond.body.length)
+
+                            var gRes2 = $http.send({
                               url: 'https://api.groq.com/openai/v1/audio/transcriptions',
                               method: 'POST',
                               headers: {
-                                Authorization: 'Bearer ' + groqKeySecond,
-                                'Content-Type':
-                                  'multipart/form-data; boundary=' + whisperBoundarySecond,
+                                Authorization: 'Bearer ' + gKey2,
+                                'Content-Type': 'multipart/form-data; boundary=' + gB2,
                               },
-                              body: whisperPayloadBytesSecond,
-                              timeout: 45,
+                              body: gPL2,
+                              timeout: 70,
                             })
-                            if (groqResSecond && groqResSecond.statusCode === 200) {
-                              whisperResSecond = groqResSecond
-                              console.log('[AI_TRANSCRIBE][GROQ] transcrito com sucesso (2o bloco)')
+                            try {
+                              var gLogCol2 = $app.findCollectionByNameOrId('system_logs')
+                              var gLog2 = new Record(gLogCol2)
+                              gLog2.set('type', 'audio_groq_result')
+                              gLog2.set(
+                                'message',
+                                'handler2 Groq status=' + (gRes2 ? gRes2.statusCode : 0),
+                              )
+                              gLog2.set(
+                                'details',
+                                String(
+                                  gRes2 && (gRes2.json ? JSON.stringify(gRes2.json) : gRes2.body),
+                                ).substring(0, 300),
+                              )
+                              $app.saveNoValidate(gLog2)
+                            } catch (_) {}
+                            if (gRes2 && gRes2.statusCode === 200) {
+                              var gTxt2 = ''
+                              try {
+                                if (gRes2.json && gRes2.json.text) {
+                                  gTxt2 = String(gRes2.json.text)
+                                } else if (gRes2.body && gRes2.body.length) {
+                                  var gArr2 = []
+                                  for (var gK = 0; gK < gRes2.body.length; gK++) {
+                                    gArr2.push(gRes2.body[gK])
+                                  }
+                                  gTxt2 = String.fromCharCode.apply(null, gArr2)
+                                  try {
+                                    var gp2 = JSON.parse(gTxt2)
+                                    if (gp2 && gp2.text) gTxt2 = String(gp2.text)
+                                  } catch (_) {}
+                                  try {
+                                    gTxt2 = decodeURIComponent(escape(gTxt2))
+                                  } catch (_) {}
+                                }
+                              } catch (_) {}
+                              gTxt2 = String(gTxt2 || '').trim()
+                              if (gTxt2) transcriptionTextSecond = gTxt2
                             }
-                          } catch (eGroqSecond) {
-                            console.log(
-                              '[AI_TRANSCRIBE][GROQ] erro: ' +
-                                String(eGroqSecond).substring(0, 120),
-                            )
+                          } catch (eG2) {
+                            console.log('[GROQ2] erro: ' + String(eG2).substring(0, 120))
                           }
                         }
                       }
