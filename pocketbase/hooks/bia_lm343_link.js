@@ -1388,6 +1388,46 @@ routerAdd('GET', '/backend/v1/bia/trace/log', (e) => {
   return e.json(200, out)
 })
 
+// Erro real ao criar cliente (02/12/2026)
+// GET /backend/v1/bia/customer/erro?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/customer/erro', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, itens: [] }
+  try {
+    var r = $app.findRecordsByFilter(
+      'system_logs',
+      "type = 'customer_create_failed'",
+      '-created',
+      10,
+      0,
+    )
+    out.total = r.length
+    for (var i = 0; i < r.length; i++) {
+      out.itens.push({
+        quando: String(r[i].getString('created') || '').substring(0, 19),
+        det: String(r[i].getString('details') || '').substring(0, 700),
+      })
+    }
+  } catch (ex) {
+    out.ok = false
+    out.erro = String(ex).substring(0, 200)
+  }
+  // tambem os tracos
+  try {
+    var t = $app.findRecordsByFilter('system_logs', "type = 'webhook_trace'", '-created', 10, 0)
+    out.tracos = []
+    for (var j = 0; j < t.length; j++) {
+      out.tracos.push({
+        quando: String(t[j].getString('created') || '').substring(0, 19),
+        msg: String(t[j].getString('message') || ''),
+      })
+    }
+  } catch (_) {}
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
