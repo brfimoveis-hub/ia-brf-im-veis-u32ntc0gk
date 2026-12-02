@@ -1008,7 +1008,7 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
     '\r\nContent-Disposition: form-data; name="language"\r\n\r\npt\r\n' +
     '--' +
     bnd2 +
-    '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\ntext\r\n' +
+    '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n' +
     '--' +
     bnd2 +
     '\r\nContent-Disposition: form-data; name="file"; filename="audio.ogg"\r\nContent-Type: audio/ogg\r\n\r\n'
@@ -1034,9 +1034,20 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
       body: pl2,
       timeout: 70,
     })
+    // O corpo pode vir como bytes (Uint8Array). Decodifica em UTF-8 —
+    // String.fromCharCode puro quebra acentos (á, ã, ç).
     try {
-      if (gr.json && gr.json.text) texto = String(gr.json.text).trim()
-      else if (typeof gr.body === 'string') texto = String(gr.body).trim()
+      if (gr.json && gr.json.text) {
+        texto = String(gr.json.text).trim()
+      } else if (gr.body && gr.body.length) {
+        var arr = []
+        for (var bi = 0; bi < gr.body.length; bi++) arr.push(gr.body[bi])
+        texto = String.fromCharCode.apply(null, arr)
+        try {
+          texto = decodeURIComponent(escape(texto))
+        } catch (_) {}
+        texto = texto.trim()
+      }
     } catch (_) {}
     out.passos.push({ p: '4. Groq transcreve', ok: !!texto, status: gr.statusCode })
     if (!texto) {

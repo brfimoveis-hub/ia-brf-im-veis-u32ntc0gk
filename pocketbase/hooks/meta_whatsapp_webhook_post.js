@@ -1154,10 +1154,12 @@ function handleMetaWhatsAppWebhookPost(e) {
                       '--' +
                       whisperBoundary +
                       '\r\nContent-Disposition: form-data; name="language"\r\n\r\npt\r\n'
+                    // response_format=json: vem estruturado, sem ambiguidade de
+                    // encoding. O parser abaixo aceita os dois.
                     var partFormat =
                       '--' +
                       whisperBoundary +
-                      '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\ntext\r\n'
+                      '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n'
                     var fileHeader =
                       '--' +
                       whisperBoundary +
@@ -1448,18 +1450,33 @@ function handleMetaWhatsAppWebhookPost(e) {
                       }
 
                       if (whisperRes && whisperRes.statusCode === 200) {
+                        // CORREÇÃO 02/12: o corpo vem como bytes. String.fromCharCode
+                        // puro quebra acentos (á vira Ã¡). Decodifica em UTF-8.
                         if (whisperRes.json && whisperRes.json.text) {
                           transcriptionText = String(whisperRes.json.text).trim()
-                        } else if (whisperRes.body) {
-                          if (typeof whisperRes.body === 'string') {
-                            transcriptionText = whisperRes.body.trim()
-                          } else {
-                            try {
-                              transcriptionText = String.fromCharCode
-                                .apply(null, whisperRes.body)
-                                .trim()
-                            } catch (_) {}
+                        } else if (whisperRes.body && whisperRes.body.length) {
+                          var bArr = []
+                          for (var bI = 0; bI < whisperRes.body.length; bI++) {
+                            bArr.push(whisperRes.body[bI])
                           }
+                          var rawTxt = ''
+                          try {
+                            rawTxt = String.fromCharCode.apply(null, bArr)
+                          } catch (_) {}
+                          // se veio JSON, extrai o campo text
+                          try {
+                            if (rawTxt && rawTxt.charAt(0) === '{') {
+                              var parsed = JSON.parse(rawTxt)
+                              if (parsed && parsed.text) rawTxt = String(parsed.text)
+                            }
+                          } catch (_) {}
+                          // conserta acentos (UTF-8 lido como latin1)
+                          try {
+                            rawTxt = decodeURIComponent(escape(rawTxt))
+                          } catch (_) {}
+                          transcriptionText = String(rawTxt || '').trim()
+                        } else if (typeof whisperRes.body === 'string') {
+                          transcriptionText = whisperRes.body.trim()
                         }
                       }
                     }
@@ -2496,7 +2513,7 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                     var partFormatSecond =
                       '--' +
                       whisperBoundarySecond +
-                      '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\ntext\r\n'
+                      '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n'
                     var fileHeaderSecond =
                       '--' +
                       whisperBoundarySecond +
@@ -2691,18 +2708,30 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                       }
 
                       if (whisperResSecond && whisperResSecond.statusCode === 200) {
+                        // Mesma correção de acentos do 1º bloco.
                         if (whisperResSecond.json && whisperResSecond.json.text) {
                           transcriptionTextSecond = String(whisperResSecond.json.text).trim()
-                        } else if (whisperResSecond.body) {
-                          if (typeof whisperResSecond.body === 'string') {
-                            transcriptionTextSecond = whisperResSecond.body.trim()
-                          } else {
-                            try {
-                              transcriptionTextSecond = String.fromCharCode
-                                .apply(null, whisperResSecond.body)
-                                .trim()
-                            } catch (_) {}
+                        } else if (whisperResSecond.body && whisperResSecond.body.length) {
+                          var bArr2 = []
+                          for (var bI2 = 0; bI2 < whisperResSecond.body.length; bI2++) {
+                            bArr2.push(whisperResSecond.body[bI2])
                           }
+                          var rawTxt2 = ''
+                          try {
+                            rawTxt2 = String.fromCharCode.apply(null, bArr2)
+                          } catch (_) {}
+                          try {
+                            if (rawTxt2 && rawTxt2.charAt(0) === '{') {
+                              var parsed2 = JSON.parse(rawTxt2)
+                              if (parsed2 && parsed2.text) rawTxt2 = String(parsed2.text)
+                            }
+                          } catch (_) {}
+                          try {
+                            rawTxt2 = decodeURIComponent(escape(rawTxt2))
+                          } catch (_) {}
+                          transcriptionTextSecond = String(rawTxt2 || '').trim()
+                        } else if (typeof whisperResSecond.body === 'string') {
+                          transcriptionTextSecond = whisperResSecond.body.trim()
                         }
                       }
                     }
