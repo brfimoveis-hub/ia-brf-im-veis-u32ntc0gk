@@ -1272,6 +1272,37 @@ routerAdd('GET', '/backend/v1/bia/reply/erro', (e) => {
   return e.json(200, out)
 })
 
+// A IA (motor de resposta) está funcionando? (02/12/2026)
+// GET /backend/v1/bia/ia/teste?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/ia/teste', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true }
+
+  // chamada minima ao motor de IA
+  try {
+    var r = $ai.chat({
+      model: 'fast',
+      messages: [{ role: 'user', content: 'responda apenas: ok' }],
+      max_tokens: 10,
+    })
+    out.ia_respondeu = true
+    out.resposta = String(
+      (r && r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content) ||
+        JSON.stringify(r),
+    ).substring(0, 150)
+  } catch (ex) {
+    out.ia_respondeu = false
+    out.erro = String(ex).substring(0, 400)
+  }
+
+  // o erro de credito aparece agora?
+  out.credito_suspeito = (out.erro || '').indexOf('credit') !== -1
+
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
