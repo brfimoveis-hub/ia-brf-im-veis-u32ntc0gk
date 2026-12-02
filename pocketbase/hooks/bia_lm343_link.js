@@ -712,6 +712,93 @@ routerAdd('GET', '/backend/v1/bia/audio/groq-key', (e) => {
   return e.json(200, out)
 })
 
+// SAÚDE DO WEBHOOK (02/12/2026) — a Meta ainda está entregando?
+// GET /backend/v1/bia/webhook/saude?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/webhook/saude', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true }
+
+  var user = null
+  try {
+    var us = $app.findRecordsByFilter('users', "meta_whatsapp_access_token != ''", '-updated', 1, 0)
+    if (us.length) user = us[0]
+  } catch (_) {}
+  if (!user) return e.json(500, { erro: 'sem token' })
+  var tok = user.getString('meta_whatsapp_access_token') || ''
+  var sec = (user.getString('meta_app_secret') || '').trim()
+  var pr = ''
+  try {
+    if (sec) pr = '?appsecret_proof=' + $security.hs256(String(tok), sec)
+  } catch (_) {}
+
+  // 1. apps inscritos no WABA (a Meta só entrega se a inscrição existir)
+  try {
+    var r = $http.send({
+      url: 'https://graph.facebook.com/v21.0/3542548689255402/subscribed_apps' + pr,
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + tok },
+      timeout: 25,
+    })
+    out.inscricoes = { status: r.statusCode }
+    try {
+      var arr = (r.json && r.json.data) || []
+      out.inscricoes.apps = []
+      for (var i = 0; i < arr.length; i++) {
+        out.inscricoes.apps.push({
+          id: arr[i].whatsapp_business_api_data ? arr[i].whatsapp_business_api_data.id : arr[i].id,
+          nome: arr[i].whatsapp_business_api_data ? arr[i].whatsapp_business_api_data.name : '',
+        })
+      }
+      out.inscricoes.total = arr.length
+    } catch (_) {}
+    try {
+      out.inscricoes.erro = String(
+        (r.json && r.json.error && r.json.error.message) || '',
+      ).substring(0, 160)
+    } catch (_) {}
+  } catch (ex1) {
+    out.inscricoes = { erro: String(ex1).substring(0, 140) }
+  }
+
+  // 2. últimas entregas: quanto tempo desde a última mensagem
+  try {
+    var seen = $app.findRecordsByFilter('system_logs', "type = 'wa_msg_seen'", '-created', 1, 0)
+    if (seen.length) {
+      out.ultima_entrega = String(seen[0].getString('created') || '').substring(0, 19)
+      var t = new Date(out.ultima_entrega.replace(' ', 'T')).getTime()
+      out.minutos_desde_ultima = t ? Math.round((new Date().getTime() - t) / 60000) : '?'
+    } else {
+      out.ultima_entrega = 'nenhuma'
+    }
+  } catch (_) {}
+
+  // 3. o webhook responde agora?
+  out.webhook_online = true
+
+  // 4. qualidade do número (se cair, a Meta para de entregar)
+  try {
+    var q = $http.send({
+      url:
+        'https://graph.facebook.com/v21.0/1239571259250639?fields=quality_rating,name_status,status' +
+        pr,
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + tok },
+      timeout: 20,
+    })
+    if (q.json) {
+      out.numero = {
+        qualidade: q.json.quality_rating || '',
+        nome: q.json.name_status || '',
+        status: q.json.status || '',
+      }
+    }
+  } catch (_) {}
+
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
