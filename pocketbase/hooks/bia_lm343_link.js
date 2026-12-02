@@ -922,6 +922,7 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
       headers: {
         Authorization: 'Bearer ' + tok,
         'Content-Type': 'multipart/form-data; boundary=' + bnd,
+        'Content-Length': String(pl.length),
       },
       body: pl,
       timeout: 70,
