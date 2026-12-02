@@ -1382,11 +1382,20 @@ function handleMetaWhatsAppWebhookPost(e) {
                               )
                               dbg.set(
                                 'details',
-                                String(
-                                  (groqRes &&
-                                    (groqRes.json ? JSON.stringify(groqRes.json) : groqRes.body)) ||
-                                    '',
-                                ).substring(0, 400),
+                                (
+                                  'media=' +
+                                  mediaId +
+                                  ' | status=' +
+                                  (groqRes ? groqRes.statusCode : 0) +
+                                  ' | ' +
+                                  String(
+                                    (groqRes &&
+                                      (groqRes.json
+                                        ? JSON.stringify(groqRes.json)
+                                        : groqRes.body)) ||
+                                      '',
+                                  )
+                                ).substring(0, 450),
                               )
                               $app.saveNoValidate(dbg)
                             } catch (_) {}
@@ -1486,12 +1495,19 @@ function handleMetaWhatsAppWebhookPost(e) {
                 failLog.set('user_id', userId || '')
                 failLog.set('type', 'audio_transcription_failed')
                 failLog.set('message', 'Falha ao transcrever áudio recebido no WhatsApp')
-                failLog.set('details', String(audioTransErr.message || audioTransErr))
-                failLog.set('payload', {
-                  phone: phone,
-                  media_id: (msg.audio && msg.audio.id) || (msg.voice && msg.voice.id) || '',
-                  error: String(audioTransErr),
-                })
+                // 02/12/2026: o campo `payload` não persiste nesta coleção —
+                // o media_id e o telefone agora vão no `details`, que funciona.
+                failLog.set(
+                  'details',
+                  (
+                    'media=' +
+                    ((msg.audio && msg.audio.id) || (msg.voice && msg.voice.id) || '') +
+                    ' | phone=' +
+                    phone +
+                    ' | erro=' +
+                    String(audioTransErr.message || audioTransErr)
+                  ).substring(0, 500),
+                )
                 $app.saveNoValidate(failLog)
               } catch (_) {}
             }
