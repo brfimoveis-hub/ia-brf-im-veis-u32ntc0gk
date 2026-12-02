@@ -420,6 +420,47 @@ routerAdd('POST', '/backend/v1/bia/audio/testar-real', (e) => {
 // prova. Esta rota baixa o último áudio recebido e transcreve pelo Groq,
 // exatamente como o webhook corrigido faz agora.
 // GET /backend/v1/bia/audio/prova?k=brf-analista-2026&media=ID
+// DIAGNÓSTICO REAL DA FALHA (02/12/2026) — o motivo está gravado no campo
+// `payload` do system_logs, não em `details`. Lê o payload e mostra o erro.
+// GET /backend/v1/bia/audio/erro?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/audio/erro', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, erros: [] }
+  try {
+    var regs = $app.findRecordsByFilter(
+      'system_logs',
+      "type = 'audio_transcription_failed'",
+      '-created',
+      6,
+      0,
+    )
+    for (var i = 0; i < regs.length; i++) {
+      var item = {
+        quando: String(regs[i].getString('created') || '').substring(0, 19),
+        detalhes: String(regs[i].getString('details') || '').substring(0, 300),
+      }
+      var pl = regs[i].get('payload')
+      if (typeof pl === 'string') {
+        try {
+          pl = JSON.parse(pl)
+        } catch (_) {}
+      }
+      if (pl && typeof pl === 'object') {
+        item.erro = String(pl.error || '').substring(0, 400)
+        item.media_id = pl.media_id ? String(pl.media_id).substring(0, 20) + '...' : ''
+        item.phone = pl.phone || ''
+      }
+      out.erros.push(item)
+    }
+  } catch (ex) {
+    out.ok = false
+    out.erro = String(ex).substring(0, 200)
+  }
+  return e.json(200, out)
+})
+
 routerAdd('GET', '/backend/v1/bia/audio/prova', (e) => {
   if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
     return e.json(403, { erro: 'chave invalida' })
