@@ -1407,6 +1407,30 @@ function handleMetaWhatsAppWebhookPost(e) {
                               body: whisperPayloadBytes,
                               timeout: 70,
                             })
+                            // grava o resultado real do Groq no log
+                            try {
+                              var gLogCol = $app.findCollectionByNameOrId('system_logs')
+                              var gLog = new Record(gLogCol)
+                              gLog.set('type', 'audio_groq_result')
+                              gLog.set(
+                                'message',
+                                'Groq status=' + (gRes ? gRes.statusCode : 'sem resposta'),
+                              )
+                              gLog.set(
+                                'details',
+                                (
+                                  'media=' +
+                                  mediaId +
+                                  ' | ' +
+                                  String(
+                                    gRes && (gRes.json ? JSON.stringify(gRes.json) : gRes.body),
+                                  )
+                                ).substring(0, 400),
+                              )
+                              $app.saveNoValidate(gLog)
+                            } catch (lgE) {
+                              console.log('[GROQ_LOG_ERR] ' + String(lgE))
+                            }
                             if (gRes && gRes.statusCode === 200) {
                               var gTxt = ''
                               try {

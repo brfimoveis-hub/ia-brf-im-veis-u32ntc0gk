@@ -1207,6 +1207,30 @@ routerAdd('GET', '/backend/v1/bia/audio/ultimo-real', (e) => {
   return e.json(200, out)
 })
 
+// O que o Groq respondeu ao webhook (02/12/2026)
+// GET /backend/v1/bia/audio/groq-result?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/audio/groq-result', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, itens: [] }
+  try {
+    var r = $app.findRecordsByFilter('system_logs', "type = 'audio_groq_result'", '-created', 10, 0)
+    out.total = r.length
+    for (var i = 0; i < r.length; i++) {
+      out.itens.push({
+        quando: String(r[i].getString('created') || '').substring(0, 19),
+        msg: String(r[i].getString('message') || ''),
+        det: String(r[i].getString('details') || '').substring(0, 350),
+      })
+    }
+  } catch (ex) {
+    out.ok = false
+    out.erro = String(ex).substring(0, 200)
+  }
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
