@@ -122,7 +122,7 @@ routerAdd('GET', '/backend/v1/bia/transcricao/prova', (e) => {
         Authorization: 'Bearer ' + groqKey,
         'Content-Type': 'multipart/form-data; boundary=' + boundary,
       },
-      body: payload.buffer,
+      body: payload,
       timeout: 60,
     })
     if (g.json && g.json.text) texto = String(g.json.text).trim()

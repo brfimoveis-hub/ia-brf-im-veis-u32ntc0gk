@@ -206,7 +206,7 @@ routerAdd('GET', '/backend/v1/bia/transcricao/testar-groq', (e) => {
         Authorization: 'Bearer ' + groqKey,
         'Content-Type': 'multipart/form-data; boundary=' + boundary,
       },
-      body: payload.buffer,
+      body: payload,
       timeout: 60,
     })
     var texto = ''

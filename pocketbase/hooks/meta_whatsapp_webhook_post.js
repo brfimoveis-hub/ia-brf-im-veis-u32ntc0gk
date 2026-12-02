@@ -1338,7 +1338,7 @@ function handleMetaWhatsAppWebhookPost(e) {
                                 Authorization: 'Bearer ' + groqKey,
                                 'Content-Type': 'multipart/form-data; boundary=' + whisperBoundary,
                               },
-                              body: whisperPayloadBytes.buffer,
+                              body: whisperPayloadBytes,
                               timeout: 45,
                             })
                             if (groqRes && groqRes.statusCode === 200) {
@@ -2555,7 +2555,7 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                                 'Content-Type':
                                   'multipart/form-data; boundary=' + whisperBoundarySecond,
                               },
-                              body: whisperPayloadBytesSecond.buffer,
+                              body: whisperPayloadBytesSecond,
                               timeout: 45,
                             })
                             if (groqResSecond && groqResSecond.statusCode === 200) {
