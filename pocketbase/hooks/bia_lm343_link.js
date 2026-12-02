@@ -728,9 +728,17 @@ routerAdd('GET', '/backend/v1/bia/webhook/saude', (e) => {
   if (!user) return e.json(500, { erro: 'sem token' })
   var tok = user.getString('meta_whatsapp_access_token') || ''
   var sec = (user.getString('meta_app_secret') || '').trim()
-  var pr = ''
+  // ATENÇÃO: a URL de upload não tem query, então usa '?appsecret_proof='.
+  // A de GET já tem '?fields=', então precisa '&appsecret_proof='.
+  // Misturar os dois gera '?fields=...?appsecret_proof=...' e a Meta recusa.
+  var prUpload = ''
+  var prQuery = ''
   try {
-    if (sec) pr = '?appsecret_proof=' + $security.hs256(String(tok), sec)
+    if (sec) {
+      var h = $security.hs256(String(tok), sec)
+      prUpload = '?appsecret_proof=' + h
+      prQuery = '&appsecret_proof=' + h
+    }
   } catch (_) {}
 
   // 1. apps inscritos no WABA (a Meta só entrega se a inscrição existir)
@@ -909,7 +917,7 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
     pl.set(fb, hb.length + bytes.length)
 
     var up = $http.send({
-      url: 'https://graph.facebook.com/v21.0/' + pid + '/media' + pr,
+      url: 'https://graph.facebook.com/v21.0/' + pid + '/media' + prUpload,
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + tok,
@@ -941,7 +949,8 @@ routerAdd('GET', '/backend/v1/bia/audio/prova-total', (e) => {
   var bin = null
   try {
     var g = $http.send({
-      url: 'https://graph.facebook.com/v21.0/' + mediaId + '?fields=url,mime_type,file_size' + pr,
+      url:
+        'https://graph.facebook.com/v21.0/' + mediaId + '?fields=url,mime_type,file_size' + prQuery,
       method: 'GET',
       headers: { Authorization: 'Bearer ' + tok },
       timeout: 25,
