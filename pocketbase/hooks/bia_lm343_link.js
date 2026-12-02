@@ -118,7 +118,7 @@ routerAdd('GET', '/backend/v1/bia/painel', (e) => {
       'system_logs',
       "created >= '" + virada + "'",
       '-created',
-      500,
+      3000,
       0,
     )
     var porTipo = {}
@@ -137,7 +137,10 @@ routerAdd('GET', '/backend/v1/bia/painel', (e) => {
     var porEstagio = {}
     for (var k = 0; k < todos.length; k++) {
       var st = String(
-        todos[k].getString('follow_up_stage') || todos[k].getString('stage') || '(sem estagio)',
+        todos[k].getString('status') ||
+          todos[k].getString('follow_up_stage') ||
+          todos[k].getString('stage') ||
+          '(sem estagio)',
       )
       porEstagio[st] = (porEstagio[st] || 0) + 1
     }
@@ -148,11 +151,11 @@ routerAdd('GET', '/backend/v1/bia/painel', (e) => {
 
   // ---- controle de envio do dia ----
   try {
-    var caps = $app.findRecordsByFilter('app_controls', "name = 'regua_daily_cap'", '', 1, 0)
-    out.teto_diario = caps.length ? caps[0].getBool('is_active') : 'nao configurado'
+    var caps = $app.findRecordsByFilter('app_controls', "key = 'regua_daily_cap'", '', 1, 0)
+    out.teto_diario = caps.length ? caps[0].get('is_active') : 'nao configurado (padrao 120)'
     var ativo = $app.findRecordsByFilter(
       'app_controls',
-      "name = 'regua_automations_active'",
+      "key = 'regua_automations_active'",
       '',
       1,
       0,
@@ -160,12 +163,12 @@ routerAdd('GET', '/backend/v1/bia/painel', (e) => {
     out.regua_ligada = ativo.length ? ativo[0].getBool('is_active') : 'nao configurado'
     var idadeCtl = $app.findRecordsByFilter(
       'app_controls',
-      "name = 'regua_max_idade_horas'",
+      "key = 'regua_max_idade_horas'",
       '',
       1,
       0,
     )
-    out.teto_idade_horas = idadeCtl.length ? idadeCtl[0].getBool('is_active') : 'padrao 168'
+    out.teto_idade_horas = idadeCtl.length ? idadeCtl[0].get('is_active') : 'padrao 168'
   } catch (ex4) {
     out.erro_flags = String(ex4).substring(0, 160)
   }
