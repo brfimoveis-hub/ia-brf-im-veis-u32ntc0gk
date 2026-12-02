@@ -355,6 +355,162 @@ routerAdd('GET', '/backend/v1/bia/audio/diag', (e) => {
   return e.json(200, out)
 })
 
+// TESTE REAL DO ÁUDIO (02/12/2026) — pega o último áudio que falhou de verdade
+// e tenta transcrever com o mesmo caminho do webhook (Google -> OpenAI -> Groq).
+// POST /backend/v1/bia/audio/testar-real?k=brf-analista-2026
+routerAdd('POST', '/backend/v1/bia/audio/testar-real', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, passos: [] }
+
+  // credenciais
+  var user = null
+  try {
+    var us = $app.findRecordsByFilter('users', "meta_whatsapp_access_token != ''", '-updated', 1, 0)
+    if (us.length) user = us[0]
+  } catch (_) {}
+  if (!user) return e.json(500, { erro: 'sem usuario/token' })
+  var token = user.getString('meta_whatsapp_access_token') || ''
+  var sec = (user.getString('meta_app_secret') || '').trim()
+  var proof = ''
+  try {
+    if (sec) proof = '&appsecret_proof=' + $security.hs256(String(token), sec)
+  } catch (_) {}
+
+  // media_id do último áudio que falhou
+  var mediaId = ''
+  try {
+    var lg = $app.findRecordsByFilter(
+      'system_logs',
+      "type = 'audio_transcription_failed'",
+      '-created',
+      1,
+      0,
+    )
+    if (lg.length) {
+      var det = lg[0].get('details')
+      if (typeof det === 'string') {
+        try {
+          det = JSON.parse(det)
+        } catch (_) {}
+      }
+      if (det && det.media_id) mediaId = String(det.media_id)
+    }
+  } catch (_) {}
+  out.media_id_achado = mediaId ? mediaId.substring(0, 16) + '...' : '(nenhum)'
+  if (!mediaId) {
+    out.ok = false
+    out.erro = 'os logs de falha nao guardam o media_id'
+    return e.json(200, out)
+  }
+
+  // download
+  var bin = null
+  var mime = 'audio/ogg'
+  try {
+    var m1 = $http.send({
+      url:
+        'https://graph.facebook.com/v21.0/' + mediaId + '?fields=url,mime_type,file_size' + proof,
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token },
+      timeout: 20,
+    })
+    var url = m1.json ? String(m1.json.url || '') : ''
+    mime = m1.json ? String(m1.json.mime_type || 'audio/ogg') : 'audio/ogg'
+    out.passos.push({ p: '1. Meta devolve URL', status: m1.statusCode, ok: !!url })
+    if (url) {
+      var m2 = $http.send({
+        url: url,
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + token },
+        timeout: 30,
+      })
+      out.passos.push({
+        p: '2. download',
+        status: m2.statusCode,
+        bytes: m2.body ? m2.body.length : 0,
+      })
+      if (m2.statusCode === 200 && m2.body && m2.body.length > 0) bin = m2.body
+    }
+  } catch (ex1) {
+    out.passos.push({ p: 'download', erro: String(ex1).substring(0, 130) })
+  }
+  if (!bin) {
+    out.ok = false
+    out.erro = 'nao consegui baixar o audio'
+    return e.json(200, out)
+  }
+
+  // multipart para o Groq (exatamente como o webhook faz)
+  var b = '----TesteReal' + $security.randomString(16)
+  var ext = mime.indexOf('ogg') !== -1 ? 'ogg' : mime.indexOf('mpeg') !== -1 ? 'mp3' : 'bin'
+  var head =
+    '--' +
+    b +
+    '\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3-turbo\r\n' +
+    '--' +
+    b +
+    '\r\nContent-Disposition: form-data; name="language"\r\n\r\npt\r\n' +
+    '--' +
+    b +
+    '\r\nContent-Disposition: form-data; name="response_format"\r\n\r\ntext\r\n' +
+    '--' +
+    b +
+    '\r\nContent-Disposition: form-data; name="file"; filename="audio.' +
+    ext +
+    '"\r\nContent-Type: ' +
+    mime +
+    '\r\n\r\n'
+  var foot = '\r\n--' + b + '--\r\n'
+  var hb = new Uint8Array(head.length)
+  for (var h = 0; h < head.length; h++) hb[h] = head.charCodeAt(h)
+  var fb = new Uint8Array(foot.length)
+  for (var f = 0; f < foot.length; f++) fb[f] = foot.charCodeAt(f)
+  var payload = new Uint8Array(hb.length + bin.length + fb.length)
+  payload.set(hb, 0)
+  payload.set(bin, hb.length)
+  payload.set(fb, hb.length + bin.length)
+
+  var gk = ''
+  try {
+    gk = String($secrets.get('GROQ_API_KEY') || $os.getenv('GROQ_API_KEY') || '')
+  } catch (_) {}
+  out.tem_groq = !!gk
+
+  if (gk) {
+    try {
+      var g = $http.send({
+        url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + gk,
+          'Content-Type': 'multipart/form-data; boundary=' + b,
+        },
+        body: payload,
+        timeout: 60,
+      })
+      var txt = ''
+      try {
+        if (g.json && g.json.text) txt = String(g.json.text).trim()
+        else if (typeof g.body === 'string' && g.body) txt = String(g.body).trim()
+      } catch (_) {}
+      out.passos.push({ p: '3. GROQ transcreve', status: g.statusCode, ok: g.statusCode === 200 })
+      out.transcricao = txt
+      out.sucesso = g.statusCode === 200 && !!txt
+      if (!out.sucesso) {
+        out.erro_groq = String((g.json && JSON.stringify(g.json)) || g.body || '').substring(0, 260)
+      }
+    } catch (ex2) {
+      out.passos.push({ p: '3. GROQ', erro: String(ex2).substring(0, 130) })
+    }
+  } else {
+    out.erro = 'GROQ_API_KEY nao esta neste backend'
+  }
+
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
