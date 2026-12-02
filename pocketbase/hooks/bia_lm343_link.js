@@ -257,6 +257,104 @@ routerAdd('GET', '/backend/v1/bia/unidades/tipo', (e) => {
   return e.json(200, out)
 })
 
+// DIAGNÓSTICO DE ÁUDIO (02/12/2026) — por que a Bia ainda diz "não consegui ouvir"?
+// GET /backend/v1/bia/audio/diag?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/audio/diag', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, eventos: [], resumo: {} }
+
+  // ---- 1. a chave do Groq chegou NESTE backend?
+  var gk = ''
+  try {
+    gk = String($secrets.get('GROQ_API_KEY') || '')
+  } catch (_) {}
+  if (!gk) {
+    try {
+      gk = String($os.getenv('GROQ_API_KEY') || '')
+    } catch (_) {}
+  }
+  out.groq_configurado = !!gk
+  out.groq_prefixo = gk ? gk.substring(0, 7) + '...' : ''
+
+  // ---- 2. o Groq responde agora?
+  if (gk) {
+    try {
+      var r = $http.send({
+        url: 'https://api.groq.com/openai/v1/models',
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + gk },
+        timeout: 20,
+      })
+      out.groq_status = r.statusCode
+      out.groq_ok = r.statusCode === 200
+    } catch (ex) {
+      out.groq_ok = false
+      out.groq_erro = String(ex).substring(0, 150)
+    }
+  }
+
+  // ---- 3. as outras chaves que o webhook usa
+  var envs = [
+    'OPENAI_API_KEY',
+    'SKIP_AI_BROKER_API_KEY',
+    'GOOGLE_STT_API_KEY',
+    'GOOGLE_TTS_API_KEY',
+  ]
+  out.outras_chaves = {}
+  for (var i = 0; i < envs.length; i++) {
+    var v = ''
+    try {
+      v = String($os.getenv(envs[i]) || '')
+    } catch (_) {}
+    out.outras_chaves[envs[i]] = !!v
+  }
+
+  // ---- 4. os eventos de áudio, com motivo
+  var tipos = ['audio_transcription_failed', 'audio_transcribed', 'voice_reply_skipped']
+  for (var t = 0; t < tipos.length; t++) {
+    try {
+      var regs = $app.findRecordsByFilter(
+        'system_logs',
+        "type = '" + tipos[t] + "'",
+        '-created',
+        8,
+        0,
+      )
+      for (var j = 0; j < regs.length; j++) {
+        var it = {
+          tipo: tipos[t],
+          quando: String(regs[j].getString('created') || '').substring(0, 19),
+          msg: String(regs[j].getString('message') || '').substring(0, 160),
+        }
+        var det = regs[j].get('details')
+        if (typeof det === 'string') {
+          try {
+            det = JSON.parse(det)
+          } catch (_) {}
+        }
+        if (det && typeof det === 'object') {
+          it.det = {
+            motivo: det.motivo || det.error || '',
+            google: det.stt_status || det.google_status || '',
+            whisper: det.whisper_status || '',
+            tem_media: !!det.media_id,
+            phone: det.phone || '',
+          }
+        }
+        out.eventos.push(it)
+      }
+    } catch (_) {}
+  }
+  out.eventos.sort(function (a, b) {
+    return a.quando < b.quando ? 1 : a.quando > b.quando ? -1 : 0
+  })
+  out.total_eventos = out.eventos.length
+
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
