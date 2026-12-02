@@ -1059,7 +1059,13 @@ function handleMetaWhatsAppWebhookPost(e) {
                   ')',
               )
 
-              if (mediaId && waUserToken && openAiKey) {
+              // CORREÇÃO 02/12/2026: antes exigia `openAiKey` para entrar aqui,
+              // e o pod NÃO tem chave da OpenAI (só as SKIP_AI_BROKER/CHAT/
+              // GATEWAY, que não têm endpoint de áudio). Resultado: o bloco
+              // inteiro nunca rodava, nem o Google era tentado, e o cliente
+              // recebia "não consegui ouvir seu áudio" — 132 vezes em 24h.
+              // Agora basta ter a mídia e o token do WhatsApp.
+              if (mediaId && waUserToken) {
                 // 1. Obter URL do arquivo de mídia na Graph API v21.0.
                 // CORREÇÃO v0.0.1502: a Graph v21.0 só devolve 'url' quando o
                 // campo é pedido explicitamente — o GET sem ?fields= retorna
@@ -2311,7 +2317,9 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
                   ')',
               )
 
-              if (mediaIdSecond && waUserTokenSecond && openAiKeySecond) {
+              // Mesma correção do 1º bloco: não exigir chave da OpenAI para
+              // sequer tentar transcrever.
+              if (mediaIdSecond && waUserTokenSecond) {
                 // CORREÇÃO v0.0.1502: a Graph v21.0 só devolve 'url' quando o
                 // campo é pedido explicitamente via ?fields=url (o GET sem
                 // fields retorna só {id} e a transcrição falhava sempre).
