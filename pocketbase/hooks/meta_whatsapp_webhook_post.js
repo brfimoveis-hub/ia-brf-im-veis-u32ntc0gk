@@ -1777,6 +1777,18 @@ function handleMetaWhatsAppWebhookPost(e) {
               $app
                 .logger()
                 .error('Failed to create customer from WhatsApp webhook', 'error', String(err))
+              // TRAÇO 02/12: esse `continue` matava a mensagem em silêncio.
+              try {
+                var cErrCol = $app.findCollectionByNameOrId('system_logs')
+                var cErrLog = new Record(cErrCol)
+                cErrLog.set('type', 'customer_create_failed')
+                cErrLog.set('message', 'Falha ao criar cliente no webhook — mensagem descartada')
+                cErrLog.set(
+                  'details',
+                  ('phone=' + phone + ' | erro=' + String(err)).substring(0, 500),
+                )
+                $app.saveNoValidate(cErrLog)
+              } catch (_) {}
               continue
             }
           } else {
