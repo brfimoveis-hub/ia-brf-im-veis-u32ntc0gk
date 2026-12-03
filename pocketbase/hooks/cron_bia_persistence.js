@@ -765,6 +765,32 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
         out = truncated.trim() + '...'
       }
     }
+
+    // ==========================================================================
+    // CLÁUSULA DE SAÍDA — obrigatória em TODA mensagem de recuperação (03/12/2026)
+    //
+    // Antes desta correção só o texto de remarketing trazia "responda NÃO".
+    // Os degraus d1/d3/d7/d14 e o ciclo de nutrição mensal saíam sem qualquer
+    // forma de o cliente pedir para parar — o que é risco para a qualidade do
+    // número (bloqueio e denúncia) e falta de respeito com quem já não quer.
+    //
+    // A cláusula é acrescentada aqui, no ponto único por onde todo texto passa,
+    // sem tocar nos textos aprovados. Se a mensagem já tiver uma saída
+    // (responda NÃO / responder NÃO / SAIR / PARAR), nada é duplicado.
+    // ==========================================================================
+    try {
+      var jaTemSaida =
+        out.indexOf('responda NÃO') !== -1 ||
+        out.indexOf('responda NAO') !== -1 ||
+        out.indexOf('responder NÃO') !== -1 ||
+        out.indexOf('responder NAO') !== -1 ||
+        out.indexOf('responda SAIR') !== -1 ||
+        out.indexOf('responda PARAR') !== -1
+      if (!jaTemSaida && out.length > 20) {
+        out = out.trim() + '\n\nSe preferir não receber mais mensagens, é só responder NÃO.'
+      }
+    } catch (_) {}
+
     return out.trim()
   }
 
@@ -1911,7 +1937,7 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   try {
     var promiseCustomers = app.findRecordsByFilter(
       'customers',
-      "promise_pending = true && is_blocked = false && tags !~ 'telefone_invalido' && tags !~ 'erro_numero_whatsapp' && (persistence_status = 'ativo' || persistence_status = 'aguardando_momento' || persistence_status = '')",
+      "promise_pending = true && is_blocked = false && tags !~ 'opt_out' && tags !~ 'telefone_invalido' && tags !~ 'erro_numero_whatsapp' && (persistence_status = 'ativo' || persistence_status = 'aguardando_momento' || persistence_status = '')",
       '-promise_made_at',
       10,
       0,
@@ -2142,7 +2168,7 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
       'customers',
       "next_follow_up_at != '' && next_follow_up_at <= '" +
         nowIso +
-        "' && tags !~ 'telefone_invalido' && tags !~ 'erro_numero_whatsapp' && (persistence_status = 'ativo' || persistence_status = 'aguardando_momento' || persistence_status = '') && is_blocked = false",
+        "' && tags !~ 'opt_out' && tags !~ 'telefone_invalido' && tags !~ 'erro_numero_whatsapp' && (persistence_status = 'ativo' || persistence_status = 'aguardando_momento' || persistence_status = '') && is_blocked = false",
       // CORRECAO 01/12/2026: era ascendente ('next_follow_up_at'), o que servia
       // PRIMEIRO o agendamento mais ANTIGO. Com 25 clientes vencidos ha mais de
       // 30 dias, eles eram atendidos antes de qualquer busca recente e recebiam
@@ -2318,7 +2344,11 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
       // DETERMINAÇÃO DO DEGRAU E PROGRESSÃO CORRETA DA CADÊNCIA:
       // Se não há apresentação prévia (base importada), o 1º toque é remarketing,
       // e os seguintes avançam na cadência ou nutrição mensal conforme rotação.
-      // Clientes aptos a avançar na cadência: d1 -> d3 -> d7 -> d14 -> nurturing_monthly.
+      // CORRIGIDO 03/12/2026: tended a enviar clientes sem saída para o
+      // ciclo mensal perpétuo do Vistage. Quem JÁ está no ciclo continua
+      // (não desfaz o que saiu), mas NINGUÉM NOVO entra. Os degraus d1..d14
+      // vão para 'finalizado' e o cliente só volta a receber se escrever.
+      var PERMITE_CICLO_MENSAL_VISTAGE = false // ver buildPersistenceMessageWithVariance
       if (!presHistScheduled.hasPresentation) {
         if (!lastFollowUpAt || followUpCount === 0) {
           stepToExecute =
@@ -2336,10 +2366,10 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
             nextStepAfterSend = 'd14'
           } else if (currentStep === 'd7') {
             stepToExecute = 'd14'
-            nextStepAfterSend = 'nurturing_monthly'
+            nextStepAfterSend = ''
           } else {
-            stepToExecute = 'nurturing_monthly'
-            nextStepAfterSend = 'nurturing_monthly'
+            stepToExecute = ''
+            nextStepAfterSend = ''
           }
         }
       } else {
@@ -2364,10 +2394,10 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
             nextStepAfterSend = 'd14'
           } else if (currentStep === 'd7') {
             stepToExecute = 'd14'
-            nextStepAfterSend = 'nurturing_monthly'
+            nextStepAfterSend = ''
           } else {
-            stepToExecute = 'nurturing_monthly'
-            nextStepAfterSend = 'nurturing_monthly'
+            stepToExecute = ''
+            nextStepAfterSend = ''
           }
         }
       }
@@ -2572,7 +2602,7 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
     var idleBatchLimit = 15
     var idleCustomers = app.findRecordsByFilter(
       'customers',
-      "tags !~ 'telefone_invalido' && tags !~ 'erro_numero_whatsapp' && tags !~ 'lead_campanha' && tags !~ 'landing_vistage' && tags !~ 'campanha_vistage' && source != 'landing_vistage' && source != 'campanha_vistage' && (persistence_status = 'ativo' || persistence_status = '' || persistence_status = null) && is_blocked = false && (next_follow_up_at = '' || next_follow_up_at = null) && (follow_up_step = '' || follow_up_step = null)",
+      "tags !~ 'opt_out' && tags !~ 'telefone_invalido' && tags !~ 'erro_numero_whatsapp' && tags !~ 'lead_campanha' && tags !~ 'landing_vistage' && tags !~ 'campanha_vistage' && source != 'landing_vistage' && source != 'campanha_vistage' && (persistence_status = 'ativo' || persistence_status = '' || persistence_status = null) && is_blocked = false && (next_follow_up_at = '' || next_follow_up_at = null) && (follow_up_step = '' || follow_up_step = null)",
       '-updated',
       25,
       0,
