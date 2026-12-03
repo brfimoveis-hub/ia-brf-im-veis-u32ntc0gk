@@ -1428,6 +1428,41 @@ routerAdd('GET', '/backend/v1/bia/customer/erro', (e) => {
   return e.json(200, out)
 })
 
+// Conversas gravadas + envios reais (02/12/2026)
+// GET /backend/v1/bia/conversas/recentes?k=brf-analista-2026
+routerAdd('GET', '/backend/v1/bia/conversas/recentes', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { erro: 'chave invalida' })
+  }
+  var out = { ok: true, conversas: [], envios: [] }
+  try {
+    var c = $app.findRecordsByFilter('conversations', '', '-created', 12, 0)
+    out.total_conversas = c.length
+    for (var i = 0; i < c.length; i++) {
+      out.conversas.push({
+        quando: String(c[i].getString('created') || '').substring(0, 19),
+        sender: c[i].getString('sender'),
+        cliente: c[i].getString('customer_id'),
+        texto: String(c[i].getString('content') || '').substring(0, 120),
+      })
+    }
+  } catch (ex) {
+    out.erro_conv = String(ex).substring(0, 200)
+  }
+  try {
+    var l = $app.findRecordsByFilter('system_logs', "type = 'whatsapp_ai_send'", '-created', 6, 0)
+    out.total_envios = l.length
+    for (var j = 0; j < l.length; j++) {
+      out.envios.push({
+        quando: String(l[j].getString('created') || '').substring(0, 19),
+        msg: String(l[j].getString('message') || '').substring(0, 120),
+        det: String(l[j].getString('details') || '').substring(0, 160),
+      })
+    }
+  } catch (_) {}
+  return e.json(200, out)
+})
+
 // CORREÇÕES PONTUAIS DE INTEGRIDADE (01/12/2026)
 // POST /backend/v1/bia/integridade/corrigir?k=brf-analista-2026&confirmar=SIM
 // 1) VILLA DOS AÇORES (LM280): Mauro confirmou que é lançamento com muitas
