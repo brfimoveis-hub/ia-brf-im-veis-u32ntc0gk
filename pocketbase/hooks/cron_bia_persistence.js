@@ -2070,8 +2070,30 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   try {
     var capCfg = app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
     if (capCfg) {
-      var capVal = capCfg.getInt('is_active')
-      if (capVal > 0) DAILY_SEND_CAP = capVal
+      // CORRECAO 03/12/2026 — o campo is_active da colecao e BOOL: gravar 25
+      // virava true/0 e o teto era sempre ignorado. O valor numerico real vive
+      // em metadata.cap; is_active passa a ser apenas o liga/desliga do teto.
+      var rawCap = capCfg.get('is_active')
+      var metaCap = null
+      try {
+        var metaObj = capCfg.get('metadata')
+        if (metaObj) metaCap = metaObj.cap
+        if (typeof metaObj === 'string' && metaObj) metaCap = JSON.parse(metaObj).cap
+      } catch (_) {}
+      var capVal = 0
+      if (metaCap !== null && metaCap !== undefined && metaCap !== '') {
+        capVal = parseInt(String(metaCap), 10)
+      } else if (typeof rawCap === 'number' && rawCap > 1) {
+        capVal = rawCap
+      } else if (typeof rawCap === 'string' && parseInt(rawCap, 10) > 1) {
+        capVal = parseInt(rawCap, 10)
+      }
+      if (!isNaN(capVal) && capVal > 0) {
+        DAILY_SEND_CAP = capVal
+      } else if (rawCap === false || rawCap === 0) {
+        // registro presente mas desligado: usa o padrao
+        DAILY_SEND_CAP = 120
+      }
     }
   } catch (_) {}
 

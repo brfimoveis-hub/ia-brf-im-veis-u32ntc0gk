@@ -1,11 +1,15 @@
 // TETO DIÁRIO DA RÉGUA — leitura e ajuste do limite de disparos por dia.
-// A régua (cron_bia_persistence.js) lê app_controls key='regua_daily_cap' e usa
-// getInt('is_active') como valor numérico do teto. Não existia rota para ajustar.
+//
+// A régua (cron_bia_persistence.js) lê app_controls key='regua_daily_cap'.
+// IMPORTANTE (03/12/2026): o campo is_active da coleção é BOOL. Gravar 25 nele
+// virava 0/false e o teto era sempre ignorado (só existia o padrão 120).
+// Por isso o valor numérico vive em metadata.cap, campo JSON que aceita número.
+// is_active fica true sempre que houver teto configurado.
 //
 // GET /backend/v1/bia/regua/teto?k=...            -> só mostra o teto efetivo
 // GET /backend/v1/bia/regua/teto?k=...&cap=25     -> aplica novo teto
 //
-// Faixa aceita: 0 a 600. 0 = régua não envia nada (fica pausada só pelo teto).
+// Faixa aceita: 1 a 600. Para parar a régua use /backend/v1/regua/toggle.
 routerAdd('GET', '/backend/v1/bia/regua/teto', (e) => {
   var q = {}
   try {
@@ -16,7 +20,20 @@ routerAdd('GET', '/backend/v1/bia/regua/teto', (e) => {
   }
 
   var CAP_PADRAO = 120
-  var out = { ok: true, teto_efetivo: CAP_PADRAO, teto_bruto: null, aplicado: null, erro: '' }
+  var out = { ok: true, teto_efetivo: CAP_PADRAO, teto_configurado: null, aplicado: null, erro: '' }
+
+  function lerCap(rec) {
+    if (!rec) return null
+    try {
+      var meta = rec.get('metadata')
+      if (typeof meta === 'string' && meta) meta = JSON.parse(meta)
+      if (meta && meta.cap !== undefined && meta.cap !== null && meta.cap !== '') {
+        var v = parseInt(String(meta.cap), 10)
+        if (!isNaN(v) && v > 0) return v
+      }
+    } catch (_) {}
+    return null
+  }
 
   var rec = null
   try {
@@ -33,27 +50,20 @@ routerAdd('GET', '/backend/v1/bia/regua/teto', (e) => {
       rec.set('name', 'Teto diário de disparos da régua')
       rec.set(
         'description',
-        'Limite de envios da régua por dia, proteção da qualidade do número. Lido pelo cron_bia_persistence.',
+        'Limite de envios da régua por dia, proteção da qualidade do número. Lido pelo cron_bia_persistence (metadata.cap).',
       )
-      rec.set('is_active', false)
+      rec.set('is_active', true)
+      rec.set('metadata', { cap: CAP_PADRAO })
       $app.saveNoValidate(rec)
     } catch (errNew) {
-      out.erro = 'criacao: ' + String(errNew).substring(0, 160)
+      out.erro = 'criacao: ' + String(errNew).substring(0, 200)
       return e.json(500, out)
     }
   }
 
-  // valor efetivo hoje
-  try {
-    var atual = 0
-    try {
-      atual = rec.getInt('is_active')
-    } catch (_) {
-      atual = 0
-    }
-    out.teto_bruto = atual
-    out.teto_efetivo = atual > 0 ? atual : CAP_PADRAO
-  } catch (_) {}
+  var atual = lerCap(rec)
+  out.teto_configurado = atual
+  out.teto_efetivo = atual === null ? CAP_PADRAO : atual
 
   var capParam = q.get('cap')
   if (capParam === null || capParam === '') {
@@ -61,31 +71,22 @@ routerAdd('GET', '/backend/v1/bia/regua/teto', (e) => {
   }
 
   var cap = parseInt(String(capParam), 10)
-  if (isNaN(cap) || cap < 0 || cap > 600) {
-    out.erro = 'cap deve ser numero entre 0 e 600'
+  if (isNaN(cap) || cap < 1 || cap > 600) {
+    out.erro = 'cap deve ser numero entre 1 e 600'
     return e.json(400, out)
   }
 
   var anterior = out.teto_efetivo
   try {
-    // is_active é campo bool na coleção; o cron lê como inteiro.
-    // Gravação direta em SQL evita a normalização para 0/1.
-    $app
-      .db()
-      .newQuery('UPDATE app_controls SET is_active = {:v}, updated = {:u} WHERE key = {:k}')
-      .bind({ v: cap, u: new Date().toISOString().replace('T', ' '), k: 'regua_daily_cap' })
-      .execute()
+    rec.set('metadata', { cap: cap, definido_em: new Date().toISOString() })
+    rec.set('is_active', true)
+    $app.saveNoValidate(rec)
 
     var conf = $app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
-    var lido = 0
-    try {
-      lido = conf.getInt('is_active')
-    } catch (_) {
-      lido = 0
-    }
+    var lido = lerCap(conf)
     out.aplicado = lido
-    out.teto_bruto = lido
-    out.teto_efetivo = lido > 0 ? lido : CAP_PADRAO
+    out.teto_configurado = lido
+    out.teto_efetivo = lido === null ? CAP_PADRAO : lido
     if (lido !== cap) {
       out.erro = 'gravou mas releitura divergiu (lido=' + lido + ', pedido=' + cap + ')'
     }
@@ -94,7 +95,6 @@ routerAdd('GET', '/backend/v1/bia/regua/teto', (e) => {
     return e.json(500, out)
   }
 
-  // auditoria
   try {
     var logsCol = $app.findCollectionByNameOrId('system_logs')
     var lg = new Record(logsCol)
@@ -102,7 +102,7 @@ routerAdd('GET', '/backend/v1/bia/regua/teto', (e) => {
     lg.set('message', 'Teto diário da régua alterado de ' + anterior + ' para ' + out.teto_efetivo)
     lg.set(
       'details',
-      JSON.stringify({ de: anterior, para: out.teto_efetivo, key: 'regua_daily_cap' }),
+      JSON.stringify({ de: anterior, para: out.teto_efetivo, campo: 'metadata.cap' }),
     )
     $app.saveNoValidate(lg)
   } catch (_) {}
