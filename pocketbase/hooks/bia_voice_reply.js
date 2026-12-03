@@ -19,6 +19,8 @@
 //   - o TEXTO DO ÁUDIO é preparado antes de sintetizar: limpa markdown e
 //     rótulos de campo, remove repetições e corta em FRASE completa (a
 //     mensagem de TEXTO que a Bia envia no WhatsApp não é alterada);
+//   - valores, parcelas, porcentagens e metragens saem FALADOS corretamente
+//     (humanização numérica pt-BR, só no áudio);
 //   - limita o texto para caber em nota de voz (< 512 KB);
 //   - pula mensagens que contenham tags de máquina ou links muito longos;
 //   - tudo logado em system_logs (voice_reply_sent / voice_reply_skipped).
@@ -77,7 +79,8 @@ onRecordAfterCreateSuccess((e) => {
     //   2. transforma rótulos de campo ("Tipo:", "Metragem:", "Dormitórios:")
     //      em frases naturais
     //   3. remove frases/blocos duplicados dentro do mesmo texto
-    //   4. se exceder o limite, corta no fim da última FRASE completa
+    //   4. humaniza números/dinheiro/parcelas/porcentagem/metragem
+    //   5. se exceder o limite, corta no fim da última FRASE completa
     //      (nunca no meio de palavra ou frase)
     // (funções declaradas dentro do handler: o JSVM extrai o callback sem
     //  o escopo do arquivo)
@@ -121,6 +124,204 @@ onRecordAfterCreateSuccess((e) => {
       if (new RegExp(palavra, 'i').test(v)) return ''
       var n = parseInt(v.replace(/\D/g, ''), 10)
       return ' ' + (n === 1 ? palavra : palavra + 's')
+    }
+
+    // ------------------------------------------------------------------
+    // HUMANIZAÇÃO NUMÉRICA pt-BR (vale SOMENTE para o texto que vai ao TTS)
+    //   - dinheiro: "R$ 800.000" -> "oitocentos mil reais"
+    //               "R$ 1.183.725" -> "um milhão, cento e oitenta e três mil,
+    //                                   setecentos e vinte e cinco reais"
+    //               "R$ 2.959,73"  -> "... reais e setenta e três centavos"
+    //   - parcelas: "60x" -> "sessenta vezes" | porcentagem: "5,5%" ->
+    //               "cinco vírgula cinco por cento" | metragem: "87,45 m²" ->
+    //               "oitenta e sete vírgula quatro e cinco metros quadrados"
+    //   NÃO converte códigos ("AP 317", Código/Ref), telefones nem datas:
+    //   só números precedidos de R$ ou seguidos de x/vezes/%/m²/mil/reais
+    //   (e números grandes com separador de milhar padrão monetário).
+    // ------------------------------------------------------------------
+    var _vozU = [
+      'zero',
+      'um',
+      'dois',
+      'três',
+      'quatro',
+      'cinco',
+      'seis',
+      'sete',
+      'oito',
+      'nove',
+      'dez',
+      'onze',
+      'doze',
+      'treze',
+      'quatorze',
+      'quinze',
+      'dezesseis',
+      'dezessete',
+      'dezoito',
+      'dezenove',
+    ]
+    var _vozD = [
+      '',
+      '',
+      'vinte',
+      'trinta',
+      'quarenta',
+      'cinquenta',
+      'sessenta',
+      'setenta',
+      'oitenta',
+      'noventa',
+    ]
+    var _vozC = [
+      '',
+      'cento',
+      'duzentos',
+      'trezentos',
+      'quatrocentos',
+      'quinhentos',
+      'seiscentos',
+      'setecentos',
+      'oitocentos',
+      'novecentos',
+    ]
+
+    function _extensoAte999(n) {
+      if (n === 100) return 'cem'
+      if (n < 20) return _vozU[n]
+      var c = Math.floor(n / 100)
+      var r = n % 100
+      var partes = []
+      if (c) partes.push(_vozC[c])
+      if (r) {
+        if (r < 20) partes.push(_vozU[r])
+        else {
+          var dz = Math.floor(r / 10)
+          var un = r % 10
+          partes.push(un ? _vozD[dz] + ' e ' + _vozU[un] : _vozD[dz])
+        }
+      }
+      return partes.join(' e ')
+    }
+
+    // 0 até bilhões, com "e" correto (centena, dezena/unidade, mil e cem)
+    function numeroPorExtenso(n) {
+      n = Math.floor(n)
+      if (!isFinite(n) || n < 0) return ''
+      if (n === 0) return 'zero'
+      var bilhao = Math.floor(n / 1e9)
+      var milhao = Math.floor((n % 1e9) / 1e6)
+      var mil = Math.floor((n % 1e6) / 1e3)
+      var resto = n % 1e3
+      var partes = []
+      if (bilhao) partes.push(_extensoAte999(bilhao) + (bilhao === 1 ? ' bilhão' : ' bilhões'))
+      if (milhao) partes.push(_extensoAte999(milhao) + (milhao === 1 ? ' milhão' : ' milhões'))
+      if (mil) partes.push(mil === 1 ? 'mil' : _extensoAte999(mil) + ' mil')
+      if (resto) partes.push(_extensoAte999(resto))
+      var saida = partes[0]
+      for (var i = 1; i < partes.length; i++) {
+        var sep = ', '
+        if (i === partes.length - 1 && resto > 0 && (resto < 100 || resto % 100 === 0)) sep = ' e '
+        saida += sep + partes[i]
+      }
+      return saida
+    }
+
+    function _dinheiroPorExtenso(reais, centavos) {
+      var partes = []
+      if (reais > 0) {
+        var ex = numeroPorExtenso(reais)
+        if (/milhão$|bilhão$/.test(ex)) ex += ' de'
+        partes.push(ex + (reais === 1 ? ' real' : ' reais'))
+      }
+      if (centavos > 0) {
+        partes.push(numeroPorExtenso(centavos) + ' centavo' + (centavos === 1 ? '' : 's'))
+      }
+      if (!partes.length) return 'zero real'
+      // junta a última parte com "e" (… reais e setenta e três centavos)
+      if (partes.length === 2) return partes[0] + ' e ' + partes[1]
+      return partes.join(' ')
+    }
+
+    // "45" (parte decimal) -> "quatro e cinco"
+    function _decimalFalado(dec) {
+      var s = ''
+      for (var i = 0; i < dec.length; i++) {
+        if (s) s += ' e '
+        s += _vozU[parseInt(dec.charAt(i), 10)]
+      }
+      return s
+    }
+
+    function _numeroComDecimalFalado(intPart, decPart) {
+      var saida = numeroPorExtenso(parseInt(intPart, 10))
+      if (decPart) saida += ' vírgula ' + _decimalFalado(decPart)
+      return saida
+    }
+
+    function _humanizarNumerosParaVoz(txt) {
+      var t = String(txt || '')
+
+      // a) escala com decimal: "R$ 1,5 milhão" -> "um vírgula cinco milhão"
+      t = t.replace(
+        /R\$\s*(\d+),(\d+)\s*(mil|milhão|milhões|bilhão|bilhões)\b/gi,
+        function (m, ip, dp, esc) {
+          return _numeroComDecimalFalado(ip, dp) + ' ' + esc.toLowerCase()
+        },
+      )
+
+      // b) "R$ 800 mil" -> "oitocentos mil reais"
+      t = t.replace(/R\$\s*(\d{1,3}(?:\.\d{3})*)\s*mil\b/gi, function (m, num) {
+        return _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10) * 1000, 0)
+      })
+
+      // c) "R$ 1.183.725" / "R$ 2.959,73" (não pega valor seguido de escala)
+      t = t.replace(
+        /R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:\s*,\s*(\d{1,2}))?(?!\s*[,.]?\s*(?:mil|milh|bilh)\w*)/gi,
+        function (m, intPart, decPart) {
+          var reais = parseInt(String(intPart).replace(/\./g, ''), 10)
+          var centavos = 0
+          if (decPart) {
+            centavos = parseInt(decPart, 10)
+            if (decPart.length === 1) centavos *= 10
+          }
+          var ex = _dinheiroPorExtenso(reais, centavos)
+          return ex || m
+        },
+      )
+
+      // d) sem R$: "800 mil reais" / "800.000 reais"
+      t = t.replace(/(\d{1,3}(?:\.\d{3})*)\s*mil\s+reais/gi, function (m, num) {
+        return _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10) * 1000, 0)
+      })
+      t = t.replace(/(\d[\d.]*)\s+reais(?![a-zà-ÿ])/gi, function (m, num) {
+        var ex = _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10), 0)
+        return ex || m
+      })
+
+      // e) parcelas: "60x" / "60 vezes" -> "sessenta vezes"
+      t = t.replace(/(\d+)\s*(?:x|vezes)\b/gi, function (m, num) {
+        var n = parseInt(num, 10)
+        if (n === 1) return 'uma vez'
+        return numeroPorExtenso(n) + ' vezes'
+      })
+
+      // f) porcentagem: "5,5%" -> "cinco vírgula cinco por cento"
+      t = t.replace(/(\d+)(?:,(\d+))?\s*%/g, function (m, intPart, decPart) {
+        return _numeroComDecimalFalado(intPart, decPart) + ' por cento'
+      })
+
+      // g) metragem: "87,45 metros quadrados" -> número por extenso
+      t = t.replace(/(\d+)(?:,(\d+))?\s+metros quadrados/gi, function (m, intPart, decPart) {
+        return _numeroComDecimalFalado(intPart, decPart) + ' metros quadrados'
+      })
+
+      // h) número grande com separador de milhar monetário (3+ grupos), sem R$
+      t = t.replace(/(^|[^0-9.$])(\d{1,3}(?:\.\d{3}){2,})(?![\d.])/g, function (m, pre, num) {
+        return pre + numeroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10))
+      })
+
+      return t
     }
 
     function prepararTextoVoz(entrada) {
@@ -206,6 +407,11 @@ onRecordAfterCreateSuccess((e) => {
         finais.push(f)
       }
       t = finais.join(' ')
+      t = t.replace(/\s+/g, ' ').trim()
+
+      // 3-b) humanização numérica: dinheiro, parcelas, porcentagem e metragem
+      //      saem FALADOS em português (só no áudio, nunca no texto do WhatsApp)
+      t = _humanizarNumerosParaVoz(t)
       t = t.replace(/\s+/g, ' ').trim()
 
       // 4) corte em frase completa: nunca no meio de palavra ou frase
