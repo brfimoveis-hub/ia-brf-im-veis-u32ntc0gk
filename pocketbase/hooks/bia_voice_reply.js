@@ -16,6 +16,9 @@
 //   - só responde se o cliente estiver dentro da janela de 24h (é o caso: ele
 //     acabou de escrever);
 //   - marca o registro em `voice_reply_at` para nunca responder duas vezes;
+//   - o TEXTO DO ÁUDIO é preparado antes de sintetizar: limpa markdown e
+//     rótulos de campo, remove repetições e corta em FRASE completa (a
+//     mensagem de TEXTO que a Bia envia no WhatsApp não é alterada);
 //   - limita o texto para caber em nota de voz (< 512 KB);
 //   - pula mensagens que contenham tags de máquina ou links muito longos;
 //   - tudo logado em system_logs (voice_reply_sent / voice_reply_skipped).
@@ -66,7 +69,188 @@ onRecordAfterCreateSuccess((e) => {
     } catch (_) {}
     texto = String(texto).trim()
     if (!texto) return e.next()
-    if (texto.length > 700) texto = texto.substring(0, 700)
+
+    // ------------------------------------------------------------------
+    // Preparação do TEXTO PARA VOZ — vale SOMENTE para o áudio. A mensagem
+    // de TEXTO que a Bia envia no WhatsApp continua exatamente como está.
+    //   1. remove markdown (*asteriscos*, bullets, hífens decorativos)
+    //   2. transforma rótulos de campo ("Tipo:", "Metragem:", "Dormitórios:")
+    //      em frases naturais
+    //   3. remove frases/blocos duplicados dentro do mesmo texto
+    //   4. se exceder o limite, corta no fim da última FRASE completa
+    //      (nunca no meio de palavra ou frase)
+    // (funções declaradas dentro do handler: o JSVM extrai o callback sem
+    //  o escopo do arquivo)
+    // ------------------------------------------------------------------
+    function _vozChave(s) {
+      return String(s)
+        .toLowerCase()
+        .replace(/[^a-z0-9à-ÿ]+/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    }
+
+    // divide em frases sem depender de lookbehind (JSVM)
+    function _vozFrases(s) {
+      var fs = []
+      var atual = ''
+      for (var i = 0; i < s.length; i++) {
+        var ch = s.charAt(i)
+        atual += ch
+        if (ch === '.' || ch === '!' || ch === '?' || ch === '…') {
+          while (i + 1 < s.length) {
+            var nx = s.charAt(i + 1)
+            if (nx === '.' || nx === '!' || nx === '?' || nx === '…') {
+              i++
+              atual += nx
+            } else {
+              break
+            }
+          }
+          fs.push(atual)
+          atual = ''
+        }
+      }
+      if (atual.trim()) fs.push(atual)
+      return fs
+    }
+
+    // "3" + "dormitório" -> " dormitórios"; devolve '' se o valor já traz a palavra
+    function _vozPlural(valor, palavra) {
+      var v = String(valor).trim()
+      if (new RegExp(palavra, 'i').test(v)) return ''
+      var n = parseInt(v.replace(/\D/g, ''), 10)
+      return ' ' + (n === 1 ? palavra : palavra + 's')
+    }
+
+    function prepararTextoVoz(entrada) {
+      var t = String(entrada || '')
+
+      // marca interna de envio de voz (segurança extra, não deve chegar ao TTS)
+      t = t.replace(/\[voz-enviada[^\]]*\]/gi, ' ')
+
+      // 1) markdown simples: negrito/itálico/código
+      t = t.replace(/\*+([^*\n]+)\*+/g, '$1')
+      t = t.replace(/__([^_\n]+)__/g, '$1')
+      t = t.replace(/(^|[^A-Za-z0-9à-ÿ])_([^_\n]+)_(?![A-Za-z0-9à-ÿ])/g, '$1$2')
+      t = t.replace(/`+([^`\n]+)`+/g, '$1')
+
+      // bullets e marcadores decorativos no começo de linha
+      t = t.replace(/^[ \t]*[-•*–—▪●○►»>]+[ \t]+/gm, '')
+      t = t.replace(/^[ \t]*\d+[.)][ \t]+/gm, '')
+      // linhas separadoras e hífens/traços decorativos (2+)
+      t = t.replace(/^[ \t]*[-_=~*]{3,}[ \t]*$/gm, ' ')
+      t = t.replace(/[ \t]*[-–—]{2,}[ \t]*/g, ' ')
+
+      // símbolo que a voz leria errado
+      t = t.replace(/m²|m2/gi, ' metros quadrados')
+
+      // 2) rótulos de campo -> frases naturais (linha a linha), com
+      //    deduplicação de linhas (blocos repetidos caem aqui)
+      var linhas = t.split('\n')
+      var vistasL = {}
+      var prontas = []
+      for (var li = 0; li < linhas.length; li++) {
+        var ln = linhas[li].trim()
+        if (!ln) continue
+        var conv = ln
+        var m
+        if ((m = ln.match(/^(?:tipo|tipologia)\s*:\s*(.+)$/i))) {
+          conv = 'É um ' + m[1].trim()
+        } else if ((m = ln.match(/^(dormit[oó]rios?|quartos?)\s*:\s*(.+)$/i))) {
+          var qv = m[2].trim()
+          var pq = /quarto/i.test(m[1]) ? 'quarto' : 'dormitório'
+          conv = 'Tem ' + qv + _vozPlural(qv, pq)
+        } else if ((m = ln.match(/^(?:metragem|[aá]rea)\s*:\s*(.+)$/i))) {
+          var mv = m[2].trim()
+          conv = /metro/i.test(mv) ? 'Tem ' + mv : 'Tem ' + mv + ' de área'
+        } else if ((m = ln.match(/^(?:pre[çc]o|valor)\s*:\s*(.+)$/i))) {
+          conv = 'O valor é ' + m[1].trim()
+        } else if ((m = ln.match(/^(?:vagas?)\s*:\s*(.+)$/i))) {
+          conv = 'Tem ' + m[1].trim() + _vozPlural(m[1].trim(), 'vaga')
+        } else if ((m = ln.match(/^(?:su[íi]tes?)\s*:\s*(.+)$/i))) {
+          conv = 'Tem ' + m[1].trim() + _vozPlural(m[1].trim(), 'suíte')
+        } else if ((m = ln.match(/^(?:banheiros?|wc|lavabos?)\s*:\s*(.+)$/i))) {
+          conv = 'Tem ' + m[1].trim() + _vozPlural(m[1].trim(), 'banheiro')
+        } else if ((m = ln.match(/^(?:condom[íi]nios?)\s*:\s*(.+)$/i))) {
+          conv = 'O condomínio é ' + m[1].trim()
+        } else if ((m = ln.match(/^iptu\s*:\s*(.+)$/i))) {
+          conv = 'O IPTU é ' + m[1].trim()
+        } else if ((m = ln.match(/^(?:c[oó]digo|cod|refer[êe]ncia|ref)\s*:?\s*(.+)$/i))) {
+          conv = 'Código ' + m[1].trim()
+        } else if ((m = ln.match(/^bairro\s*:\s*(.+)$/i))) {
+          conv = 'Fica no bairro ' + m[1].trim()
+        } else if ((m = ln.match(/^(?:localiza[cç][ãa]o|cidade|endere[cç]o)\s*:\s*(.+)$/i))) {
+          conv = 'Fica em ' + m[1].trim()
+        }
+        var chaveL = _vozChave(conv)
+        if (chaveL && vistasL[chaveL]) continue
+        vistasL[chaveL] = true
+        prontas.push(conv)
+      }
+      t = prontas.join(' ')
+
+      // rótulos inline restantes: só tira os dois-pontos (a voz lê "Rótulo valor")
+      t = t.replace(/(^|[\s(])([A-Za-zà-ÿ][A-Za-zà-ÿ]{1,20})\s*:(?!\s*\/)\s*/g, '$1$2 ')
+
+      // 3) deduplicação de frases repetidas dentro do mesmo texto
+      var vistasF = {}
+      var fs = _vozFrases(t)
+      var finais = []
+      for (var fi = 0; fi < fs.length; fi++) {
+        var f = fs[fi].replace(/\s+/g, ' ').trim()
+        if (!f) continue
+        var chaveF = _vozChave(f)
+        if (chaveF && vistasF[chaveF]) continue
+        vistasF[chaveF] = true
+        finais.push(f)
+      }
+      t = finais.join(' ')
+      t = t.replace(/\s+/g, ' ').trim()
+
+      // 4) corte em frase completa: nunca no meio de palavra ou frase
+      var LIMITE = 700
+      if (t.length > LIMITE) {
+        var corte = -1
+        var minimo = Math.floor(LIMITE * 0.4)
+        for (var ci = LIMITE; ci >= minimo; ci--) {
+          var chC = t.charAt(ci - 1)
+          if (chC !== '.' && chC !== '!' && chC !== '?') continue
+          var depois = t.charAt(ci) // '' se for o fim do texto
+          if (depois && depois !== ' ' && depois !== '\n' && depois !== '\t') continue
+          var antes = t.charAt(ci - 2)
+          // não cortar dentro de número (ex.: "800.000")
+          if (
+            chC === '.' &&
+            /\d/.test(antes) &&
+            /\d/.test(depois === ' ' ? t.charAt(ci + 1) : '')
+          ) {
+            continue
+          }
+          corte = ci
+          break
+        }
+        if (corte > 0) {
+          t = t.substring(0, corte)
+        } else {
+          // sem frase completa na faixa: cai no último espaço (nunca na palavra)
+          var espaco = t.lastIndexOf(' ', LIMITE)
+          t = t.substring(0, espaco > 0 ? espaco : LIMITE)
+        }
+      }
+      return t.trim()
+    }
+
+    var textoOriginalVoz = texto
+    texto = prepararTextoVoz(texto)
+    if (!texto) texto = textoOriginalVoz
+    console.log(
+      '[BIA_VOICE] texto p/ voz: ' +
+        textoOriginalVoz.length +
+        ' -> ' +
+        texto.length +
+        ' caracteres',
+    )
 
     // dados do cliente
     var customerId = ''
