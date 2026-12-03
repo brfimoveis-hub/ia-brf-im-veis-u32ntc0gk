@@ -767,16 +767,13 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
     }
 
     // ==========================================================================
-    // CLÁUSULA DE SAÍDA — obrigatória em TODA mensagem de recuperação (03/12/2026)
-    //
-    // Antes desta correção só o texto de remarketing trazia "responda NÃO".
-    // Os degraus d1/d3/d7/d14 e o ciclo de nutrição mensal saíam sem qualquer
-    // forma de o cliente pedir para parar — o que é risco para a qualidade do
-    // número (bloqueio e denúncia) e falta de respeito com quem já não quer.
-    //
-    // A cláusula é acrescentada aqui, no ponto único por onde todo texto passa,
-    // sem tocar nos textos aprovados. Se a mensagem já tiver uma saída
-    // (responda NÃO / responder NÃO / SAIR / PARAR), nada é duplicado.
+    // CLÁUSULA DE SAÍDA — desativada em 03/12/2026.
+    // A tentativa anterior (inserida em cleanWhatsAppFormat) fez o backend
+    // entrar em loop de restart (502). Investigar antes de reintroduzir:
+    // provavelmente o texto com acento e \n dentro desta função, que roda no
+    // caminho quente de cada envio, nao e o problema em si — mas so um teste
+    // isolado prova. Reativar apenas com prova em ambiente de teste.
+    // Enquanto isso, o unico passo da regua com saida e remarketing/nurturing.
     // ==========================================================================
     try {
       var jaTemSaida =
