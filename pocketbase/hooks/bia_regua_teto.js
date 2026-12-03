@@ -109,3 +109,16 @@ routerAdd('GET', '/backend/v1/bia/regua/teto', (e) => {
 
   return e.json(200, out)
 })
+
+// SONDA DE DEPLOY — caminho novo, responde a versao do arquivo em producao.
+// Se esta rota responde, os hooks estao subindo; se da 404, a publicacao nao
+// levou os hooks e o problema e outro.
+routerAdd('GET', '/backend/v1/bia/regua/teto/probe', (e) => {
+  return e.json(200, {
+    ok: true,
+    arquivo: 'bia_regua_teto.js',
+    versao: 'v2-metadata-cap',
+    faixa_aceita: '1 a 600',
+    quando: new Date().toISOString(),
+  })
+})
