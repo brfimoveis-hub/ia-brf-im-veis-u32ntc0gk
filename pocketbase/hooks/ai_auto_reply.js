@@ -967,17 +967,17 @@ onRecordAfterCreateSuccess(function (e) {
       let globalAutomationsActive = true
       const isInboundIncoming = sender === 'customer' || sender === 'lead' || sender === 'user'
       let globalPausedForOutboundOnly = false
+      // CORREÇÃO QA 03/12/2026: o check `typeof isReguaAutomationsActive` era sempre
+      // 'undefined' dentro do handler (JSVM roda handlers isolados) — o ramo morto
+      // foi removido; a leitura inline de app_controls abaixo é o que SEMPRE rodou
+      // em produção (comportamento preservado 1:1).
       try {
-        if (typeof isReguaAutomationsActive === 'function') {
-          globalAutomationsActive = isReguaAutomationsActive($app)
-        } else {
-          const ctrl = $app.findFirstRecordByFilter(
-            'app_controls',
-            "key = 'regua_automations_active'",
-          )
-          if (ctrl) {
-            globalAutomationsActive = !!ctrl.getBool('is_active')
-          }
+        const ctrl = $app.findFirstRecordByFilter(
+          'app_controls',
+          "key = 'regua_automations_active'",
+        )
+        if (ctrl) {
+          globalAutomationsActive = !!ctrl.getBool('is_active')
         }
       } catch (_) {}
       if (!globalAutomationsActive) {
@@ -2820,8 +2820,17 @@ ${
         )
         if (activeKnowledgeRecords.length > 0) {
           // Mapear termos da conversa atual e histórico do lead para scoring de relevância
+          // Item 3 do ciclo de valor: o interesse detectado pelo Maestro
+          // (customers.maestro_interest) entra no texto de relevância — se citar
+          // um empreendimento do catálogo, o documento dele recebe prioridade
+          // (25k chars) no mesmo padrão de relevância já existente.
+          const maestroInterestText =
+            typeof maestroInterest === 'string' &&
+            !/^(n[ãa]o detectado|nao detectado)$/i.test(maestroInterest)
+              ? maestroInterest
+              : ''
           const leadTextForRelevance =
-            `${customerMessage} ${customerSource} ${customerNotes} ${effectiveOrigin}`.toLowerCase()
+            `${customerMessage} ${customerSource} ${customerNotes} ${effectiveOrigin} ${maestroInterestText}`.toLowerCase()
 
           // Relevância por TOKEN: o lead costuma citar só parte do nome (ex.: "Vistage"
           // em vez de "Vistage Residence") — a pasta do imóvel conta como relevante se
@@ -3166,6 +3175,37 @@ ${
       // diretriz de abertura da Trilha A e pela regra de saudação mais abaixo)
       const isFirstAiMessageOrAfter24h = hoursSinceLastAiMsg === null || hoursSinceLastAiMsg >= 24
 
+      // MAESTRO — CICLO DE VALOR: classificação do cliente gravada pelo Maestro
+      // (cron bia_maestro_daily 03h) nos campos maestro_* do próprio registro
+      // customers (migration 1763000009). ADIÇÃO PURA: só acrescenta um bloco ao
+      // clientContext quando os campos estão preenchidos — nunca inventa quando
+      // vazios (clientes antigos seguem idênticos). NÃO altera Constituição,
+      // saudação, trilhas nem nenhum bloco anterior.
+      let maestroTemperature = ''
+      let maestroInterest = ''
+      let maestroNeedsHuman = false
+      try {
+        maestroTemperature = (customer.getString('maestro_temperature') || '').trim().toLowerCase()
+        maestroInterest = (customer.getString('maestro_interest') || '').trim()
+        maestroNeedsHuman = customer.getBool('maestro_needs_human') || false
+      } catch (_) {}
+      // 'não detectado' é o valor de fallback que o Maestro grava — não é interesse real
+      if (maestroInterest && /^(n[ãa]o detectado|nao detectado)$/i.test(maestroInterest)) {
+        maestroInterest = ''
+      }
+      if (maestroTemperature || maestroInterest || maestroNeedsHuman) {
+        clientContext += `\n[CLASSIFICAÇÃO DO MAESTRO] (contexto auxiliar de temperatura do lead — NÃO altera a Constituição v7.1, a saudação única, as trilhas nem o fluxo):\n`
+        if (maestroTemperature) {
+          clientContext += `- Temperatura do lead: "${maestroTemperature}". Aplicar a diretriz de tom da temperatura indicada mais abaixo.\n`
+        }
+        if (maestroInterest) {
+          clientContext += `- Interesse detectado pelo Maestro: "${maestroInterest.substring(0, 200)}". Se este interesse citar um empreendimento/imóvel do catálogo, priorize a conversa em torno DELE.\n`
+        }
+        if (maestroNeedsHuman) {
+          clientContext += `- Maestro sinalizou que este cliente precisa de atendimento humano em algum momento.\n`
+        }
+      }
+
       // Detect lead origin type (Trilha A: Lead de Anúncio vs Trilha B: Lead de Imóvel de Terceiros)
       const isMetaAdSource =
         isAdReferral ||
@@ -3401,6 +3441,46 @@ Siga IMEDIATAMENTE as diretrizes da TRILHA B:
       }
       clientContext += `- (2-C.3) PROMESSAS DE CONFIRMAÇÃO: "vou confirmar com o corretor/diretor" no MÁXIMO 1x POR ASSUNTO. Se você já prometeu confirmar sobre um tema nesta conversa, a próxima mensagem do mesmo assunto DEVE trazer a informação concreta OU admitir com transparência que ainda não tem a resposta — NUNCA repetir a promessa.\n`
       clientContext += `- (2-C.1) VISTAGE RESIDENCE: se o cliente pedir/mencionar o Vistage Residence (Barreiros, São José), COTE O VALOR DIRETO DA TABELA OFICIAL VIGENTE (base de conhecimento "TABELA VISTAGE.pdf", Setembro/2026, presente no seu contexto): valor exato por unidade quando perguntado (ex.: AP 101 R$ 1.183.725 / AP 302 R$ 929.844 / AP 303 R$ 607.880 / Cobertura 1401 R$ 3.258.200), "a partir de" calculado pela MENOR unidade DISPONÍVEL da tipologia (2 dorm a partir de R$ 607.880; 3 dorm a partir de R$ 929.844; cobertura R$ 3.258.200) e unidades VENDIDAS (201, 301, 202, 203, 505, 705) nunca oferecidas como disponíveis. DEPOIS de cotar, envie o link oficial https://www.brfimoveis.com.br/344/imoveis/venda-apartamento-3-quartos-barreiros-sao-jose-sc como complemento para fotos e plantas. PROIBIDO oferecer outro imóvel no lugar, inventar unidades/valores fora da tabela vigente ou prometer análise de crédito. NUNCA substitua o link por outro URL. NÃO diga que vai confirmar valores com o corretor: os valores estão na tabela do seu contexto — cote na hora.\n`
+
+      // MAESTRO — CICLO DE VALOR: diretriz de TOM pela temperatura do lead
+      // (apêndice aditivo; não altera nenhuma diretriz 2-C.x existente).
+      if (maestroTemperature === 'quente') {
+        clientContext += `- (2-C.4) LEAD QUENTE: demonstrar urgência GENUÍNA de atendimento, facilitar ao máximo o agendamento de visita/ligação e oferecer HORÁRIOS CONCRETOS (ex.: "tenho horário hoje às 10h ou 15h — qual prefere?"). NÃO criar obstáculos nem adiar com burocracia: o lead está pronto para avançar.\n`
+      } else if (maestroTemperature === 'morno') {
+        clientContext += `- (2-C.4) LEAD MORNO: aprofundar o interesse detectado pelo Maestro com perguntas consultivas (uma por vez), trazendo detalhes e benefícios do que ele já demonstrou querer — sem pressão de fechamento e sem sair do assunto dele.\n`
+      } else if (maestroTemperature === 'frio') {
+        clientContext += `- (2-C.4) LEAD FRIO: tom de NUTRIÇÃO, sem pressão de venda — informar, gerar confiança e manter a porta aberta com leveza. NÃO empurrar urgência nem agendamento ainda.\n`
+      }
+
+      // MAESTRO — CICLO DE VALOR: transbordo sinalizado UMA vez quando o Maestro
+      // marcou needs_human=true e a Bia ainda NÃO avisou o transbordo nesta
+      // conversa (procura no histórico 'ai' por menção anterior ao transbordo).
+      if (maestroNeedsHuman) {
+        let maestroHandoverAlreadySignaled = false
+        try {
+          const mhRecentOut = $app.findRecordsByFilter(
+            'conversations',
+            `customer_id = '${customerId}' && sender = 'ai'`,
+            '-created',
+            10,
+            0,
+          )
+          for (let mhi = 0; mhi < mhRecentOut.length; mhi++) {
+            const mhTxt = (mhRecentOut[mhi].getString('content') || '').toLowerCase()
+            if (
+              mhTxt.includes('corretor responsável') ||
+              mhTxt.includes('corretor responsavel') ||
+              mhTxt.includes('continuar o atendimento')
+            ) {
+              maestroHandoverAlreadySignaled = true
+              break
+            }
+          }
+        } catch (_) {}
+        if (!maestroHandoverAlreadySignaled) {
+          clientContext += `- (2-C.5) TRANSBORDO SOLICITADO PELO MAESTRO: sinalize ao cliente UMA ÚNICA VEZ, nesta resposta, que o corretor responsável vai continuar o atendimento (no padrão já existente de transbordo por 'corretor responsável' — sem dar telefone e sem pausar nada aqui). Nas mensagens seguintes, NÃO repita esse aviso.\n`
+        }
+      }
 
       const temporalGreetingSuggestion = buildTemporalGreeting(displayName, brHour, true)
       const timeGreetingRule = isFirstAiMessageOrAfter24h
