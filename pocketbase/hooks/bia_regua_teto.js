@@ -10,114 +10,146 @@
 // GET /backend/v1/bia/regua/teto?k=...&cap=25     -> aplica novo teto
 //
 // Faixa aceita: 1 a 600. Para parar a régua use /backend/v1/regua/toggle.
+// Escrito sem funções aninhadas de propósito: o JSVM roda por callback e
+// qualquer exceção aqui derrubava a requisição com Bad Gateway.
+
 routerAdd('GET', '/backend/v1/bia/regua/teto', (e) => {
-  var q = {}
+  var out = { ok: true, teto_efetivo: 120, teto_configurado: null, aplicado: null, erro: '' }
+
   try {
-    q = e.request.url.query()
-  } catch (_) {}
-  if (String(q.get('k') || '') !== 'brf-analista-2026') {
-    return e.json(403, { erro: 'chave invalida' })
-  }
+    var chave = ''
+    var capParam = null
+    try {
+      chave = String(e.request.url.query().get('k') || '')
+      capParam = e.request.url.query().get('cap')
+    } catch (_) {
+      chave = ''
+    }
+    if (chave !== 'brf-analista-2026') {
+      return e.json(403, { erro: 'chave invalida' })
+    }
 
-  var CAP_PADRAO = 120
-  var out = { ok: true, teto_efetivo: CAP_PADRAO, teto_configurado: null, aplicado: null, erro: '' }
+    // ---- leitura do registro de controle ----
+    var rec = null
+    try {
+      rec = $app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
+    } catch (_) {
+      rec = null
+    }
 
-  function lerCap(rec) {
-    if (!rec) return null
+    if (rec === null) {
+      try {
+        var col = $app.findCollectionByNameOrId('app_controls')
+        rec = new Record(col)
+        rec.set('key', 'regua_daily_cap')
+        rec.set('name', 'Teto diario de disparos da regua')
+        rec.set(
+          'description',
+          'Limite de envios da regua por dia. Lido pelo cron_bia_persistence em metadata.cap.',
+        )
+        rec.set('is_active', true)
+        rec.set('metadata', { cap: 120 })
+        $app.saveNoValidate(rec)
+      } catch (errNew) {
+        out.erro = 'criacao: ' + String(errNew).substring(0, 200)
+        return e.json(200, out)
+      }
+    }
+
+    // ---- valor configurado hoje ----
+    var capAtual = null
     try {
       var meta = rec.get('metadata')
-      if (typeof meta === 'string' && meta) meta = JSON.parse(meta)
-      if (meta && meta.cap !== undefined && meta.cap !== null && meta.cap !== '') {
-        var v = parseInt(String(meta.cap), 10)
-        if (!isNaN(v) && v > 0) return v
+      if (typeof meta === 'string' && meta) {
+        meta = JSON.parse(meta)
       }
-    } catch (_) {}
-    return null
-  }
-
-  var rec = null
-  try {
-    rec = $app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
-  } catch (_) {
-    rec = null
-  }
-
-  if (rec === null) {
-    try {
-      var col = $app.findCollectionByNameOrId('app_controls')
-      rec = new Record(col)
-      rec.set('key', 'regua_daily_cap')
-      rec.set('name', 'Teto diário de disparos da régua')
-      rec.set(
-        'description',
-        'Limite de envios da régua por dia, proteção da qualidade do número. Lido pelo cron_bia_persistence (metadata.cap).',
-      )
-      rec.set('is_active', true)
-      rec.set('metadata', { cap: CAP_PADRAO })
-      $app.saveNoValidate(rec)
-    } catch (errNew) {
-      out.erro = 'criacao: ' + String(errNew).substring(0, 200)
-      return e.json(500, out)
+      if (meta && meta.cap !== undefined && meta.cap !== null && meta.cap !== '') {
+        var vAtual = parseInt(String(meta.cap), 10)
+        if (!isNaN(vAtual) && vAtual > 0) {
+          capAtual = vAtual
+        }
+      }
+    } catch (_) {
+      capAtual = null
     }
-  }
 
-  var atual = lerCap(rec)
-  out.teto_configurado = atual
-  out.teto_efetivo = atual === null ? CAP_PADRAO : atual
+    out.teto_configurado = capAtual
+    out.teto_efetivo = capAtual === null ? 120 : capAtual
 
-  var capParam = q.get('cap')
-  if (capParam === null || capParam === '') {
-    return e.json(200, out)
-  }
+    if (capParam === null || capParam === '' || capParam === undefined) {
+      return e.json(200, out)
+    }
 
-  var cap = parseInt(String(capParam), 10)
-  if (isNaN(cap) || cap < 1 || cap > 600) {
-    out.erro = 'cap deve ser numero entre 1 e 600'
-    return e.json(400, out)
-  }
+    // ---- aplicação ----
+    var cap = parseInt(String(capParam), 10)
+    if (isNaN(cap) || cap < 1 || cap > 600) {
+      out.erro = 'cap deve ser numero entre 1 e 600'
+      return e.json(200, out)
+    }
 
-  var anterior = out.teto_efetivo
-  try {
-    rec.set('metadata', { cap: cap, definido_em: new Date().toISOString() })
-    rec.set('is_active', true)
-    $app.saveNoValidate(rec)
+    var anterior = out.teto_efetivo
+    try {
+      rec.set('metadata', { cap: cap, definido_em: new Date().toISOString() })
+      rec.set('is_active', true)
+      $app.saveNoValidate(rec)
+    } catch (errUp) {
+      out.erro = 'update: ' + String(errUp).substring(0, 200)
+      return e.json(200, out)
+    }
 
-    var conf = $app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
-    var lido = lerCap(conf)
+    // ---- releitura independente ----
+    var lido = null
+    try {
+      var conf = $app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
+      var meta2 = conf.get('metadata')
+      if (typeof meta2 === 'string' && meta2) {
+        meta2 = JSON.parse(meta2)
+      }
+      if (meta2 && meta2.cap !== undefined && meta2.cap !== null && meta2.cap !== '') {
+        var v2 = parseInt(String(meta2.cap), 10)
+        if (!isNaN(v2) && v2 > 0) {
+          lido = v2
+        }
+      }
+    } catch (_) {
+      lido = null
+    }
+
     out.aplicado = lido
     out.teto_configurado = lido
-    out.teto_efetivo = lido === null ? CAP_PADRAO : lido
+    out.teto_efetivo = lido === null ? 120 : lido
     if (lido !== cap) {
       out.erro = 'gravou mas releitura divergiu (lido=' + lido + ', pedido=' + cap + ')'
     }
-  } catch (errUp) {
-    out.erro = 'update: ' + String(errUp).substring(0, 200)
-    return e.json(500, out)
+
+    // ---- auditoria ----
+    try {
+      var logsCol = $app.findCollectionByNameOrId('system_logs')
+      var lg = new Record(logsCol)
+      lg.set('type', 'regua_teto_alterado')
+      lg.set(
+        'message',
+        'Teto diario da regua alterado de ' + anterior + ' para ' + out.teto_efetivo,
+      )
+      lg.set(
+        'details',
+        JSON.stringify({ de: anterior, para: out.teto_efetivo, campo: 'metadata.cap' }),
+      )
+      $app.saveNoValidate(lg)
+    } catch (_) {}
+
+    return e.json(200, out)
+  } catch (fatal) {
+    return e.json(200, { ok: false, erro: 'fatal: ' + String(fatal).substring(0, 250) })
   }
-
-  try {
-    var logsCol = $app.findCollectionByNameOrId('system_logs')
-    var lg = new Record(logsCol)
-    lg.set('type', 'regua_teto_alterado')
-    lg.set('message', 'Teto diário da régua alterado de ' + anterior + ' para ' + out.teto_efetivo)
-    lg.set(
-      'details',
-      JSON.stringify({ de: anterior, para: out.teto_efetivo, campo: 'metadata.cap' }),
-    )
-    $app.saveNoValidate(lg)
-  } catch (_) {}
-
-  return e.json(200, out)
 })
 
 // SONDA DE DEPLOY — caminho novo, responde a versao do arquivo em producao.
-// Se esta rota responde, os hooks estao subindo; se da 404, a publicacao nao
-// levou os hooks e o problema e outro.
 routerAdd('GET', '/backend/v1/bia/regua/teto/probe', (e) => {
   return e.json(200, {
     ok: true,
     arquivo: 'bia_regua_teto.js',
-    versao: 'v2-metadata-cap',
+    versao: 'v3-sem-funcao-aninhada',
     faixa_aceita: '1 a 600',
     quando: new Date().toISOString(),
   })
