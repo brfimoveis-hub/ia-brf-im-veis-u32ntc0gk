@@ -130,7 +130,7 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
         headers: {
           'Content-Type': 'application/json',
           'X-Goog-Api-Key': CHAVE,
-          'X-Goog-FieldMask': 'places.displayName,places.location,places.rating,places.types',
+          'X-Goog-FieldMask': 'places.displayName,places.location,places.types',
         },
         body: JSON.stringify(corpo),
         timeout: 20,
