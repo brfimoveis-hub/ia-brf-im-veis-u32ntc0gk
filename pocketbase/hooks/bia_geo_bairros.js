@@ -109,40 +109,53 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
     }
   }
 
-  // Places: o que existe perto de uma coordenada
+  // Places: o que existe perto de uma coordenada (Nearby Search NEW)
+  // A API legada nao funciona mais para chaves novas. A nova exige POST + FieldMask.
   function lugaresPerto(lat, lon, tipo, raio) {
     if (!CHAVE) return []
-    var url =
-      'https://maps.googleapis.com/maps/api/place/nearbysearch/json?language=pt-BR&location=' +
-      lat +
-      ',' +
-      lon +
-      '&radius=' +
-      (raio || 2000) +
-      (tipo ? '&type=' + encodeURIComponent(tipo) : '') +
-      '&key=' +
-      CHAVE
-    var j = httpJson(url)
-    if (!j || (j.status !== 'OK' && j.status !== 'ZERO_RESULTS')) return []
-    var saida = []
-    for (var i = 0; i < j.results.length && i < 8; i++) {
-      saida.push({
-        nome: j.results[i].name || '',
-        tipos: j.results[i].types || [],
-        distancia_km:
-          Math.round(
-            distanciaKm(
-              lat,
-              lon,
-              j.results[i].geometry.location.lat,
-              j.results[i].geometry.location.lng,
-            ) * 10,
-          ) / 10,
-        avaliacao: j.results[i].rating || null,
+    try {
+      var url = 'https://places.googleapis.com/v1/places:searchNearby'
+      var corpo = {
+        maxResultCount: 10,
+        languageCode: 'pt-BR',
+        locationRestriction: {
+          circle: { center: { latitude: lat, longitude: lon }, radius: raio || 2500 },
+        },
+      }
+      if (tipo) corpo.includedTypes = [tipo]
+
+      var res = $http.send({
+        url: url,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': CHAVE,
+          'X-Goog-FieldMask': 'places.displayName,places.location,places.rating,places.types',
+        },
+        body: JSON.stringify(corpo),
+        timeout: 20,
       })
+      if (!res || res.statusCode !== 200) return []
+      var txt = typeof res.raw === 'string' ? res.raw : String(res.raw || '')
+      if (!txt) return []
+      var j = JSON.parse(txt)
+      var arr = j.places || []
+      var saida = []
+      for (var i = 0; i < arr.length; i++) {
+        var p = arr[i]
+        var loc = p.location || {}
+        saida.push({
+          nome: (p.displayName && p.displayName.text) || '',
+          tipos: p.types || [],
+          avaliacao: p.rating || null,
+          distancia_km: Math.round(distanciaKm(lat, lon, loc.latitude, loc.longitude) * 10) / 10,
+        })
+      }
+      saida.sort((a, b) => a.distancia_km - b.distancia_km)
+      return saida
+    } catch (_) {
+      return []
     }
-    saida.sort((a, b) => a.distancia_km - b.distancia_km)
-    return saida
   }
 
   // Distance Matrix: distância real de carro
