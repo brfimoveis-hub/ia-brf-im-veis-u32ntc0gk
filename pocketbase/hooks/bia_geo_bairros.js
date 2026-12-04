@@ -50,10 +50,13 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
     return c ? b + '@' + c : b
   }
 
-  function consultaMapa(consulta) {
+  // Consulta o mapa e devolve até 5 candidatos para escolher o melhor.
+  function consultaMapaLista(consulta, limite) {
     try {
       var url =
-        'https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q=' +
+        'https://nominatim.openstreetmap.org/search?format=json&limit=' +
+        (limite || 5) +
+        '&addressdetails=1&q=' +
         encodeURIComponent(consulta)
       var res = $http.send({
         url: url,
@@ -64,40 +67,106 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
         },
         timeout: 20,
       })
-      if (!res || res.statusCode !== 200) return null
+      if (!res || res.statusCode !== 200) return []
       var corpo = typeof res.raw === 'string' ? res.raw : String(res.raw || '')
-      if (!corpo) return null
+      if (!corpo) return []
       var lista = JSON.parse(corpo)
-      if (!lista || lista.length === 0) return null
-      var item = lista[0]
-      var addr = item.address || {}
-      return {
-        lat: parseFloat(item.lat),
-        lon: parseFloat(item.lon),
-        nome: item.name || addr.suburb || addr.neighbourhood || String(consulta).split(',')[0],
-        municipio: addr.city || addr.town || addr.municipality || addr.village || '',
-        estado: addr.state || '',
-        tipo: item.addresstype || item.type || '',
-        nomeCompleto: item.display_name || '',
+      if (!lista) return []
+      var saida = []
+      for (var i = 0; i < lista.length; i++) {
+        var item = lista[i]
+        var addr = item.address || {}
+        saida.push({
+          lat: parseFloat(item.lat),
+          lon: parseFloat(item.lon),
+          nome: item.name || '',
+          suburb: addr.suburb || addr.neighbourhood || '',
+          municipio: addr.city || addr.town || addr.municipality || addr.village || '',
+          estado: addr.state || '',
+          tipo: item.addresstype || item.type || '',
+          nomeCompleto: item.display_name || '',
+        })
       }
+      return saida
     } catch (_) {
-      return null
+      return []
     }
   }
 
+  // Escolhe o candidato cujo nome (ou bairro interno) mais se parece com o pedido
+  // e, quando informada, cuja cidade bate. Evita pegar "Sede" para "Centro".
+  function escolherMelhor(candidatos, bairroPedido, cidadePedida) {
+    if (!candidatos || candidatos.length === 0) return null
+    var alvo = normaliza(bairroPedido)
+    var alvoCidade = normaliza(cidadePedida)
+    var melhor = null
+    var melhorNota = -999
+
+    for (var i = 0; i < candidatos.length; i++) {
+      var c = candidatos[i]
+      var nota = 0
+
+      var n = normaliza(c.nome)
+      var s = normaliza(c.suburb)
+
+      // nome do lugar idêntico ao pedido: melhor sinal
+      if (n === alvo) nota += 100
+      else if (s === alvo) nota += 90
+      else if (n.indexOf(alvo) !== -1) nota += 60
+      else if (s.indexOf(alvo) !== -1) nota += 55
+      else if (alvo.indexOf(n) !== -1 && n.length > 3) nota += 40
+
+      // cidade confere?
+      if (alvoCidade) {
+        if (normaliza(c.municipio) === alvoCidade) nota += 50
+        else if (normaliza(c.municipio).indexOf(alvoCidade) !== -1) nota += 25
+      }
+
+      // tipos administrativos de bairro valem mais que "office"/"amenity"
+      var tipo = String(c.tipo || '')
+      if (tipo === 'suburb' || tipo === 'neighbourhood' || tipo === 'city_district') nota += 20
+      else if (tipo === 'city' || tipo === 'town' || tipo === 'village' || tipo === 'municipality')
+        nota += 12
+      else if (tipo === 'office' || tipo === 'amenity' || tipo === 'shop') nota -= 30
+
+      // "Sede" é o nome administrativo do distrito central: não é o bairro Centro
+      if (n === 'sede' && alvo === 'centro') nota -= 40
+
+      // descarta resultado que é uma empresa/loja dentro do bairro
+      if (normaliza(c.nomeCompleto).indexOf('santa catarina') === -1) nota -= 5
+
+      if (nota > melhorNota) {
+        melhorNota = nota
+        melhor = c
+      }
+    }
+    return melhor
+  }
+
+  // Nome a exibir: o que o cliente pediu (mais familiar), com o município real.
+  function nomeExibicao(bairroPedido, escolhido) {
+    var pedido = String(bairroPedido || '').trim()
+    if (pedido) {
+      return pedido.charAt(0).toUpperCase() + pedido.slice(1)
+    }
+    return escolhido.nome
+  }
+
+  // Praia: procura no mapa aberto por praias reais num raio maior e devolve a
+  // mais próxima em linha reta. Se falhar, devolve null (não inventa).
   function praiaMaisProxima(lat, lon) {
     try {
       var url =
-        'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' +
-        encodeURIComponent('praia') +
+        'https://nominatim.openstreetmap.org/search?format=json&limit=20&q=' +
+        encodeURIComponent('praia Florianópolis') +
         '&viewbox=' +
-        (lon - 0.08) +
+        (lon - 0.35) +
         ',' +
-        (lat + 0.08) +
+        (lat + 0.35) +
         ',' +
-        (lon + 0.08) +
+        (lon + 0.35) +
         ',' +
-        (lat - 0.08) +
+        (lat - 0.35) +
         '&bounded=1'
       var res = $http.send({
         url: url,
@@ -113,11 +182,24 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
       if (!corpo) return null
       var lista = JSON.parse(corpo)
       if (!lista || lista.length === 0) return null
-      var it = lista[0]
-      return {
-        km: distanciaKm(lat, lon, parseFloat(it.lat), parseFloat(it.lon)),
-        nome: it.display_name ? String(it.display_name).split(',')[0] : 'praia',
+
+      var melhorKm = null
+      var melhorNome = ''
+      for (var i = 0; i < lista.length; i++) {
+        var it = lista[i]
+        var nm = String(it.display_name || '')
+        // só o que realmente é praia
+        if (nm.toLowerCase().indexOf('praia') === -1) continue
+        var km = distanciaKm(lat, lon, parseFloat(it.lat), parseFloat(it.lon))
+        if (melhorKm === null || km < melhorKm) {
+          melhorKm = km
+          melhorNome = nm.split(',')[0].trim()
+        }
       }
+      if (melhorKm === null) return null
+      // se a "praia" mais próxima está absurdamente longe, não afirma nada
+      if (melhorKm > 25) return null
+      return { km: melhorKm, nome: melhorNome }
     } catch (_) {
       return null
     }
@@ -160,7 +242,8 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
       consulta += ', SC, Brasil'
     }
 
-    var m = consultaMapa(consulta)
+    var candidatos = consultaMapaLista(consulta, 6)
+    var m = escolherMelhor(candidatos, bairro, cidade)
     if (!m) return null
 
     var dCentro = distanciaKm(m.lat, m.lon, CENTRO.lat, CENTRO.lon)
@@ -168,7 +251,7 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
 
     var novo = {
       chave: chave,
-      nome: m.nome,
+      nome: nomeExibicao(bairro, m),
       municipio: m.municipio || cidade || '',
       estado: m.estado || 'Santa Catarina',
       lat: m.lat,
@@ -226,8 +309,8 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
       p.push(
         'e aproximadamente ' +
           Math.round(r.distancia_praia_km * 10) / 10 +
-          ' km de ' +
-          (r.praia_referencia || 'uma praia'),
+          ' km da ' +
+          (r.praia_referencia || 'praia'),
       )
     }
     return p.join(', ') + '.'
