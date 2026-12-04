@@ -1816,6 +1816,55 @@ ${
         }
         const combinedCustText = customerHistoryTexts.join(' ')
 
+        // ===== DOSSIÊ DO BAIRRO (04/12/2026) =====
+        // A Bia é um modelo de texto e não consulta nada no meio da conversa.
+        // Então a consulta ao Google Maps é feita UMA vez por bairro (fora daqui)
+        // e o resultado fica em geo_bairros.dossie. Aqui entra só o bairro CITADO
+        // pelo cliente — uma linha, não a base inteira: o prompt não infla e o
+        // dossiê nunca é cortado pelo teto de 14.000 do contexto RAG.
+        try {
+          var dossieTexto = ''
+          var bairrosCitados = []
+          try {
+            var todosBairros = $app.findRecordsByFilter(
+              'geo_bairros',
+              "dossie != ''",
+              '-updated',
+              300,
+              0,
+            )
+            for (var dbI = 0; dbI < todosBairros.length; dbI++) {
+              var dbRec = todosBairros[dbI]
+              var dbNome = String(dbRec.getString('nome') || '').trim()
+              if (!dbNome || dbNome.length < 4) continue
+              var dbLower = dbNome.toLowerCase()
+              if (combinedCustText.includes(dbLower)) {
+                bairrosCitados.push(dbRec)
+              }
+            }
+          } catch (dbErr) {
+            bairrosCitados = []
+          }
+          // no máximo 2 bairros por resposta (o pedido e uma alternativa de venda)
+          if (bairrosCitados.length > 2) bairrosCitados = bairrosCitados.slice(0, 2)
+          if (bairrosCitados.length > 0) {
+            dossieTexto =
+              '\n[O QUE EXISTE NO BAIRRO — DADOS REAIS DO GOOGLE MAPS]\n' +
+              'O cliente não conhece a região: fale dela com naturalidade, como quem conhece o lugar, citando 2 ou 3 pontos concretos e a distância. Use a distância como argumento de conveniência ("o mercado fica a 300 metros"). NUNCA cite lugar que não esteja aqui. Se perguntarem por algo que não está na lista (shopping, faculdade), diga que vai confirmar com o corretor e NÃO invente.\n'
+            for (var dcI = 0; dcI < bairrosCitados.length; dcI++) {
+              dossieTexto +=
+                '\n' +
+                bairrosCitados[dcI].getString('nome') +
+                ' (' +
+                bairrosCitados[dcI].getString('municipio') +
+                '): ' +
+                bairrosCitados[dcI].getString('dossie') +
+                '\n'
+            }
+            propertyContext += dossieTexto
+          }
+        } catch (dosErr) {}
+
         // Detect if user is asking for options / listings / links
         const optionTriggers = [
           'opções',
