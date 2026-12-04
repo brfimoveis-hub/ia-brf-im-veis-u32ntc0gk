@@ -198,7 +198,9 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
       }
       if (melhorKm === null) return null
       // se a "praia" mais próxima está absurdamente longe, não afirma nada
-      if (melhorKm > 25) return null
+      // Só faz sentido falar de praia se ela está perto de verdade.
+      // Acima de 5 km não é um diferencial do bairro e confunde a conversa.
+      if (melhorKm > 5) return null
       return { km: melhorKm, nome: melhorNome }
     } catch (_) {
       return null
@@ -217,9 +219,15 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
         var verif = achado.getString('verificado_em') || ''
         var ms = new Date(String(verif).replace(' ', 'T')).getTime()
         if (!isNaN(ms) && agoraMs - ms < limiteMs) {
+          var nomeCache = achado.getString('nome') || ''
+          // "Sede" é o nome administrativo do distrito central no mapa; para o
+          // cliente isso não significa nada. Mostra o bairro que ele pediu.
+          if (normaliza(nomeCache) === 'sede' || !nomeCache) {
+            nomeCache = nomeExibicao(bairro, { nome: nomeCache })
+          }
           return {
             chave: chave,
-            nome: achado.getString('nome'),
+            nome: nomeCache,
             municipio: achado.getString('municipio'),
             estado: achado.getString('estado'),
             lat: achado.getFloat('lat'),
