@@ -1816,77 +1816,208 @@ ${
         }
         const combinedCustText = customerHistoryTexts.join(' ')
 
-        // ===== DOSSIÊ DO BAIRRO (04/12/2026) =====
-        // A Bia é um modelo de texto e não consulta nada no meio da conversa.
-        // Então a consulta ao Google Maps é feita UMA vez por bairro (fora daqui)
-        // e o resultado fica em geo_bairros.dossie. Aqui entra só o bairro CITADO
-        // pelo cliente — uma linha, não a base inteira: o prompt não infla e o
-        // dossiê nunca é cortado pelo teto de 14.000 do contexto RAG.
+        // ===== LOCALIZAÇÃO SOB DEMANDA NO GOOGLE MAPS (04/12/2026) =====
+        // A Bia NÃO carrega arquivo de bairros. Quando a conversa pede localização,
+        // o motor consulta o Google NA HORA, com o bairro que o cliente citou, e
+        // monta o texto só para aquela resposta. Cache de 30 dias em geo_bairros
+        // evita repetir a mesma consulta (e o gasto) dentro do mês.
+        //
+        // Grátis: Geocoding 10.000 e Places Nearby 10.000 por mês, zerando no dia 1º.
         try {
-          var dossieTexto = ''
-          var bairrosCitados = []
+          var msgLoc = String(combinedCustText || '')
+          var gatilhosLoc = [
+            'bairro',
+            'regiao',
+            'região',
+            'perto',
+            'longe',
+            'morar',
+            'localiza',
+            'endereco',
+            'endereço',
+            'onde fica',
+            'como e o',
+            'como é o',
+            'vizinhan',
+            'escola',
+            'mercado',
+            'hospital',
+            'praia',
+            'distancia',
+            'distância',
+            'quanto tempo',
+            'km',
+          ]
+          var pedeLocal = false
+          for (var gI = 0; gI < gatilhosLoc.length; gI++) {
+            if (msgLoc.toLowerCase().indexOf(gatilhosLoc[gI]) !== -1) {
+              pedeLocal = true
+              break
+            }
+          }
+
+          // bairro citado pelo cliente: procurado no cadastro do estoque
+          var bairroCitado = ''
+          var cidadeCitada = ''
           try {
-            var todosBairros = $app.findRecordsByFilter(
-              'geo_bairros',
-              "dossie != ''",
-              '-updated',
-              300,
-              0,
-            )
-            for (var dbI = 0; dbI < todosBairros.length; dbI++) {
-              var dbRec = todosBairros[dbI]
-              var dbNome = String(dbRec.getString('nome') || '').trim()
-              if (!dbNome || dbNome.length < 4) continue
-              var dbLower = dbNome.toLowerCase()
-              if (combinedCustText.includes(dbLower)) {
-                bairrosCitados.push(dbRec)
+            var propsLoc = $app.findRecordsByFilter('properties', 'is_active = true', '', 200, 0)
+            for (var pI = 0; pI < propsLoc.length; pI++) {
+              var nbh = String(propsLoc[pI].getString('neighborhood') || '').trim()
+              if (!nbh || nbh.length < 4) continue
+              if (msgLoc.toLowerCase().indexOf(nbh.toLowerCase()) !== -1) {
+                bairroCitado = nbh
+                cidadeCitada = String(propsLoc[pI].getString('city') || '').trim()
+                if (bairroCitado.length > 6) break
               }
             }
-          } catch (dbErr) {
-            bairrosCitados = []
-          }
-          // 04/12/2026: "Centro" existe em Florianópolis E em Balneário Camboriú;
-          // "Barreiros" em Florianópolis E em São José. Sem desempate pelo município
-          // citado, "centro de florianópolis" casava primeiro com Balneário
-          // Camboriú — exatamente a gafe apontada pelo Mauro.
-          if (bairrosCitados.length > 1) {
-            bairrosCitados.sort(function (a, b) {
-              var msgL = String(combinedCustText || '').toLowerCase()
-              var munA = String(a.getString('municipio') || '').toLowerCase()
-              var munB = String(b.getString('municipio') || '').toLowerCase()
-              var nomeA = String(a.getString('nome') || '').toLowerCase()
-              var nomeB = String(b.getString('nome') || '').toLowerCase()
-              var pA =
-                (munA && msgL.indexOf(munA) !== -1 ? 10 : 0) +
-                (munA && msgL.indexOf(munA.split(' ')[0]) !== -1 ? 2 : 0) +
-                (msgL.indexOf(nomeA) !== -1 ? 3 : 0)
-              var pB =
-                (munB && msgL.indexOf(munB) !== -1 ? 10 : 0) +
-                (munB && msgL.indexOf(munB.split(' ')[0]) !== -1 ? 2 : 0) +
-                (msgL.indexOf(nomeB) !== -1 ? 3 : 0)
-              if (pB !== pA) return pB - pA
-              return nomeB.length - nomeA.length
-            })
-          }
-          // no máximo 2 bairros por resposta (o pedido e uma alternativa de venda)
-          if (bairrosCitados.length > 2) bairrosCitados = bairrosCitados.slice(0, 2)
-          if (bairrosCitados.length > 0) {
-            dossieTexto =
-              '\n[O QUE EXISTE NO BAIRRO — DADOS REAIS DO GOOGLE MAPS]\n' +
-              'O cliente não conhece a região: fale dela com naturalidade, como quem conhece o lugar, citando 2 ou 3 pontos concretos e a distância. Use a distância como argumento de conveniência ("o mercado fica a 300 metros"). NUNCA cite lugar que não esteja aqui. Se perguntarem por algo que não está na lista (shopping, faculdade), diga que vai confirmar com o corretor e NÃO invente.\n'
-            for (var dcI = 0; dcI < bairrosCitados.length; dcI++) {
-              dossieTexto +=
-                '\n' +
-                bairrosCitados[dcI].getString('nome') +
-                ' (' +
-                bairrosCitados[dcI].getString('municipio') +
-                '): ' +
-                bairrosCitados[dcI].getString('dossie') +
+          } catch (_) {}
+
+          // se citou bairro do estoque OU perguntou sobre a região, consulta o Google
+          if (bairroCitado && (pedeLocal || msgLoc.length > 0)) {
+            var chaveGeo =
+              'b-' +
+              bairroCitado.toLowerCase().replace(/[^a-z0-9]+/g, '-') +
+              '@' +
+              cidadeCitada.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+            var dossie = ''
+            var precisoConsultar = true
+
+            // cache válido por 30 dias
+            try {
+              var cacheRec = $app.findFirstRecordByFilter('geo_bairros', 'chave = {:c}', {
+                c: chaveGeo,
+              })
+              if (cacheRec) {
+                var vEm = String(cacheRec.getString('verificado_em') || '')
+                var msV = new Date(vEm.replace(' ', 'T')).getTime()
+                var dossieCache = String(cacheRec.getString('dossie') || '')
+                if (dossieCache && !isNaN(msV) && Date.now() - msV < 30 * 24 * 3600 * 1000) {
+                  dossie = dossieCache
+                  precisoConsultar = false
+                }
+              }
+            } catch (_) {}
+
+            if (precisoConsultar) {
+              var chaveG = ''
+              try {
+                chaveG = String($secrets.get('GOOGLE_MAPS_API_KEY') || '')
+              } catch (_) {}
+              if (chaveG) {
+                var enderecoBusca =
+                  bairroCitado + ', ' + (cidadeCitada || 'Florianópolis') + ', SC, Brasil'
+                var geoOk = null
+                try {
+                  var rg = $http.send({
+                    url:
+                      'https://maps.googleapis.com/maps/api/geocode/json?language=pt-BR&region=br&address=' +
+                      encodeURIComponent(enderecoBusca) +
+                      '&key=' +
+                      chaveG,
+                    method: 'GET',
+                    headers: { Accept: 'application/json' },
+                    timeout: 15,
+                  })
+                  if (rg && rg.statusCode === 200 && rg.json && rg.json.status === 'OK') {
+                    geoOk = rg.json.results[0].geometry.location
+                  }
+                } catch (_) {}
+
+                if (geoOk) {
+                  var partes = []
+                  var cats = [
+                    ['Praia', 'beach', 4000],
+                    ['Escolas', 'school', 3000],
+                    ['Mercados', 'supermarket', 3000],
+                    ['Saúde', 'hospital', 3000],
+                    ['Lazer', 'park', 3000],
+                    ['Onde comer', 'restaurant', 2500],
+                  ]
+                  for (var cI = 0; cI < cats.length; cI++) {
+                    try {
+                      var rp = $http.send({
+                        url: 'https://places.googleapis.com/v1/places:searchNearby',
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          'X-Goog-Api-Key': chaveG,
+                          'X-Goog-FieldMask': 'places.displayName,places.location',
+                        },
+                        body: JSON.stringify({
+                          maxResultCount: 3,
+                          languageCode: 'pt-BR',
+                          locationRestriction: {
+                            circle: {
+                              center: { latitude: geoOk.lat, longitude: geoOk.lng },
+                              radius: cats[cI][2],
+                            },
+                          },
+                          includedTypes: [cats[cI][1]],
+                        }),
+                        timeout: 15,
+                      })
+                      if (rp && rp.statusCode === 200 && rp.json && rp.json.places) {
+                        var nomes = []
+                        for (var qI = 0; qI < rp.json.places.length && nomes.length < 3; qI++) {
+                          var pl = rp.json.places[qI]
+                          var nm = (pl.displayName && pl.displayName.text) || ''
+                          if (!nm) continue
+                          nomes.push(nm)
+                        }
+                        if (nomes.length > 0) {
+                          partes.push(cats[cI][0] + ': ' + nomes.join(', '))
+                        }
+                      }
+                    } catch (_) {}
+                  }
+                  if (partes.length > 0) {
+                    dossie =
+                      'Em ' +
+                      bairroCitado +
+                      ' (' +
+                      (cidadeCitada || 'Florianópolis') +
+                      '): ' +
+                      partes.join('. ') +
+                      '.'
+                    // grava o cache para não repetir a consulta
+                    try {
+                      var colGeo = $app.findCollectionByNameOrId('geo_bairros')
+                      var recGeo = null
+                      try {
+                        recGeo = $app.findFirstRecordByFilter('geo_bairros', 'chave = {:c}', {
+                          c: chaveGeo,
+                        })
+                      } catch (_) {}
+                      if (!recGeo) {
+                        recGeo = new Record(colGeo)
+                        recGeo.set('chave', chaveGeo)
+                      }
+                      recGeo.set('nome', bairroCitado)
+                      recGeo.set('municipio', cidadeCitada || 'Florianópolis')
+                      recGeo.set('lat', geoOk.lat)
+                      recGeo.set('lon', geoOk.lng)
+                      recGeo.set('dossie', dossie)
+                      recGeo.set('fonte', 'Google Maps (consulta sob demanda)')
+                      recGeo.set(
+                        'verificado_em',
+                        new Date().toISOString().replace('T', ' ').substring(0, 19) + 'Z',
+                      )
+                      $app.saveNoValidate(recGeo)
+                    } catch (_) {}
+                  }
+                }
+              }
+            }
+
+            if (dossie) {
+              propertyContext +=
+                '\n[O QUE EXISTE NO BAIRRO — CONSULTA AO MAPA]\n' +
+                'O cliente não conhece a região: fale dela com naturalidade, citando 2 ou 3 pontos e a distância. Use como argumento de conveniência. NUNCA cite lugar que não esteja aqui; se perguntarem por algo ausente (shopping, faculdade), diga que vai confirmar com o corretor e não invente.\n' +
+                dossie +
                 '\n'
             }
-            propertyContext += dossieTexto
           }
-        } catch (dosErr) {}
+        } catch (locErr) {}
 
         // Detect if user is asking for options / listings / links
         const optionTriggers = [
