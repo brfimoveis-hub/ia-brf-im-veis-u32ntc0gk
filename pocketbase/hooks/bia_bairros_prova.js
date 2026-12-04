@@ -30,6 +30,24 @@ routerAdd('GET', '/backend/v1/bia/bairros/prova', (e) => {
       }
     } catch (_) {}
 
+    if (citados.length > 1) {
+      citados.sort(function (a, b) {
+        var munA = String(a.getString('municipio') || '').toLowerCase()
+        var munB = String(b.getString('municipio') || '').toLowerCase()
+        var nomeA = String(a.getString('nome') || '').toLowerCase()
+        var nomeB = String(b.getString('nome') || '').toLowerCase()
+        var pA =
+          (munA && msg.indexOf(munA) !== -1 ? 10 : 0) +
+          (munA && msg.indexOf(munA.split(' ')[0]) !== -1 ? 2 : 0) +
+          (msg.indexOf(nomeA) !== -1 ? 3 : 0)
+        var pB =
+          (munB && msg.indexOf(munB) !== -1 ? 10 : 0) +
+          (munB && msg.indexOf(munB.split(' ')[0]) !== -1 ? 2 : 0) +
+          (msg.indexOf(nomeB) !== -1 ? 3 : 0)
+        if (pB !== pA) return pB - pA
+        return nomeB.length - nomeA.length
+      })
+    }
     if (citados.length > 2) citados = citados.slice(0, 2)
 
     var texto = ''
