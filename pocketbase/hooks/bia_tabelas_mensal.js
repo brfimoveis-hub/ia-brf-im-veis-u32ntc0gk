@@ -175,9 +175,9 @@ routerAdd('GET', '/backend/v1/bia/tabelas/mensal', (e) => {
         fin.dias = diasDesde(fs[0].getString('reference_date') || fs[0].getString('created') || '')
         fin.vencida = fin.dias === null || fin.dias > dias
         try {
-          var bd = fs[0].get('banks_data')
-          if (typeof bd === 'string') bd = JSON.parse(bd)
-          if (Object.prototype.toString.call(bd) === '[object Array]') fin.bancos = bd.length
+          var bd = fs[0].getString('banks_data')
+          var arrBd = JSON.parse(String(bd || ''))
+          if (Object.prototype.toString.call(arrBd) === '[object Array]') fin.bancos = arrBd.length
         } catch (_) {}
       }
     } catch (_) {}
