@@ -1,28 +1,34 @@
-// LOCALIZAÇÃO DE BAIRROS — consulta sob demanda, com cache.
+// LOCALIZAÇÃO COM GOOGLE MAPS — consulta sob demanda, com cache.
 //
 // GET /backend/v1/bia/geo?bairro=Centro&cidade=Florianopolis
-//   -> devolve a linha pronta para a Bia falar. Consulta o mapa só se necessário.
+//   -> onde fica, distância do centro, pontos de referência
+//
+// GET /backend/v1/bia/geo?endereco=Rua+Felipe+Schmidt,+75,+Centro,+Florianopolis
+//   -> geocodifica endereço completo (rua + número + CEP), o caso mais exato
 //
 // GET /backend/v1/bia/geo?de=Jurerê&para=Centro
-//   -> devolve a distância entre dois bairros.
+//   -> distância DE CARRO (não linha reta) e tempo estimado
+//
+// GET /backend/v1/bia/geo?perto=Centro,Florianopolis&tipo=escola
+//   -> o que tem em volta (escola, hospital, supermercado, praia)
 //
 // GET /backend/v1/bia/geo?semente=1
-//   -> preenche o cache com os bairros da BRF de uma vez.
+//   -> preenche o cache dos bairros da BRF
 //
-// FONTE: OpenStreetMap / Nominatim — aberto, sem chave, sem custo.
-//
-// POR QUE ISSO E NÃO UM PROMPT GIGANTE: o prompt de conhecimento tem corte de
-// 14.000 chars e a base já tem 234.000. Qualquer dossiê novo seria descartado.
-// Aqui a informação entra SÓ quando o cliente pergunta do bairro.
+// FONTE: Google Maps Platform (Geocoding, Places, Distance Matrix).
+// Chave: GOOGLE_MAPS_API_KEY (separada da chave de voz — não mexer em TTS).
+// Custo: as três APIs têm 10.000 consultas grátis por mês. O cache de 30 dias
+// faz o uso real ficar muito abaixo disso.
 //
 // TODAS as funções ficam DENTRO do callback: a JSVM do PocketBase roda por
-// callback e função declarada fora não existe em runtime. E `app` é `$app`.
+// callback. `app` é `$app`.
 
 routerAdd('GET', '/backend/v1/bia/geo', (e) => {
   var out = { ok: true, usado_cache: false, texto: '', erro: '' }
   var app = $app
-  var CENTRO = { lat: -27.5969, lon: -48.5495 }
   var DIAS_VALIDADE = 30
+  var CHAVE = $secrets.get('GOOGLE_MAPS_API_KEY') || ''
+  var CENTRO_FPOLIS = 'Centro, Florianópolis - SC'
 
   function distanciaKm(lat1, lon1, lat2, lon2) {
     var R = 6371
@@ -44,235 +50,192 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
       .replace(/^-|-$/g, '')
   }
 
-  function chaveDe(bairro, cidade) {
-    var b = normaliza(bairro)
-    var c = normaliza(cidade)
-    return c ? b + '@' + c : b
+  function chaveDe(prefixo, valor) {
+    return prefixo + '-' + normaliza(valor)
   }
 
-  // Consulta o mapa e devolve até 5 candidatos para escolher o melhor.
-  function consultaMapaLista(consulta, limite) {
+  function httpJson(url) {
     try {
-      var url =
-        'https://nominatim.openstreetmap.org/search?format=json&limit=' +
-        (limite || 5) +
-        '&addressdetails=1&q=' +
-        encodeURIComponent(consulta)
       var res = $http.send({
         url: url,
         method: 'GET',
-        headers: {
-          'User-Agent': 'BRF-Imoveis-Bia/1.0 (brfimoveis@gmail.com)',
-          Accept: 'application/json',
-        },
-        timeout: 20,
-      })
-      if (!res || res.statusCode !== 200) return []
-      var corpo = typeof res.raw === 'string' ? res.raw : String(res.raw || '')
-      if (!corpo) return []
-      var lista = JSON.parse(corpo)
-      if (!lista) return []
-      var saida = []
-      for (var i = 0; i < lista.length; i++) {
-        var item = lista[i]
-        var addr = item.address || {}
-        saida.push({
-          lat: parseFloat(item.lat),
-          lon: parseFloat(item.lon),
-          nome: item.name || '',
-          suburb: addr.suburb || addr.neighbourhood || '',
-          municipio: addr.city || addr.town || addr.municipality || addr.village || '',
-          estado: addr.state || '',
-          tipo: item.addresstype || item.type || '',
-          nomeCompleto: item.display_name || '',
-        })
-      }
-      return saida
-    } catch (_) {
-      return []
-    }
-  }
-
-  // Escolhe o candidato cujo nome (ou bairro interno) mais se parece com o pedido
-  // e, quando informada, cuja cidade bate. Evita pegar "Sede" para "Centro".
-  function escolherMelhor(candidatos, bairroPedido, cidadePedida) {
-    if (!candidatos || candidatos.length === 0) return null
-    var alvo = normaliza(bairroPedido)
-    var alvoCidade = normaliza(cidadePedida)
-    var melhor = null
-    var melhorNota = -999
-
-    for (var i = 0; i < candidatos.length; i++) {
-      var c = candidatos[i]
-      var nota = 0
-
-      var n = normaliza(c.nome)
-      var s = normaliza(c.suburb)
-
-      // nome do lugar idêntico ao pedido: melhor sinal
-      if (n === alvo) nota += 100
-      else if (s === alvo) nota += 90
-      else if (n.indexOf(alvo) !== -1) nota += 60
-      else if (s.indexOf(alvo) !== -1) nota += 55
-      else if (alvo.indexOf(n) !== -1 && n.length > 3) nota += 40
-
-      // cidade confere?
-      if (alvoCidade) {
-        if (normaliza(c.municipio) === alvoCidade) nota += 50
-        else if (normaliza(c.municipio).indexOf(alvoCidade) !== -1) nota += 25
-      }
-
-      // tipos administrativos de bairro valem mais que "office"/"amenity"
-      var tipo = String(c.tipo || '')
-      if (tipo === 'suburb' || tipo === 'neighbourhood' || tipo === 'city_district') nota += 20
-      else if (tipo === 'city' || tipo === 'town' || tipo === 'village' || tipo === 'municipality')
-        nota += 12
-      else if (tipo === 'office' || tipo === 'amenity' || tipo === 'shop') nota -= 30
-
-      // "Sede" é o nome administrativo do distrito central: não é o bairro Centro
-      if (n === 'sede' && alvo === 'centro') nota -= 40
-
-      // descarta resultado que é uma empresa/loja dentro do bairro
-      if (normaliza(c.nomeCompleto).indexOf('santa catarina') === -1) nota -= 5
-
-      if (nota > melhorNota) {
-        melhorNota = nota
-        melhor = c
-      }
-    }
-    return melhor
-  }
-
-  // Nome a exibir: o que o cliente pediu (mais familiar), com o município real.
-  function nomeExibicao(bairroPedido, escolhido) {
-    var pedido = String(bairroPedido || '').trim()
-    if (pedido) {
-      return pedido.charAt(0).toUpperCase() + pedido.slice(1)
-    }
-    return escolhido.nome
-  }
-
-  // Praia: procura no mapa aberto por praias reais num raio maior e devolve a
-  // mais próxima em linha reta. Se falhar, devolve null (não inventa).
-  function praiaMaisProxima(lat, lon) {
-    try {
-      var url =
-        'https://nominatim.openstreetmap.org/search?format=json&limit=20&q=' +
-        encodeURIComponent('praia Florianópolis') +
-        '&viewbox=' +
-        (lon - 0.35) +
-        ',' +
-        (lat + 0.35) +
-        ',' +
-        (lon + 0.35) +
-        ',' +
-        (lat - 0.35) +
-        '&bounded=1'
-      var res = $http.send({
-        url: url,
-        method: 'GET',
-        headers: {
-          'User-Agent': 'BRF-Imoveis-Bia/1.0 (brfimoveis@gmail.com)',
-          Accept: 'application/json',
-        },
+        headers: { Accept: 'application/json' },
         timeout: 20,
       })
       if (!res || res.statusCode !== 200) return null
       var corpo = typeof res.raw === 'string' ? res.raw : String(res.raw || '')
       if (!corpo) return null
-      var lista = JSON.parse(corpo)
-      if (!lista || lista.length === 0) return null
-
-      var melhorKm = null
-      var melhorNome = ''
-      for (var i = 0; i < lista.length; i++) {
-        var it = lista[i]
-        var nm = String(it.display_name || '')
-        // só o que realmente é praia
-        if (nm.toLowerCase().indexOf('praia') === -1) continue
-        var km = distanciaKm(lat, lon, parseFloat(it.lat), parseFloat(it.lon))
-        if (melhorKm === null || km < melhorKm) {
-          melhorKm = km
-          melhorNome = nm.split(',')[0].trim()
-        }
-      }
-      if (melhorKm === null) return null
-      // se a "praia" mais próxima está absurdamente longe, não afirma nada
-      // Só faz sentido falar de praia se ela está perto de verdade.
-      // Acima de 5 km não é um diferencial do bairro e confunde a conversa.
-      if (melhorKm > 5) return null
-      return { km: melhorKm, nome: melhorNome }
+      return JSON.parse(corpo)
     } catch (_) {
       return null
     }
   }
 
-  function obter(bairro, cidade, comPraia) {
-    var chave = chaveDe(bairro, cidade)
+  // Geocoding: texto livre (bairro, endereço, CEP) -> coordenada + município
+  function geocodificar(endereco) {
+    if (!CHAVE) return null
+    var url =
+      'https://maps.googleapis.com/maps/api/geocode/json?language=pt-BR&region=br&address=' +
+      encodeURIComponent(endereco) +
+      '&key=' +
+      CHAVE
+    var j = httpJson(url)
+    if (!j || j.status !== 'OK' || !j.results || j.results.length === 0) return null
+    var r = j.results[0]
+    var comp = r.address_components || []
+
+    var bairro = ''
+    var cidade = ''
+    var estado = ''
+    var cep = ''
+    for (var i = 0; i < comp.length; i++) {
+      var t = comp[i].types || []
+      for (var k = 0; k < t.length; k++) {
+        if (t[k] === 'sublocality_level_1' || t[k] === 'neighborhood') bairro = comp[i].long_name
+        if (t[k] === 'administrative_area_level_2') cidade = comp[i].long_name
+        if (t[k] === 'administrative_area_level_1') estado = comp[i].short_name
+        if (t[k] === 'postal_code') cep = comp[i].long_name
+      }
+    }
+    return {
+      lat: r.geometry.location.lat,
+      lon: r.geometry.location.lng,
+      formatado: r.formatted_address,
+      bairro: bairro,
+      cidade: cidade,
+      estado: estado,
+      cep: cep,
+      precisao: r.geometry.location_type,
+    }
+  }
+
+  // Places: o que existe perto de uma coordenada
+  function lugaresPerto(lat, lon, tipo, raio) {
+    if (!CHAVE) return []
+    var url =
+      'https://maps.googleapis.com/maps/api/place/nearbysearch/json?language=pt-BR&location=' +
+      lat +
+      ',' +
+      lon +
+      '&radius=' +
+      (raio || 2000) +
+      (tipo ? '&type=' + encodeURIComponent(tipo) : '') +
+      '&key=' +
+      CHAVE
+    var j = httpJson(url)
+    if (!j || (j.status !== 'OK' && j.status !== 'ZERO_RESULTS')) return []
+    var saida = []
+    for (var i = 0; i < j.results.length && i < 8; i++) {
+      saida.push({
+        nome: j.results[i].name || '',
+        tipos: j.results[i].types || [],
+        distancia_km:
+          Math.round(
+            distanciaKm(
+              lat,
+              lon,
+              j.results[i].geometry.location.lat,
+              j.results[i].geometry.location.lng,
+            ) * 10,
+          ) / 10,
+        avaliacao: j.results[i].rating || null,
+      })
+    }
+    saida.sort((a, b) => a.distancia_km - b.distancia_km)
+    return saida
+  }
+
+  // Distance Matrix: distância real de carro
+  function distanciaCarro(origem, destino) {
+    if (!CHAVE) return null
+    var url =
+      'https://maps.googleapis.com/maps/api/distancematrix/json?language=pt-BR&mode=driving' +
+      '&origins=' +
+      encodeURIComponent(origem) +
+      '&destinations=' +
+      encodeURIComponent(destino) +
+      '&key=' +
+      CHAVE
+    var j = httpJson(url)
+    if (!j || j.status !== 'OK') return null
+    if (!j.rows || !j.rows[0] || !j.rows[0].elements || !j.rows[0].elements[0]) return null
+    var el = j.rows[0].elements[0]
+    if (el.status !== 'OK') return null
+    return {
+      km: Math.round((el.distance.value / 1000) * 10) / 10,
+      minutos: Math.round(el.duration.value / 60),
+      km_texto: el.distance.text,
+      tempo_texto: el.duration.text,
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Resolve um lugar (bairro ou endereço) usando cache de 30 dias
+  // -------------------------------------------------------------------------
+  function resolver(entrada, cidade) {
+    var texto = String(entrada || '').trim()
+    if (cidade) texto += ', ' + String(cidade).trim()
+    var low = texto.toLowerCase()
+    if (low.indexOf('sc') === -1 && low.indexOf('santa catarina') === -1) {
+      // CEP puro não precisa de estado
+      var soDigitos = texto.replace(/\D/g, '')
+      if (!(soDigitos.length === 8 && texto.replace(/[\d\-]/g, '').trim() === '')) {
+        texto += ', SC, Brasil'
+      }
+    }
+
+    var chave = chaveDe('lugar', texto)
     var agoraMs = Date.now()
     var limiteMs = DIAS_VALIDADE * 24 * 3600 * 1000
 
-    // 1. cache válido?
     try {
       var achado = app.findFirstRecordByFilter('geo_bairros', 'chave = {:c}', { c: chave })
       if (achado) {
         var verif = achado.getString('verificado_em') || ''
         var ms = new Date(String(verif).replace(' ', 'T')).getTime()
         if (!isNaN(ms) && agoraMs - ms < limiteMs) {
-          var nomeCache = achado.getString('nome') || ''
-          // "Sede" é o nome administrativo do distrito central no mapa; para o
-          // cliente isso não significa nada. Mostra o bairro que ele pediu.
-          if (normaliza(nomeCache) === 'sede' || !nomeCache) {
-            nomeCache = nomeExibicao(bairro, { nome: nomeCache })
-          }
           return {
             chave: chave,
-            nome: nomeCache,
+            nome: achado.getString('nome'),
             municipio: achado.getString('municipio'),
             estado: achado.getString('estado'),
             lat: achado.getFloat('lat'),
             lon: achado.getFloat('lon'),
-            tipo_lugar: achado.getString('tipo_lugar'),
+            formatado: achado.getString('nome_completo'),
+            cep: achado.getString('tipo_lugar'),
+            precisao: 'cache',
             distancia_centro_fpolis_km: achado.getFloat('distancia_centro_fpolis_km'),
-            distancia_praia_km: achado.getFloat('distancia_praia_km'),
-            praia_referencia: achado.getString('praia_referencia'),
             do_cache: true,
           }
         }
       }
     } catch (_) {}
 
-    // 2. consulta o mapa
-    var consulta = String(bairro)
-    if (cidade) consulta += ', ' + cidade
-    var low = consulta.toLowerCase()
-    if (low.indexOf('sc') === -1 && low.indexOf('santa catarina') === -1) {
-      consulta += ', SC, Brasil'
+    var g = geocodificar(texto)
+    if (!g) return null
+
+    // distância do centro de Florianópolis (linha reta, referência só de conversa)
+    var cCentro = geocodificar(CENTRO_FPOLIS)
+    var dCentro = null
+    if (cCentro) {
+      dCentro = Math.round(distanciaKm(g.lat, g.lon, cCentro.lat, cCentro.lon) * 10) / 10
     }
-
-    var candidatos = consultaMapaLista(consulta, 6)
-    var m = escolherMelhor(candidatos, bairro, cidade)
-    if (!m) return null
-
-    var dCentro = distanciaKm(m.lat, m.lon, CENTRO.lat, CENTRO.lon)
-    var praia = comPraia ? praiaMaisProxima(m.lat, m.lon) : null
 
     var novo = {
       chave: chave,
-      nome: nomeExibicao(bairro, m),
-      municipio: m.municipio || cidade || '',
-      estado: m.estado || 'Santa Catarina',
-      lat: m.lat,
-      lon: m.lon,
-      tipo_lugar: m.tipo,
-      distancia_centro_fpolis_km: Math.round(dCentro * 10) / 10,
-      distancia_praia_km: praia ? Math.round(praia.km * 10) / 10 : null,
-      praia_referencia: praia ? praia.nome : '',
-      nome_completo: m.nomeCompleto,
+      nome: String(entrada).trim(),
+      municipio: g.cidade || '',
+      estado: g.estado || 'SC',
+      lat: g.lat,
+      lon: g.lon,
+      formatado: g.formatado,
+      cep: g.cep || '',
+      precisao: g.precisao || '',
+      distancia_centro_fpolis_km: dCentro,
       do_cache: false,
     }
 
-    // 3. grava no cache
+    // grava no cache (reaproveita a coleção já criada)
     try {
       var col = app.findCollectionByNameOrId('geo_bairros')
       var rec = null
@@ -290,15 +253,11 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
       rec.set('estado', novo.estado)
       rec.set('lat', novo.lat)
       rec.set('lon', novo.lon)
-      rec.set('tipo_lugar', novo.tipo_lugar)
-      rec.set('nome_completo', novo.nome_completo)
-      rec.set('distancia_centro_fpolis_km', novo.distancia_centro_fpolis_km)
-      if (novo.distancia_praia_km !== null) {
-        rec.set('distancia_praia_km', novo.distancia_praia_km)
-        rec.set('praia_referencia', novo.praia_referencia)
-      }
+      rec.set('nome_completo', novo.formatado)
+      rec.set('tipo_lugar', novo.cep)
+      if (dCentro !== null) rec.set('distancia_centro_fpolis_km', dCentro)
       rec.set('verificado_em', new Date().toISOString().replace('T', ' ').substring(0, 19) + 'Z')
-      rec.set('fonte', 'OpenStreetMap/Nominatim')
+      rec.set('fonte', 'Google Maps Platform')
       app.saveNoValidate(rec)
     } catch (_) {}
 
@@ -306,25 +265,29 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
   }
 
   function montarFrase(r) {
+    if (!r) return ''
     var p = []
-    p.push(r.nome + ' — ' + (r.municipio || 'Grande Florianópolis') + '/' + (r.estado || 'SC'))
+    if (r.municipio) {
+      p.push(r.nome + ' — ' + r.municipio + '/' + (r.estado || 'SC'))
+    } else {
+      p.push(r.nome)
+    }
+    if (r.formatado && r.formatado.indexOf(r.nome) === -1) {
+      p.push('no mapa: ' + r.formatado)
+    }
     if (r.distancia_centro_fpolis_km) {
       p.push(
         'a cerca de ' + Math.round(r.distancia_centro_fpolis_km) + ' km do Centro de Florianópolis',
-      )
-    }
-    if (r.distancia_praia_km !== null && r.distancia_praia_km !== undefined) {
-      p.push(
-        'e aproximadamente ' +
-          Math.round(r.distancia_praia_km * 10) / 10 +
-          ' km da ' +
-          (r.praia_referencia || 'praia'),
       )
     }
     return p.join(', ') + '.'
   }
 
   try {
+    if (!CHAVE) {
+      return e.json(200, { ok: false, erro: 'GOOGLE_MAPS_API_KEY nao configurada' })
+    }
+
     var q = {}
     try {
       q = e.request.url.query()
@@ -332,7 +295,7 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
       q = {}
     }
 
-    // ---------------- semente ----------------
+    // ---------------- semente dos bairros da BRF ----------------
     if (String(q.get('semente') || '') === '1') {
       var lista = [
         ['Centro', 'Florianopolis'],
@@ -351,6 +314,7 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
         ['Saco dos Limões', 'Florianopolis'],
         ['Areias', 'Sao Jose'],
         ['Barreiros', 'Sao Jose'],
+        ['Kobrasol', 'Sao Jose'],
         ['Floresta', 'Sao Jose'],
         ['Roçado', 'Sao Jose'],
         ['Pedra Branca', 'Palhoca'],
@@ -363,63 +327,88 @@ routerAdd('GET', '/backend/v1/bia/geo', (e) => {
         ['Balneário Camboriú', 'SC'],
         ['Itapema', 'SC'],
         ['Bombinhas', 'SC'],
-        ['Bombas', 'Bombinhas'],
       ]
       var okCount = 0
       var falhou = []
       for (var i = 0; i < lista.length; i++) {
-        var par = lista[i]
-        var r = obter(par[0], par[1], true)
-        if (r) {
-          okCount++
-        } else {
-          falhou.push(par[0] + '/' + par[1])
-        }
+        var r = resolver(lista[i][0], lista[i][1])
+        if (r) okCount++
+        else falhou.push(lista[i][0] + '/' + lista[i][1])
       }
       out.semente = { total: lista.length, ok: okCount, falhou: falhou }
-      out.texto = 'Semente concluída: ' + okCount + ' de ' + lista.length + ' bairros em cache.'
+      out.texto = 'Semente: ' + okCount + ' de ' + lista.length + ' bairros gravados.'
+      return e.json(200, out)
+    }
+
+    // ---------------- pontos de referência ----------------
+    var perto = String(q.get('perto') || '').trim()
+    if (perto) {
+      var tipo = String(q.get('tipo') || '').trim()
+      var raio = parseInt(String(q.get('raio') || '2500'), 10)
+      var regPerto = resolver(perto, String(q.get('cidade') || ''))
+      if (!regPerto) {
+        out.erro = 'nao consegui localizar ' + perto
+        return e.json(200, out)
+      }
+      var locais = lugaresPerto(regPerto.lat, regPerto.lon, tipo, raio)
+      out.local = regPerto
+      out.perto = locais
+      out.texto =
+        locais.length === 0
+          ? 'Nao encontrei ' + (tipo || 'pontos de referencia') + ' perto de ' + regPerto.nome
+          : 'Perto de ' +
+            regPerto.nome +
+            ': ' +
+            locais
+              .slice(0, 5)
+              .map((x) => x.nome + ' (' + x.distancia_km + ' km)')
+              .join(', ')
       return e.json(200, out)
     }
 
     var de = String(q.get('de') || '').trim()
     var para = String(q.get('para') || '').trim()
 
-    // ---------------- distância entre dois ----------------
+    // ---------------- distância de carro ----------------
     if (de && para) {
-      var p1 = obter(de, '', false)
-      var p2 = obter(para, '', false)
-      if (!p1 || !p2) {
-        out.erro = 'nao consegui localizar ' + (!p1 ? de : para)
+      var d = distanciaCarro(de, para)
+      if (!d) {
+        out.erro = 'nao consegui calcular a distancia'
         return e.json(200, out)
       }
-      var km = distanciaKm(p1.lat, p1.lon, p2.lat, p2.lon)
-      out.distancia_km = Math.round(km * 10) / 10
+      out.distancia = d
       out.texto =
         'De ' +
-        p1.nome +
-        ' até ' +
-        p2.nome +
-        ': cerca de ' +
-        out.distancia_km +
-        ' km em linha reta.'
+        de +
+        ' ate ' +
+        para +
+        ': ' +
+        d.km_texto +
+        ' de carro, ' +
+        'cerca de ' +
+        d.minutos +
+        ' minutos (fora do horario de pico).'
       return e.json(200, out)
     }
 
-    // ---------------- um bairro ----------------
+    // ---------------- endereço completo tem prioridade ----------------
+    var endereco = String(q.get('endereco') || '').trim()
     var bairro = String(q.get('bairro') || '').trim()
     var cidade = String(q.get('cidade') || '').trim()
-    if (!bairro) {
-      out.erro = 'informe bairro (ou de + para), ou semente=1'
+    var entrada = endereco || bairro
+
+    if (!entrada) {
+      out.erro = 'informe bairro, endereco, de+para, perto ou semente=1'
       return e.json(200, out)
     }
 
-    var reg = obter(bairro, cidade, true)
+    var reg = resolver(entrada, cidade)
     if (!reg) {
-      out.erro = 'bairro nao localizado no mapa'
-      out.bairro_pedido = bairro
+      out.erro = 'local nao encontrado no Google'
+      out.consultado = entrada
       return e.json(200, out)
     }
-    out.bairro = reg
+    out.local = reg
     out.usado_cache = !!reg.do_cache
     out.texto = montarFrase(reg)
     return e.json(200, out)
