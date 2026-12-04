@@ -1893,6 +1893,144 @@ ${
 
         // Extract location / city / neighborhood / continente
         const locationsMap = [
+          // 04/12/2026: 23 de 52 imóveis ativos estavam em bairro FORA desta lista.
+          // Bairro não reconhecido = a Bia cai na busca por preço e devolve imóvel de
+          // outra região (a gafe de hoje: pedido no Centro/Fpolis, oferta em Biguaçu).
+          // Cidades e bairros mais específicos entram PRIMEIRO: a busca é por
+          // `includes` e pega o primeiro que casar.
+          {
+            key: 'balneário camboriú',
+            filter: "city ~ 'Balneário Camboriú' || city ~ 'Balneario Camboriu'",
+          },
+          {
+            key: 'balneario camboriu',
+            filter: "city ~ 'Balneário Camboriú' || city ~ 'Balneario Camboriu'",
+          },
+          {
+            key: 'centro de balneário',
+            filter:
+              "neighborhood ~ 'Centro' && (city ~ 'Balneário Camboriú' || city ~ 'Balneario Camboriu')",
+          },
+          {
+            key: 'centro balneário',
+            filter:
+              "neighborhood ~ 'Centro' && (city ~ 'Balneário Camboriú' || city ~ 'Balneario Camboriu')",
+          },
+          {
+            key: 'centro de balneario',
+            filter:
+              "neighborhood ~ 'Centro' && (city ~ 'Balneário Camboriú' || city ~ 'Balneario Camboriu')",
+          },
+          {
+            key: 'centro balneario',
+            filter:
+              "neighborhood ~ 'Centro' && (city ~ 'Balneário Camboriú' || city ~ 'Balneario Camboriu')",
+          },
+          {
+            key: 'centro de florianópolis',
+            filter: "neighborhood ~ 'Centro' && (city ~ 'Florianópolis' || city ~ 'Florianopolis')",
+          },
+          {
+            key: 'centro de florianopolis',
+            filter: "neighborhood ~ 'Centro' && (city ~ 'Florianópolis' || city ~ 'Florianopolis')",
+          },
+          {
+            key: 'centro florianópolis',
+            filter: "neighborhood ~ 'Centro' && (city ~ 'Florianópolis' || city ~ 'Florianopolis')",
+          },
+          {
+            key: 'centro florianopolis',
+            filter: "neighborhood ~ 'Centro' && (city ~ 'Florianópolis' || city ~ 'Florianopolis')",
+          },
+          {
+            key: 'centro floripa',
+            filter: "neighborhood ~ 'Centro' && (city ~ 'Florianópolis' || city ~ 'Florianopolis')",
+          },
+          {
+            key: 'centro de fpolis',
+            filter: "neighborhood ~ 'Centro' && (city ~ 'Florianópolis' || city ~ 'Florianopolis')",
+          },
+          {
+            key: 'centro fpolis',
+            filter: "neighborhood ~ 'Centro' && (city ~ 'Florianópolis' || city ~ 'Florianopolis')",
+          },
+          {
+            key: 'fpolis',
+            filter: "city ~ 'Florianópolis' || city ~ 'Florianopolis'",
+          },
+          {
+            key: 'florianópolis',
+            filter: "city ~ 'Florianópolis' || city ~ 'Florianopolis'",
+          },
+          {
+            key: 'florianopolis',
+            filter: "city ~ 'Florianópolis' || city ~ 'Florianopolis'",
+          },
+          {
+            key: 'agronômica',
+            filter: "neighborhood ~ 'Agronômica' || neighborhood ~ 'Agronomica'",
+          },
+          {
+            key: 'agronomica',
+            filter: "neighborhood ~ 'Agronômica' || neighborhood ~ 'Agronomica'",
+          },
+          { key: 'serraria', filter: "neighborhood ~ 'Serraria'" },
+          { key: 'pedra branca', filter: "neighborhood ~ 'Pedra Branca'" },
+          { key: 'passa vinte', filter: "neighborhood ~ 'Passa Vinte'" },
+          { key: 'guaporanga', filter: "neighborhood ~ 'Guaporanga'" },
+          {
+            key: 'roçado',
+            filter: "neighborhood ~ 'Roçado' || neighborhood ~ 'Rocado'",
+          },
+          { key: 'rocado', filter: "neighborhood ~ 'Roçado' || neighborhood ~ 'Rocado'" },
+          {
+            key: 'saco dos limões',
+            filter: "neighborhood ~ 'Saco dos Limões' || neighborhood ~ 'Saco dos Limoes'",
+          },
+          {
+            key: 'saco dos limoes',
+            filter: "neighborhood ~ 'Saco dos Limões' || neighborhood ~ 'Saco dos Limoes'",
+          },
+          { key: 'enseada de brito', filter: "neighborhood ~ 'Enseada de Brito'" },
+          { key: 'bombinhas', filter: "city ~ 'Bombinhas'" },
+          { key: 'bombas', filter: "neighborhood ~ 'Bombas'" },
+          { key: 'itapema', filter: "city ~ 'Itapema'" },
+          {
+            key: 'governador celso ramos',
+            filter: "city ~ 'Governador Celso Ramos'",
+          },
+          { key: 'são joaquim', filter: "city ~ 'São Joaquim' || city ~ 'Sao Joaquim'" },
+          {
+            key: 'são joão do rio vermelho',
+            filter:
+              "neighborhood ~ 'São João do Rio Vermelho' || neighborhood ~ 'Sao Joao do Rio Vermelho'",
+          },
+          {
+            key: 'canto balneário',
+            filter: "neighborhood ~ 'Canto Balneário' || neighborhood ~ 'Canto Balneario'",
+          },
+          {
+            key: 'canto balneario',
+            filter: "neighborhood ~ 'Canto Balneário' || neighborhood ~ 'Canto Balneario'",
+          },
+          {
+            key: 'nossa senhora do rosário',
+            filter:
+              "neighborhood ~ 'Nossa Senhora do Rosário' || neighborhood ~ 'Nossa Senhora do Rosario'",
+          },
+          {
+            key: 'nossa senhora do rosario',
+            filter:
+              "neighborhood ~ 'Nossa Senhora do Rosário' || neighborhood ~ 'Nossa Senhora do Rosario'",
+          },
+          {
+            key: 'areias de baixo',
+            filter: "neighborhood ~ 'Areias de Baixo'",
+          },
+          {
+            key: 'centro',
+            filter: "neighborhood ~ 'Centro' && (city ~ 'Florianópolis' || city ~ 'Florianopolis')",
+          },
           {
             key: 'continente',
             filter:
@@ -1944,7 +2082,6 @@ ${
             filter: "neighborhood ~ 'Rio Caveiras' || city ~ 'Biguaçu' || city ~ 'Biguacu'",
           },
         ]
-
         for (const locItem of locationsMap) {
           if (combinedCustText.includes(locItem.key)) {
             matchedLocFilter = locItem.filter
@@ -2501,7 +2638,7 @@ ${
                 '|' +
                 cpTipo.substring(0, 14) +
                 '|' +
-                (cpBairro || cpCidade) +
+                (cpBairro ? cpBairro + (cpCidade ? '/' + cpCidade : '') : cpCidade) +
                 (cpDorms > 0 ? '|' + cpDorms : '') +
                 (cpSuites > 0 ? '/' + cpSuites + 's' : '') +
                 (cpVagas > 0 ? '|' + cpVagas + 'v' : '') +
@@ -2517,7 +2654,7 @@ ${
               catalogoTodos.length +
               ' IMÓVEIS]\n' +
               'Estoque real da BRF Imóveis hoje. Use para casar o que o cliente pede com o que existe. ' +
-              'Leia assim: codigo|tipo|bairro|dorms/suites|vagas|metragem|preco|diferenciais|link. ' +
+              'Leia assim: codigo|tipo|bairro/cidade|dorms/suites|vagas|metragem|preco|diferenciais|link. ' +
               'Ex.: AP317|Apartamento|Coqueiros|4/4s|2v|300m|R$ 4.700.000,00|Frente mar, 4 suites|https://...\n\n' +
               linhasCatalogo.join('\n') +
               '\n\n'
