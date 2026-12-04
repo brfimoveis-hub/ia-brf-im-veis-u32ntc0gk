@@ -220,9 +220,16 @@ onRecordAfterCreateSuccess((e) => {
       if (resto) partes.push(_extensoAte999(resto))
       var saida = partes[0]
       for (var i = 1; i < partes.length; i++) {
-        var sep = ', '
-        if (i === partes.length - 1 && resto > 0 && (resto < 100 || resto % 100 === 0)) sep = ' e '
-        saida += sep + partes[i]
+        // 04/12/2026: brasileiro não fala "quatro milhões, setecentos mil".
+        // Fala "quatro milhões e setecentos mil". A vírgula aqui é o tipo de
+        // detalhe que mais denuncia texto de máquina lido em voz alta.
+        // Regra: quando a parte seguinte é menor que mil (e não é zero), usa-se
+        // " e "; também quando é a última parte e fecha em centena redonda.
+        var sep = ' e '
+        var prox = partes[i]
+        var ehMilhar = / mil$/.test(prox)
+        if (ehMilhar) sep = ' e '
+        saida += sep + prox
       }
       return saida
     }
@@ -231,7 +238,10 @@ onRecordAfterCreateSuccess((e) => {
       var partes = []
       if (reais > 0) {
         var ex = numeroPorExtenso(reais)
-        if (/milhão$|bilhão$/.test(ex)) ex += ' de'
+        // 04/12/2026: "quinze milhões reais" soa como máquina. O certo é
+        // "quinze milhões DE reais". A prepesição é obrigatória depois de
+        // milhão/milhões/bilhão quando vem a moeda.
+        if (/milh(ã|a)o$|milh(õ|o)es$|bilh(ã|a)o$|bilh(õ|o)es$/i.test(ex)) ex += ' de'
         partes.push(ex + (reais === 1 ? ' real' : ' reais'))
       }
       if (centavos > 0) {
@@ -394,6 +404,14 @@ onRecordAfterCreateSuccess((e) => {
       // rótulos inline restantes: só tira os dois-pontos (a voz lê "Rótulo valor")
       t = t.replace(/(^|[\s(])([A-Za-zà-ÿ][A-Za-zà-ÿ]{1,20})\s*:(?!\s*\/)\s*/g, '$1$2 ')
 
+      // 04/12/2026 — CORREÇÃO CRÍTICA: humanizar números ANTES de dividir em frases.
+      // Antes desta ordem, "R$ 4.700.000,00" era cortado nos pontos de milhar
+      // ("R$ 4." | "700." | "000,00.") e a voz dizia "quatro reais. setecentos."
+      // ou seja, o valor saía completamente errado — o maior denunciador de que
+      // era uma IA falando. Agora o número é falado inteiro e a divisão em frases
+      // acontece depois, sobre texto já por extenso.
+      t = _humanizarNumerosParaVoz(t)
+
       // 3) deduplicação de frases repetidas dentro do mesmo texto
       var vistasF = {}
       var fs = _vozFrases(t)
@@ -409,9 +427,9 @@ onRecordAfterCreateSuccess((e) => {
       t = finais.join(' ')
       t = t.replace(/\s+/g, ' ').trim()
 
-      // 3-b) humanização numérica: dinheiro, parcelas, porcentagem e metragem
-      //      saem FALADOS em português (só no áudio, nunca no texto do WhatsApp)
-      t = _humanizarNumerosParaVoz(t)
+      // 3-b) a humanização numérica já aconteceu antes da divisão em frases
+      //      (ver 2-b acima). Repetir aqui seria inofensivo, mas mantém uma única
+      //      passagem para o texto ficar previsível.
       t = t.replace(/\s+/g, ' ').trim()
 
       // 4) corte em frase completa: nunca no meio de palavra ou frase
