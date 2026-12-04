@@ -24,9 +24,13 @@ routerAdd('POST', '/backend/v1/bia/bairros/gravar', (e) => {
 
     var corpo = null
     try {
-      corpo = $apis.requestInfo(e).data
-    } catch (_) {
-      corpo = null
+      var bruto = readerToString(e.request.body)
+      corpo = bruto ? JSON.parse(bruto) : null
+    } catch (parseErr) {
+      return e.json(400, {
+        ok: false,
+        erro: 'corpo invalido: ' + String(parseErr).substring(0, 120),
+      })
     }
     if (!corpo || !corpo.bairros) {
       return e.json(400, { ok: false, erro: 'corpo sem lista de bairros' })
