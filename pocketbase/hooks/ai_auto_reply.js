@@ -1845,6 +1845,29 @@ ${
           } catch (dbErr) {
             bairrosCitados = []
           }
+          // 04/12/2026: "Centro" existe em Florianópolis E em Balneário Camboriú;
+          // "Barreiros" em Florianópolis E em São José. Sem desempate pelo município
+          // citado, "centro de florianópolis" casava primeiro com Balneário
+          // Camboriú — exatamente a gafe apontada pelo Mauro.
+          if (bairrosCitados.length > 1) {
+            bairrosCitados.sort(function (a, b) {
+              var msgL = String(combinedCustText || '').toLowerCase()
+              var munA = String(a.getString('municipio') || '').toLowerCase()
+              var munB = String(b.getString('municipio') || '').toLowerCase()
+              var nomeA = String(a.getString('nome') || '').toLowerCase()
+              var nomeB = String(b.getString('nome') || '').toLowerCase()
+              var pA =
+                (munA && msgL.indexOf(munA) !== -1 ? 10 : 0) +
+                (munA && msgL.indexOf(munA.split(' ')[0]) !== -1 ? 2 : 0) +
+                (msgL.indexOf(nomeA) !== -1 ? 3 : 0)
+              var pB =
+                (munB && msgL.indexOf(munB) !== -1 ? 10 : 0) +
+                (munB && msgL.indexOf(munB.split(' ')[0]) !== -1 ? 2 : 0) +
+                (msgL.indexOf(nomeB) !== -1 ? 3 : 0)
+              if (pB !== pA) return pB - pA
+              return nomeB.length - nomeA.length
+            })
+          }
           // no máximo 2 bairros por resposta (o pedido e uma alternativa de venda)
           if (bairrosCitados.length > 2) bairrosCitados = bairrosCitados.slice(0, 2)
           if (bairrosCitados.length > 0) {
