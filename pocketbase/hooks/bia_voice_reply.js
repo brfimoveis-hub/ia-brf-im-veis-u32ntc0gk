@@ -339,7 +339,6 @@ onRecordAfterCreateSuccess((e) => {
 
       // marca interna de envio de voz (segurança extra, não deve chegar ao TTS)
       t = t.replace(/\[voz-enviada[^\]]*\]/gi, ' ')
-
       // 1) markdown simples: negrito/itálico/código
       t = t.replace(/\*+([^*\n]+)\*+/g, '$1')
       t = t.replace(/__([^_\n]+)__/g, '$1')
@@ -356,6 +355,11 @@ onRecordAfterCreateSuccess((e) => {
       // símbolo que a voz leria errado
       t = t.replace(/m²|m2/gi, ' metros quadrados')
 
+      // 04/12/2026: tags de máquina NÃO podem ser lidas em voz alta.
+      // "[STATUS: 3]" virava "abre colchete status três fecha colchete" e era
+      // o som mais óbvio de robô. Remove todas as tags entre colchetes.
+      t = t.replace(/\[\s*STATUS\s*:[^\]]*\]/gi, ' ')
+      t = t.replace(/\[[^\]\n]{1,60}\]/g, ' ')
       // 2) rótulos de campo -> frases naturais (linha a linha), com
       //    deduplicação de linhas (blocos repetidos caem aqui)
       var linhas = t.split('\n')
