@@ -223,6 +223,8 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
       t = t.replace(/^[ \t]*[-•*–—▪●○►»>]+[ \t]+/gm, '')
       t = t.replace(/[ \t]*[-–—]{2,}[ \t]*/g, ' ')
       t = t.replace(/m²|m2/gi, ' metros quadrados')
+      t = t.replace(/\[\s*STATUS\s*:[^\]]*\]/gi, ' ')
+      t = t.replace(/\[[^\]\n]{1,60}\]/g, ' ')
 
       var linhas = t.split('\n')
       var prontas = []
