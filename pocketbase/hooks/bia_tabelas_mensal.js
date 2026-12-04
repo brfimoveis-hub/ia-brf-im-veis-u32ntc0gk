@@ -1,16 +1,21 @@
-// RELATÓRIO MENSAL DE TABELAS — o que está faltando e o que envelheceu
+// RELATÓRIO DE TABELAS — o que está faltando e o que envelheceu
 //
 // GET /backend/v1/bia/tabelas/mensal?k=brf-analista-2026[&dias=35]
 //
-// Responde à incumbência dada pelo Mauro em 04/12/2026: "organizar todo o mês
-// todas as tabelas de todos os lançamentos e me cobrar se alguma está faltando
-// ou desatualizada".
+// Incumbência dada pelo Mauro em 04/12/2026: organizar todo mês as tabelas de
+// todos os lançamentos e cobrar quando alguma estiver faltando ou desatualizada.
 //
-// O que ele mede, lançamento por lançamento:
-//   1. AUSENTE   — imóvel de lançamento no estoque sem ficha em `launches`
-//   2. INCOMPLETA— ficha existe, mas falta tabela de pagamento / unidades / descrição
-//   3. VENCIDA   — ficha existe e está completa, mas não é revisada há mais de N dias
-//   4. OK        — completa e revisada no prazo
+// Classifica cada imóvel de lançamento em:
+//   AUSENTE    — sem ficha em `launches`
+//   INCOMPLETA — ficha existe, mas falta tabela de pagamento / unidades / descrição
+//   VENCIDA    — completa, mas sem revisão há mais de N dias
+//   OK         — completa e no prazo
+//
+// O vínculo ficha↔imóvel é GRAVADO em launches.property_code (04/12/2026):
+// casar por nome dava falso negativo no SKY (44 unidades e aparecia como
+// "sem ficha", porque "florianópolis" não estava no título do LM347) e falso
+// positivo no Vistage (cruzava com LM265, LM289 e LM296, que não são ele).
+// O nome fica só como último recurso, para ficha sem código.
 //
 // Não altera nada. É relatório de leitura.
 routerAdd('GET', '/backend/v1/bia/tabelas/mensal', (e) => {
@@ -23,7 +28,6 @@ routerAdd('GET', '/backend/v1/bia/tabelas/mensal', (e) => {
     var dias = parseInt(String(q.get('dias') || '35'), 10)
     if (!(dias > 0)) dias = 35
     var agora = Date.now()
-    var limiteMs = dias * 24 * 3600 * 1000
 
     function diasDesde(dataStr) {
       if (!dataStr) return null
@@ -39,7 +43,7 @@ routerAdd('GET', '/backend/v1/bia/tabelas/mensal', (e) => {
         .replace(/[\u0300-\u036f]/g, '')
     }
 
-    // ---- 1. fichas de lançamento que já existem
+    // ---- 1. fichas de lançamento existentes
     var launches = []
     try {
       launches = app.findRecordsByFilter('launches', '', '-created', 300, 0)
@@ -71,11 +75,17 @@ routerAdd('GET', '/backend/v1/bia/tabelas/mensal', (e) => {
       if (dif.length < 80) faltando.push('diferenciais e lazer')
 
       var atualizado = String(l.getString('updated') || l.getString('created') || '')
-      var d = diasDesde(atualizado)
+      var codigoFicha = ''
+      try {
+        codigoFicha = String(l.getString('property_code') || '').trim()
+      } catch (_) {
+        codigoFicha = ''
+      }
 
       fichas.push({
         nome: nome,
         nome_norm: norm(nome),
+        codigo: codigoFicha,
         status_publicacao: String(l.getString('status') || ''),
         unidades: nU,
         chars_tabela: pt.length,
@@ -83,7 +93,7 @@ routerAdd('GET', '/backend/v1/bia/tabelas/mensal', (e) => {
         chars_diferenciais: dif.length,
         faltando: faltando,
         atualizado_em: atualizado.substring(0, 10),
-        dias_desde_atualizacao: d,
+        dias_desde_atualizacao: diasDesde(atualizado),
       })
     }
 
@@ -110,26 +120,35 @@ routerAdd('GET', '/backend/v1/bia/tabelas/mensal', (e) => {
       var titulo = String(p.getString('title') || '').trim()
       var titNorm = norm(titulo)
 
-      // casa o imóvel com uma ficha: todas as palavras longas do nome da ficha
-      // precisam aparecer no título do imóvel
+      // vínculo gravado tem prioridade absoluta
       var ficha = null
       for (var k = 0; k < fichas.length; k++) {
-        var fn = fichas[k].nome_norm
-        if (!fn) continue
-        var partes = fn.split(/[\s—-]+/)
-        var contou = 0
-        var achouTodas = true
-        for (var w = 0; w < partes.length; w++) {
-          if (partes[w].length < 4) continue
-          contou++
-          if (titNorm.indexOf(partes[w]) === -1) {
-            achouTodas = false
-            break
-          }
-        }
-        if (contou > 0 && achouTodas) {
+        if (fichas[k].codigo && fichas[k].codigo === codigo) {
           ficha = fichas[k]
           break
+        }
+      }
+      // último recurso: ficha SEM código, comparando por nome
+      if (!ficha) {
+        for (var k2 = 0; k2 < fichas.length; k2++) {
+          if (fichas[k2].codigo) continue
+          var fn = fichas[k2].nome_norm
+          if (!fn) continue
+          var partes = fn.split(/[\s—-]+/)
+          var contou = 0
+          var achouTodas = true
+          for (var w = 0; w < partes.length; w++) {
+            if (partes[w].length < 4) continue
+            contou++
+            if (titNorm.indexOf(partes[w]) === -1) {
+              achouTodas = false
+              break
+            }
+          }
+          if (contou > 0 && achouTodas) {
+            ficha = fichas[k2]
+            break
+          }
         }
       }
 
@@ -163,26 +182,25 @@ routerAdd('GET', '/backend/v1/bia/tabelas/mensal', (e) => {
       }
     }
 
-    // ---- 3. tabela de financiamento (financing_memos), que a Bia lê
+    // ---- 3. tabela de financiamento (robô diário das 04:30)
     var fin = { total: 0, atualizado_em: '', dias: null, vencida: true, bancos: 0 }
     try {
       var fs = app.findRecordsByFilter('financing_memos', '', '-created', 1, 0)
       if (fs && fs.length) {
         fin.total = 1
-        fin.atualizado_em = String(
-          fs[0].getString('reference_date') || fs[0].getString('created') || '',
-        ).substring(0, 10)
-        fin.dias = diasDesde(fs[0].getString('reference_date') || fs[0].getString('created') || '')
+        var refFin = String(fs[0].getString('reference_date') || fs[0].getString('created') || '')
+        fin.atualizado_em = refFin.substring(0, 10)
+        fin.dias = diasDesde(refFin)
         fin.vencida = fin.dias === null || fin.dias > dias
+        // banks_data é gravado com JSON.stringify: getString + JSON.parse
         try {
-          var bd = fs[0].getString('banks_data')
-          var arrBd = JSON.parse(String(bd || ''))
+          var arrBd = JSON.parse(String(fs[0].getString('banks_data') || ''))
           if (Object.prototype.toString.call(arrBd) === '[object Array]') fin.bancos = arrBd.length
         } catch (_) {}
       }
     } catch (_) {}
 
-    // ---- 4. o que o Mauro precisa fazer, em ordem de gravidade
+    // ---- 4. cobranças em ordem de gravidade
     var cobrancas = []
     if (fin.vencida) {
       cobrancas.push({
