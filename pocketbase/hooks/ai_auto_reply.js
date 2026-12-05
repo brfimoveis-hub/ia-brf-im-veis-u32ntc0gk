@@ -3747,12 +3747,23 @@ ${
           // Foi daí que ela passou a chutar número e a oferecer 4 suítes quando
           // o cliente pediu 3. Agora vem um resumo por tipologia (para escolher
           // a faixa certa primeiro) e a linha de cada cota.
-          const _brl = (n) =>
-            'R$ ' +
-            Number(n).toLocaleString('pt-BR', {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })
+          // ⚠️ JSVM: toLocaleString/toFixed não existem neste pod.
+          // Usar toLocaleString aqui derrubava o motor inteiro:
+          // "RangeError: toString() radix argument must be between 2 and 36".
+          // Foi a causa do silêncio (a Bia dizia "em instantes te trago" e
+          // nunca voltava). Formatar à mão, só com aritmética.
+          const _brl = (n) => {
+            const inteiro = Math.floor(Number(n) || 0)
+            const cent = Math.round(((Number(n) || 0) - inteiro) * 100)
+            const sInt = String(inteiro)
+            let comPonto = ''
+            for (let i = 0; i < sInt.length; i++) {
+              const falta = sInt.length - i
+              comPonto += sInt.charAt(i)
+              if (falta > 1 && falta % 3 === 1) comPonto += '.'
+            }
+            return 'R$ ' + comPonto + ',' + (cent < 10 ? '0' + cent : String(cent))
+          }
           const _dinheiroNum = (s) => {
             const m = String(s || '').match(/([\d.]+,\d{2})/)
             if (!m) return 0
