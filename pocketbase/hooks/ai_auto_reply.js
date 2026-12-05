@@ -3655,15 +3655,96 @@ ${
         }
         let unitsSummary = ''
         if (Array.isArray(lUnits) && lUnits.length > 0) {
-          unitsSummary = lUnits
-            .map((u, i) => {
-              const typ = u.typology || u.tipo || 'Unidade'
-              const area = u.area || ''
-              const pr = u.price || u.valor || ''
-              const avail = u.available !== false ? 'Disponível' : 'Reservada'
-              return `  ${i + 1}. ${typ} - ${area} | Valor: ${pr} (${avail})`
+          // 05/12/2026 — A tabela chegava VAZIA na Bia: o mapa antigo lia
+          // u.typology/u.price/u.available, campos que não existem nas fichas
+          // (as reais são tip/custo/vagas/situacao). Ela recebia
+          // "1. Unidade - 230,00 m² | Valor:  (Disponível)" em todas as linhas —
+          // sem tipologia, sem preço, e dizendo disponível para as reservadas.
+          // Foi daí que ela passou a chutar número e a oferecer 4 suítes quando
+          // o cliente pediu 3. Agora vem um resumo por tipologia (para escolher
+          // a faixa certa primeiro) e a linha de cada cota.
+          const _brl = (n) =>
+            'R$ ' +
+            Number(n).toLocaleString('pt-BR', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
             })
-            .join('\n')
+          const _dinheiroNum = (s) => {
+            const m = String(s || '').match(/([\d.]+,\d{2})/)
+            if (!m) return 0
+            return parseFloat(m[1].replace(/\./g, '').replace(',', '.')) || 0
+          }
+          const _reservada = (u) =>
+            /reserv/i.test(String(u.situacao || '')) || u.available === false
+
+          const grupos = {}
+          const linhasUnidade = []
+          for (let ui = 0; ui < lUnits.length; ui++) {
+            const u = lUnits[ui] || {}
+            const tip = u.tip || u.tipologia || u.typology || u.tipo || 'sem tipologia'
+            const area = u.area || ''
+            const custo = u.custo || u.price || u.valor || ''
+            const vagas = u.vagas || u.vaga || ''
+            const cota = u.cota || u.unidade || ''
+            const sit = _reservada(u) ? 'RESERVADA' : 'disponível'
+            const chave = String(tip) + '|' + String(area)
+            if (!grupos[chave]) {
+              grupos[chave] = { tip: tip, area: area, min: 0, max: 0, livres: 0, reservadas: 0 }
+            }
+            const g = grupos[chave]
+            const val = _dinheiroNum(custo)
+            if (val > 0) {
+              if (!g.min || val < g.min) g.min = val
+              if (val > g.max) g.max = val
+            }
+            if (sit === 'RESERVADA') g.reservadas += 1
+            else g.livres += 1
+
+            linhasUnidade.push(
+              '  cota ' +
+                (cota || '?') +
+                ' | ' +
+                tip +
+                ' | ' +
+                (area || 'área não informada') +
+                (vagas ? ' | ' + vagas : '') +
+                (custo ? ' | ' + custo : '') +
+                ' | ' +
+                sit,
+            )
+          }
+
+          // resumo por tipologia: é o que ela deve olhar PRIMEIRO
+          const linhasGrupo = []
+          const chavesG = Object.keys(grupos)
+          for (let gi = 0; gi < chavesG.length; gi++) {
+            const g = grupos[chavesG[gi]]
+            const faixa =
+              g.min && g.max
+                ? g.min === g.max
+                  ? _brl(g.min)
+                  : _brl(g.min) + ' a ' + _brl(g.max)
+                : 'valor não informado'
+            linhasGrupo.push(
+              '  - ' +
+                g.tip +
+                ' (' +
+                (g.area || 'área não informada') +
+                '): ' +
+                faixa +
+                ' | ' +
+                g.livres +
+                ' livre(s), ' +
+                g.reservadas +
+                ' reservada(s)',
+            )
+          }
+
+          unitsSummary =
+            'RESUMO POR TIPOLOGIA (use ESTE para escolher o que oferecer):\n' +
+            linhasGrupo.join('\n') +
+            '\nUNIDADES INDIVIDUAIS (para citar cota certa; nunca ofereça as RESERVADAS):\n' +
+            linhasUnidade.join('\n')
         }
         let lDiffs = matchedLaunch.get('differentials') || []
         if (typeof lDiffs === 'string') {
