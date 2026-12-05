@@ -2620,6 +2620,38 @@ ${
           }
         }
 
+        // 05/12/2026 — O EMPREENDIMENTO QUE O CLIENTE NOMEOU VENCE A BUSCA POR TEXTO.
+        // Caso real (simulação de 05/12): a conversa era do SKY, o cliente escreveu
+        // "Não estou falando do Opus. Estou falando do SKY" e a Bia respondeu sobre
+        // o OPUS (mesmo bairro, achado pela busca textual) e mandou o link dele.
+        // Causa: matchedLaunch (o SKY, casado pelo histórico) era zerado logo abaixo
+        // porque targetSpecificProp existia. Agora, se o cliente nomeou um
+        // lançamento pelo nome, ele é o foco e o imóvel achado por texto NÃO manda.
+        if (matchedLaunch && !targetIsThirdParty && !isOwnerCaptureLead) {
+          const nomeDoLancamento = String(matchedLaunch.getString('enterprise_name') || '')
+            .toLowerCase()
+            .trim()
+          const apelidoDoLancamento = String(matchedLaunch.getString('name') || '')
+            .toLowerCase()
+            .trim()
+          const clienteCitou =
+            (nomeDoLancamento.length > 2 &&
+              incomingCustMsgText.toLowerCase().includes(nomeDoLancamento)) ||
+            (apelidoDoLancamento.length > 2 &&
+              incomingCustMsgText.toLowerCase().includes(apelidoDoLancamento))
+          if (clienteCitou) {
+            targetSpecificProp = null
+            matchedProps = []
+            for (const k in matchedIdsMap) delete matchedIdsMap[k]
+            detectedSpecificPropertyQuery = false
+            console.log(
+              '[AI_REPLY] [FOCO NOMEADO] O lead citou "' +
+                nomeDoLancamento +
+                '" — esse lancamento vence a busca textual.',
+            )
+          }
+        }
+
         const hasFoundLeadSpecificProperty =
           detectedSpecificPropertyQuery && matchedProps.length > 0
         const leadRequestedPropertyMissing =
