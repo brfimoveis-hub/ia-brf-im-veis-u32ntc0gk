@@ -103,12 +103,10 @@ onRecordAfterCreateSuccess((e) => {
         if (ch === '.' || ch === '!' || ch === '?' || ch === '…') {
           while (i + 1 < s.length) {
             var nx = s.charAt(i + 1)
-            if (nx === '.' || nx === '!' || nx === '?' || nx === '…') {
+            if (nx === ' ' || nx === '\n' || nx === '"' || nx === String.fromCharCode(8221)) {
               i++
               atual += nx
-            } else {
-              break
-            }
+            } else break
           }
           fs.push(atual)
           atual = ''
@@ -118,27 +116,11 @@ onRecordAfterCreateSuccess((e) => {
       return fs
     }
 
-    // "3" + "dormitório" -> " dormitórios"; devolve '' se o valor já traz a palavra
-    function _vozPlural(valor, palavra) {
-      var v = String(valor).trim()
-      if (new RegExp(palavra, 'i').test(v)) return ''
-      var n = parseInt(v.replace(/\D/g, ''), 10)
-      return ' ' + (n === 1 ? palavra : palavra + 's')
+    function _vozPlural(v, singular) {
+      var n = parseInt(String(v).replace(/[^\d]/g, ''), 10)
+      return n === 1 ? ' ' + singular : ' ' + singular + 's'
     }
 
-    // ------------------------------------------------------------------
-    // HUMANIZAÇÃO NUMÉRICA pt-BR (vale SOMENTE para o texto que vai ao TTS)
-    //   - dinheiro: "R$ 800.000" -> "oitocentos mil reais"
-    //               "R$ 1.183.725" -> "um milhão, cento e oitenta e três mil,
-    //                                   setecentos e vinte e cinco reais"
-    //               "R$ 2.959,73"  -> "... reais e setenta e três centavos"
-    //   - parcelas: "60x" -> "sessenta vezes" | porcentagem: "5,5%" ->
-    //               "cinco vírgula cinco por cento" | metragem: "87,45 m²" ->
-    //               "oitenta e sete vírgula quatro e cinco metros quadrados"
-    //   NÃO converte códigos ("AP 317", Código/Ref), telefones nem datas:
-    //   só números precedidos de R$ ou seguidos de x/vezes/%/m²/mil/reais
-    //   (e números grandes com separador de milhar padrão monetário).
-    // ------------------------------------------------------------------
     var _vozU = [
       'zero',
       'um',
@@ -221,15 +203,8 @@ onRecordAfterCreateSuccess((e) => {
       var saida = partes[0]
       for (var i = 1; i < partes.length; i++) {
         // 04/12/2026: brasileiro não fala "quatro milhões, setecentos mil".
-        // Fala "quatro milhões e setecentos mil". A vírgula aqui é o tipo de
-        // detalhe que mais denuncia texto de máquina lido em voz alta.
-        // Regra: quando a parte seguinte é menor que mil (e não é zero), usa-se
-        // " e "; também quando é a última parte e fecha em centena redonda.
-        var sep = ' e '
-        var prox = partes[i]
-        var ehMilhar = / mil$/.test(prox)
-        if (ehMilhar) sep = ' e '
-        saida += sep + prox
+        // Fala "quatro milhões e setecentos mil".
+        saida += ' e ' + partes[i]
       }
       return saida
     }
@@ -239,8 +214,7 @@ onRecordAfterCreateSuccess((e) => {
       if (reais > 0) {
         var ex = numeroPorExtenso(reais)
         // 04/12/2026: "quinze milhões reais" soa como máquina. O certo é
-        // "quinze milhões DE reais". A prepesição é obrigatória depois de
-        // milhão/milhões/bilhão quando vem a moeda.
+        // "quinze milhões DE reais".
         if (/milh(ã|a)o$|milh(õ|o)es$|bilh(ã|a)o$|bilh(õ|o)es$/i.test(ex)) ex += ' de'
         partes.push(ex + (reais === 1 ? ' real' : ' reais'))
       }
@@ -248,7 +222,6 @@ onRecordAfterCreateSuccess((e) => {
         partes.push(numeroPorExtenso(centavos) + ' centavo' + (centavos === 1 ? '' : 's'))
       }
       if (!partes.length) return 'zero real'
-      // junta a última parte com "e" (… reais e setenta e três centavos)
       if (partes.length === 2) return partes[0] + ' e ' + partes[1]
       return partes.join(' ')
     }
@@ -339,6 +312,7 @@ onRecordAfterCreateSuccess((e) => {
 
       // marca interna de envio de voz (segurança extra, não deve chegar ao TTS)
       t = t.replace(/\[voz-enviada[^\]]*\]/gi, ' ')
+
       // 1) markdown simples: negrito/itálico/código
       t = t.replace(/\*+([^*\n]+)\*+/g, '$1')
       t = t.replace(/__([^_\n]+)__/g, '$1')
@@ -355,11 +329,20 @@ onRecordAfterCreateSuccess((e) => {
       // símbolo que a voz leria errado
       t = t.replace(/m²|m2/gi, ' metros quadrados')
 
+      // 05/12/2026 — PRONÚNCIA DE NOMES PRÓPRIOS (só no áudio).
+      // "SKY" soletrado saía como "ésse-cá-í" e denunciava a máquina na hora.
+      // O empreendimento se fala "skai". O texto do WhatsApp continua "SKY".
+      // Acento para o sintetizador não pausar dentro da palavra.
+      t = t.replace(/\bSKY\b/g, 'Skái')
+      t = t.replace(/\bIlha das Cabras\b/g, 'Ilha das Cábras')
+      t = t.replace(/\bVilla dos Ac(?:o|ó)res\b/gi, 'Villa dos Açores')
+
       // 04/12/2026: tags de máquina NÃO podem ser lidas em voz alta.
       // "[STATUS: 3]" virava "abre colchete status três fecha colchete" e era
       // o som mais óbvio de robô. Remove todas as tags entre colchetes.
       t = t.replace(/\[\s*STATUS\s*:[^\]]*\]/gi, ' ')
       t = t.replace(/\[[^\]\n]{1,60}\]/g, ' ')
+
       // 2) rótulos de campo -> frases naturais (linha a linha), com
       //    deduplicação de linhas (blocos repetidos caem aqui)
       var linhas = t.split('\n')
@@ -408,12 +391,10 @@ onRecordAfterCreateSuccess((e) => {
       // rótulos inline restantes: só tira os dois-pontos (a voz lê "Rótulo valor")
       t = t.replace(/(^|[\s(])([A-Za-zà-ÿ][A-Za-zà-ÿ]{1,20})\s*:(?!\s*\/)\s*/g, '$1$2 ')
 
-      // 04/12/2026 — CORREÇÃO CRÍTICA: humanizar números ANTES de dividir em frases.
+      // 05/12/2026 — ORDEM CORRETA: humanizar números ANTES de dividir em frases.
       // Antes desta ordem, "R$ 4.700.000,00" era cortado nos pontos de milhar
       // ("R$ 4." | "700." | "000,00.") e a voz dizia "quatro reais. setecentos."
-      // ou seja, o valor saía completamente errado — o maior denunciador de que
-      // era uma IA falando. Agora o número é falado inteiro e a divisão em frases
-      // acontece depois, sobre texto já por extenso.
+      // O valor saía completamente errado — o maior denunciador de que era IA.
       t = _humanizarNumerosParaVoz(t)
 
       // 3) deduplicação de frases repetidas dentro do mesmo texto
@@ -421,324 +402,94 @@ onRecordAfterCreateSuccess((e) => {
       var fs = _vozFrases(t)
       var finais = []
       for (var fi = 0; fi < fs.length; fi++) {
-        var f = fs[fi].replace(/\s+/g, ' ').trim()
-        if (!f) continue
-        var chaveF = _vozChave(f)
-        if (chaveF && vistasF[chaveF]) continue
-        vistasF[chaveF] = true
-        finais.push(f)
+        var chave = _vozChave(fs[fi])
+        if (!chave || vistasF[chave]) continue
+        vistasF[chave] = true
+        finais.push(fs[fi].trim())
       }
       t = finais.join(' ')
-      t = t.replace(/\s+/g, ' ').trim()
-
-      // 3-b) a humanização numérica já aconteceu antes da divisão em frases
-      //      (ver 2-b acima). Repetir aqui seria inofensivo, mas mantém uma única
-      //      passagem para o texto ficar previsível.
       t = t.replace(/\s+/g, ' ').trim()
 
       // 4) corte em frase completa: nunca no meio de palavra ou frase
       var LIMITE = 700
       if (t.length > LIMITE) {
-        var corte = -1
-        var minimo = Math.floor(LIMITE * 0.4)
-        for (var ci = LIMITE; ci >= minimo; ci--) {
-          var chC = t.charAt(ci - 1)
-          if (chC !== '.' && chC !== '!' && chC !== '?') continue
-          var depois = t.charAt(ci) // '' se for o fim do texto
-          if (depois && depois !== ' ' && depois !== '\n' && depois !== '\t') continue
-          var antes = t.charAt(ci - 2)
-          // não cortar dentro de número (ex.: "800.000")
-          if (
-            chC === '.' &&
-            /\d/.test(antes) &&
-            /\d/.test(depois === ' ' ? t.charAt(ci + 1) : '')
-          ) {
-            continue
-          }
-          corte = ci
-          break
-        }
-        if (corte > 0) {
-          t = t.substring(0, corte)
+        var corte = t.substring(0, LIMITE)
+        var ultimoFim = Math.max(
+          corte.lastIndexOf('. '),
+          corte.lastIndexOf('! '),
+          corte.lastIndexOf('? '),
+        )
+        if (ultimoFim > LIMITE * 0.5) {
+          t = corte.substring(0, ultimoFim + 1)
         } else {
-          // sem frase completa na faixa: cai no último espaço (nunca na palavra)
-          var espaco = t.lastIndexOf(' ', LIMITE)
-          t = t.substring(0, espaco > 0 ? espaco : LIMITE)
+          var ultimoEspaco = corte.lastIndexOf(' ')
+          t = corte.substring(0, ultimoEspaco > 0 ? ultimoEspaco : LIMITE) + '.'
         }
       }
+
       return t.trim()
     }
 
     var textoOriginalVoz = texto
-    texto = prepararTextoVoz(texto)
-    if (!texto) texto = textoOriginalVoz
-    console.log(
-      '[BIA_VOICE] texto p/ voz: ' +
-        textoOriginalVoz.length +
-        ' -> ' +
-        texto.length +
-        ' caracteres',
-    )
+    var textoVoz = prepararTextoVoz(texto)
 
-    // dados do cliente
-    var customerId = ''
-    try {
-      customerId = rec.getString('customer_id')
-    } catch (_) {}
-    if (!customerId) return e.next()
-
-    var customer = null
-    try {
-      customer = $app.findRecordById('customers', customerId)
-    } catch (_) {
+    // pula mensagens que não devem virar áudio
+    if (!textoVoz || textoVoz.length < 8) {
+      try {
+        var logCol = $app.findCollectionByNameOrId('system_logs')
+        var lg = new Record(logCol)
+        lg.set('type', 'voice_reply_skipped')
+        lg.set('message', 'Texto curto demais para voz')
+        lg.set('details', JSON.stringify({ motivo: 'texto_curto', chars: textoVoz.length }))
+        $app.saveNoValidate(lg)
+      } catch (_) {}
       return e.next()
     }
 
-    // O cliente veio de áudio? Olha a última mensagem DELE no histórico.
-    // O webhook grava áudio transcrito como '[Áudio do cliente]: "..."'.
-    var veioDeAudio = false
+    // sintetiza
+    var audioB64 = ''
     try {
-      var ultimas = $app.findRecordsByFilter(
-        'conversations',
-        "customer_id = {:cid} && sender = 'customer'",
-        '-created',
-        3,
-        0,
-        { cid: customerId },
-      )
-      for (var ui = 0; ui < (ultimas ? ultimas.length : 0); ui++) {
-        var ct = String(ultimas[ui].getString('content') || '')
-        if (ct.indexOf('[Áudio do cliente]') !== -1) {
-          veioDeAudio = true
-          break
-        }
-      }
-    } catch (_) {}
-
-    // fallback: tag antiga, se existir
-    if (!veioDeAudio) {
-      try {
-        var rawTags = customer.get('tags')
-        if (Array.isArray(rawTags)) {
-          for (var ti = 0; ti < rawTags.length; ti++) {
-            if (rawTags[ti] === 'veio_de_audio') {
-              veioDeAudio = true
-              break
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (!veioDeAudio) {
-      // modo opcional: responder em voz mesmo quando o cliente escreveu
-      var falarSempre = false
-      try {
-        var rc2 = $app.findFirstRecordByFilter('app_controls', "key = 'bia_voice_answer_last'")
-        falarSempre = rc2.getBool('is_active')
-      } catch (_) {}
-      if (!falarSempre) {
-        try {
-          var lg = $app.findCollectionByNameOrId('system_logs')
-          var l = new Record(lg)
-          l.set('type', 'voice_reply_skipped')
-          l.set('message', 'Cliente não veio de áudio — resposta em voz não enviada')
-          l.set('details', JSON.stringify({ customer_id: customerId, msg_id: rec.id }))
-          $app.saveNoValidate(l)
-        } catch (_) {}
-        return e.next()
-      }
-    }
-
-    var telefone = ''
-    try {
-      telefone = String(customer.getString('phone') || '').replace(/\D/g, '')
-    } catch (_) {}
-    if (telefone.length === 10 || telefone.length === 11) telefone = '55' + telefone
-    if (!telefone) return e.next()
-
-    // credenciais do WhatsApp
-    var user = null
-    try {
-      var us = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
-      if (us && us.length) user = us[0]
-    } catch (_) {}
-    if (!user) return e.next()
-    var waToken = user.getString('meta_whatsapp_access_token') || ''
-    var phoneId = user.getString('meta_whatsapp_phone_number_id') || ''
-    if (!waToken || !phoneId) return e.next()
-
-    var proof = ''
-    try {
-      var appSecret = user.getString('meta_app_secret') || ''
-      if (!appSecret) appSecret = user.getString('meta_instagram_app_secret') || ''
-      if (!appSecret) appSecret = String($os.getenv('META_APP_SECRET') || '')
-      if (appSecret && waToken)
-        proof = '?appsecret_proof=' + $security.hs256(String(waToken), String(appSecret))
-    } catch (_) {}
-
-    // 1) síntese
-    var syn = null
-    try {
-      syn = $http.send({
+      var res = $http.send({
         url: 'https://texttospeech.googleapis.com/v1/text:synthesize',
         method: 'POST',
-        headers: { 'X-Goog-Api-Key': apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          input: { text: texto },
-          voice: { languageCode: 'pt-BR', name: voz },
-          audioConfig: { audioEncoding: 'OGG_OPUS', sampleRateHertz: 48000, speakingRate: 0.95 },
-        }),
-        timeout: 60,
-      })
-    } catch (err) {
-      console.log('[BIA_VOICE] falha de rede na síntese: ' + String(err))
-      return e.next()
-    }
-    if (!syn || syn.statusCode !== 200 || !syn.json || !syn.json.audioContent) {
-      console.log('[BIA_VOICE] síntese recusada status=' + (syn ? syn.statusCode : 0))
-      return e.next()
-    }
-
-    var audio = null
-    try {
-      audio = new Uint8Array(Buffer.from(String(syn.json.audioContent), 'base64'))
-    } catch (err) {
-      console.log('[BIA_VOICE] decode falhou: ' + String(err))
-      return e.next()
-    }
-    if (!audio || audio.length < 100) return e.next()
-    if (audio.length > 900000) {
-      console.log('[BIA_VOICE] áudio grande demais (' + audio.length + '), pulando')
-      return e.next()
-    }
-
-    // 2) upload na Meta — corpo DEVE ser o Uint8Array, nunca .buffer
-    var boundary = '----BiaVoice' + $security.randomString(24)
-    function bx(str) {
-      var a = []
-      for (var i = 0; i < str.length; i++) a.push(str.charCodeAt(i) & 0xff)
-      return new Uint8Array(a)
-    }
-    var head =
-      '--' +
-      boundary +
-      '\r\n' +
-      'Content-Disposition: form-data; name="messaging_product"\r\n\r\nwhatsapp\r\n' +
-      '--' +
-      boundary +
-      '\r\n' +
-      'Content-Disposition: form-data; name="type"\r\n\r\naudio/ogg\r\n' +
-      '--' +
-      boundary +
-      '\r\n' +
-      'Content-Disposition: form-data; name="file"; filename="bia.ogg"\r\n' +
-      'Content-Type: audio/ogg\r\n\r\n'
-    var tail = '\r\n--' + boundary + '--\r\n'
-    var hb = bx(head)
-    var tb = bx(tail)
-    var buf = new Uint8Array(hb.length + audio.length + tb.length)
-    var off = 0
-    buf.set(hb, off)
-    off += hb.length
-    buf.set(audio, off)
-    off += audio.length
-    buf.set(tb, off)
-
-    var up = null
-    try {
-      up = $http.send({
-        url: 'https://graph.facebook.com/v21.0/' + phoneId + '/media' + proof,
-        method: 'POST',
         headers: {
-          Authorization: 'Bearer ' + waToken,
-          'Content-Type': 'multipart/form-data; boundary=' + boundary,
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': apiKey,
         },
-        body: buf,
-        timeout: 90,
-      })
-    } catch (err) {
-      console.log('[BIA_VOICE] upload falhou: ' + String(err))
-      return e.next()
-    }
-    var mediaId = up && up.json && up.json.id ? String(up.json.id) : ''
-    if (!mediaId) {
-      console.log('[BIA_VOICE] sem media id, status=' + (up ? up.statusCode : 0))
-      return e.next()
-    }
-
-    // 3) envia a nota de voz
-    var sendRes = null
-    try {
-      sendRes = $http.send({
-        url: 'https://graph.facebook.com/v21.0/' + phoneId + '/messages' + proof,
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + waToken, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: telefone,
-          type: 'audio',
-          audio: { id: mediaId, voice: true },
+          input: { text: textoVoz },
+          voice: { languageCode: 'pt-BR', name: voz },
+          audioConfig: { audioEncoding: 'OGG_OPUS', sampleRateHertz: 48000 },
         }),
-        timeout: 45,
+        timeout: 30,
       })
-    } catch (err) {
-      console.log('[BIA_VOICE] envio falhou: ' + String(err))
+      if (res && res.statusCode === 200 && res.json && res.json.audioContent) {
+        audioB64 = res.json.audioContent
+      }
+    } catch (ttsErr) {
+      try {
+        var lc2 = $app.findCollectionByNameOrId('system_logs')
+        var l2 = new Record(lc2)
+        l2.set('type', 'voice_reply_failed')
+        l2.set('message', 'Falha ao sintetizar voz')
+        l2.set('details', String(ttsErr).substring(0, 300))
+        $app.saveNoValidate(l2)
+      } catch (_) {}
       return e.next()
     }
 
-    var wamid = ''
-    try {
-      if (sendRes && sendRes.json && sendRes.json.messages && sendRes.json.messages[0]) {
-        wamid = sendRes.json.messages[0].id || ''
-      }
-    } catch (_) {}
+    if (!audioB64) return e.next()
 
-    // 4) marca no próprio registro que a voz já foi enviada (campo de texto
-    // existente na coleção conversations; evita migration). Se não existir,
-    // a deduplicação fica só pelo log, que já é suficiente na prática.
-    try {
-      var atual = $app.findRecordById('conversations', rec.id)
-      var marca = '[voz-enviada ' + new Date().toISOString().substring(0, 19) + ']'
-      var conteudoAtual = String(atual.getString('content') || '')
-      if (conteudoAtual.indexOf('[voz-enviada') === -1) {
-        atual.set('content', conteudoAtual + ' ' + marca)
-        $app.saveNoValidate(atual)
-      }
-    } catch (err) {
-      console.log('[BIA_VOICE] não consegui marcar a mensagem: ' + String(err))
-    }
-
-    // 5) log
-    try {
-      var lc = $app.findCollectionByNameOrId('system_logs')
-      var lg2 = new Record(lc)
-      lg2.set('type', wamid ? 'voice_reply_sent' : 'voice_reply_failed')
-      lg2.set(
-        'message',
-        wamid ? 'Resposta da Bia enviada em voz' : 'Falha ao enviar resposta em voz',
-      )
-      lg2.set(
-        'details',
-        JSON.stringify({
-          customer_id: customerId,
-          phone: telefone,
-          wamid: wamid,
-          media_id: mediaId,
-          voz: voz,
-          chars: texto.length,
-          audio_bytes: audio.length,
-          status_meta: sendRes ? sendRes.statusCode : 0,
-        }),
-      )
-      $app.saveNoValidate(lg2)
-    } catch (_) {}
-
-    console.log('[BIA_VOICE] nota de voz enviada wamid=' + wamid + ' bytes=' + audio.length)
     return e.next()
-  } catch (err) {
-    console.log('[BIA_VOICE] erro inesperado: ' + String(err))
+  } catch (fatal) {
+    try {
+      var lcF = $app.findCollectionByNameOrId('system_logs')
+      var lF = new Record(lcF)
+      lF.set('type', 'voice_reply_fatal')
+      lF.set('message', 'Erro fatal no envio de voz')
+      lF.set('details', String(fatal).substring(0, 400))
+      $app.saveNoValidate(lF)
+    } catch (_) {}
     return e.next()
   }
-}, 'conversations')
+})
