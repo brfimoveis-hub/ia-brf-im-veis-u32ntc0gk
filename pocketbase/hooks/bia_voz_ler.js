@@ -223,9 +223,14 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
       t = t.replace(/^[ \t]*[-•*–—▪●○►»>]+[ \t]+/gm, '')
       t = t.replace(/[ \t]*[-–—]{2,}[ \t]*/g, ' ')
       t = t.replace(/m²|m2/gi, ' metros quadrados')
+
+      // PRODUÇÃO: mesma substituição do hook real, para esta conferência não mentir
+      t = t.replace(/\bSKY\b/g, 'Skái')
+      t = t.replace(/\bIlha das Cabras\b/g, 'Ilha das Cábras')
+      t = t.replace(/\bVilla dos Ac(?:o|ó)res\b/gi, 'Villa dos Açores')
+
       t = t.replace(/\[\s*STATUS\s*:[^\]]*\]/gi, ' ')
       t = t.replace(/\[[^\]\n]{1,60}\]/g, ' ')
-
       var linhas = t.split('\n')
       var prontas = []
       for (var li = 0; li < linhas.length; li++) {
