@@ -35,14 +35,7 @@ routerAdd('GET', '/backend/v1/bia/teste/lancamento', (e) => {
     var L = ls[0]
 
     var units = []
-    // ARMADILHA DO POD: get('units') devolve os BYTES do JSON (lista de inteiros),
-    // nao a lista de unidades. Caminho certo: getString + JSON.parse.
-    try {
-      var asStrU = L.getString('units')
-      if (asStrU && asStrU.trim().charAt(0) === '[') units = JSON.parse(asStrU)
-    } catch (_) {
-      units = []
-    }
+    // getString em campo de bytes estoura (RangeError). Usar so o fallback de bytes.
     if (!Array.isArray(units) || !units.length || typeof units[0] !== 'object') {
       try {
         var rawU = L.get('units')

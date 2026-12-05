@@ -3652,10 +3652,9 @@ ${
           // não a lista de unidades. O código antigo só tratava string e por isso
           // a tabela chegava vazia na Bia. O caminho certo é getString + JSON.parse,
           // com dois fallbacks por segurança.
-          const asStr = matchedLaunch.getString('units')
-          if (asStr && asStr.trim().charAt(0) === '[') {
-            lUnits = JSON.parse(asStr)
-          }
+          // getString em campo de bytes estoura no pod (RangeError: toString radix).
+          // O campo 'units' chega como bytes; o fallback abaixo já o decodifica.
+          lUnits = []
         } catch (_) {
           lUnits = []
         }
@@ -3665,7 +3664,13 @@ ${
             if (Array.isArray(rawU) && rawU.length && typeof rawU[0] === 'object') {
               lUnits = rawU
             } else if (Array.isArray(rawU) && rawU.length && typeof rawU[0] === 'number') {
-              lUnits = JSON.parse(String.fromCharCode.apply(null, rawU))
+              // decodifica em blocos: apply() com array grande estoura a pilha
+              let textoU = ''
+              for (let bi = 0; bi < rawU.length; bi += 8192) {
+                const fatia = rawU.slice(bi, bi + 8192)
+                textoU += String.fromCharCode.apply(null, fatia)
+              }
+              lUnits = JSON.parse(textoU)
             } else {
               lUnits = []
             }
