@@ -3674,18 +3674,26 @@ ${
             if (!m) return 0
             return parseFloat(m[1].replace(/\./g, '').replace(',', '.')) || 0
           }
-          const _reservada = (u) =>
-            /reserv/i.test(String(u.situacao || '')) || u.available === false
-
+          // Campos equivalentes nos dois formatos de ficha (SKY e Vistage)
+          const _tip = (u) =>
+            u.tip || u.tipologia || u.typology || u.tipo || 'sem tipologia informada'
+          const _custo = (u) => u.custo || u.price || u.valor || u.custoTotal || ''
+          const _cota = (u) => u.cota || u.unit || u.unidade || ''
+          const _vagas = (u) => u.vagas || u.vaga || u.garagens || ''
+          const _reservada = (u) => {
+            if (u.available === false) return true
+            const s = String(u.situacao || u.status || '').toLowerCase()
+            return /reserv|vendid|indispon/.test(s)
+          }
           const grupos = {}
           const linhasUnidade = []
           for (let ui = 0; ui < lUnits.length; ui++) {
             const u = lUnits[ui] || {}
-            const tip = u.tip || u.tipologia || u.typology || u.tipo || 'sem tipologia'
+            const tip = _tip(u)
             const area = u.area || ''
-            const custo = u.custo || u.price || u.valor || ''
-            const vagas = u.vagas || u.vaga || ''
-            const cota = u.cota || u.unidade || ''
+            const custo = _custo(u)
+            const vagas = _vagas(u)
+            const cota = _cota(u)
             const sit = _reservada(u) ? 'RESERVADA' : 'disponível'
             const chave = String(tip) + '|' + String(area)
             if (!grupos[chave]) {
