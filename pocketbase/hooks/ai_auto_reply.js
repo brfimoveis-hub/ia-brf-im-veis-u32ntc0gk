@@ -782,8 +782,48 @@ onRecordAfterCreateSuccess(function (e) {
             50,
             0,
           )
-          const referralSearchText =
-            `${effectiveOrigin} ${customerSource} ${customerNotes} ${conversationChannel || ''}`.toLowerCase()
+          // 05/12/2026 — CORREÇÃO DA CAUSA RAIZ DO "ELA PERDE O FIO":
+          // Antes esta busca olhava apenas origem/canal/notas do cadastro, NUNCA
+          // a conversa. Consequência medida na conversa real do SKY (05/12):
+          // o cliente começou falando do SKY e depois passou a perguntar
+          // "posso unificar duas unidades?" sem repetir o nome — a ficha do
+          // lançamento deixou de entrar no contexto e ela virou atendimento
+          // genérico, misturou com Vistage e ficou sem resposta.
+          // Agora a busca inclui o HISTÓRICO da conversa (até 40 mensagens) e a
+          // mensagem atual. Uma vez que o cliente citou o empreendimento, ele
+          // permanece em foco pelo resto do atendimento.
+          let histLaunchText = ''
+          try {
+            const histRecs = $app.findRecordsByFilter(
+              'conversations',
+              `customer_id = '${customerId}'`,
+              '-created',
+              40,
+              0,
+            )
+            const pedacos = []
+            const vistosMsg = {}
+            for (let hi = 0; hi < (histRecs ? histRecs.length : 0); hi++) {
+              const recH = histRecs[hi]
+              const txtH = String(recH.getString('content') || '').trim()
+              if (!txtH) continue
+              // Só o que o CLIENTE disse indica o empreendimento do interesse.
+              // A fala da própria Bia não pode, porque ela cita outros imóveis
+              // (foi assim que o Vistage entrou na conversa do SKY em 05/12).
+              const quemH = String(recH.getString('sender') || '')
+              if (quemH !== 'customer') continue
+              if (vistosMsg[txtH]) continue
+              vistosMsg[txtH] = true
+              pedacos.push(txtH)
+            }
+            histLaunchText = pedacos.join(' ')
+          } catch (_) {
+            histLaunchText = ''
+          }
+
+          const textoAtualLead =
+            `${effectiveOrigin} ${customerSource} ${customerNotes} ${incomingCustMsgText || ''}`.toLowerCase()
+          const textoHistoricoLead = `${histLaunchText} ${conversationChannel || ''}`.toLowerCase()
 
           for (const lItem of publishedLaunches) {
             const lName = (lItem.getString('name') || '').toLowerCase()
@@ -806,11 +846,21 @@ onRecordAfterCreateSuccess(function (e) {
               }
             }
 
-            const hasMatch = matchTerms.some((term) => {
-              if (!term || typeof term !== 'string') return false
-              const t = term.trim().toLowerCase()
-              return t.length > 2 && referralSearchText.includes(t)
-            })
+            // 05/12/2026 — DUAS BUSCAS, e a da mensagem atual vence:
+            //   1) a mensagem que o cliente acaba de mandar (o que ele quer AGORA);
+            //   2) só se ela não apontar nada, o que ele já disse antes na conversa.
+            // Assim o cliente pode trocar de empreendimento no meio do papo sem
+            // ficar preso ao primeiro, e ao mesmo tempo "posso unificar duas
+            // unidades?" continua sendo sobre o SKY — o caso que quebrou em 05/12.
+            const acerta = (onde) =>
+              matchTerms.some((term) => {
+                if (!term || typeof term !== 'string') return false
+                const t = term.trim().toLowerCase()
+                return t.length > 2 && onde.includes(t)
+              })
+            const achouAgora = acerta(textoAtualLead)
+            const achouAntes = acerta(textoHistoricoLead)
+            const hasMatch = achouAgora || (achouAntes && !achouAgora)
 
             if (hasMatch) {
               matchedLaunch = lItem
