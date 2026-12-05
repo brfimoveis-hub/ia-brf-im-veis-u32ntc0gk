@@ -53,13 +53,9 @@ routerAdd('GET', '/backend/v1/bia/ficha/tabela', (e) => {
           if (typeof raw2 === 'string') {
             txt = raw2
           } else if (typeof raw2.length === 'number') {
-            for (var bi = 0; bi < raw2.length; bi += 4096) {
-              var fatia = []
-              var ate = bi + 4096
-              if (ate > raw2.length) ate = raw2.length
-              for (var ci = bi; ci < ate; ci++) fatia.push(raw2[ci])
-              txt += String.fromCharCode.apply(null, fatia)
-            }
+            // Buffer decodifica UTF-8 corretamente (Latin-1 quebrava os acentos:
+            // "suítes" virava "suÃ­tes")
+            txt = Buffer.from(raw2).toString('utf8')
           }
           if (txt && txt.charAt(0) === '[') {
             units = JSON.parse(txt)
