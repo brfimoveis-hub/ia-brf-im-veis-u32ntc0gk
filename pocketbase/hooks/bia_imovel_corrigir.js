@@ -40,8 +40,29 @@ routerAdd('GET', '/backend/v1/bia/imovel/corrigir', (e) => {
         atual = String(p.get(f))
       } catch (_) {}
       antes[f] = atual
-      if (f === 'price') p.set(f, parseFloat(String(novo)))
-      else if (f === 'suites' || f === 'bedrooms' || f === 'parking_spaces')
+      if (f === 'price') {
+        var novoNum = parseFloat(String(novo))
+        p.set(f, novoNum)
+        // 05/12/2026 — O campo price_formatted é o que a Bia LÊ e ele não é
+        // recalculado sozinho. No Villa ficou "R$ 310.000,00" com price 349000,
+        // e ela anunciava o preço velho. Agora os dois andam juntos.
+        var inteiro = Math.floor(novoNum)
+        var sInt = String(inteiro)
+        var comPonto = ''
+        for (var ci2 = 0; ci2 < sInt.length; ci2++) {
+          var falta2 = sInt.length - ci2
+          comPonto += sInt.charAt(ci2)
+          if (falta2 > 1 && falta2 % 3 === 1) comPonto += '.'
+        }
+        var cents2 = Math.round((novoNum - inteiro) * 100)
+        p.set(
+          'price_formatted',
+          'R$ ' + comPonto + ',' + (cents2 < 10 ? '0' + cents2 : String(cents2)),
+        )
+        try {
+          depois['price_formatted'] = String(p.get('price_formatted'))
+        } catch (_) {}
+      } else if (f === 'suites' || f === 'bedrooms' || f === 'parking_spaces')
         p.set(f, parseInt(String(novo), 10))
       else p.set(f, String(novo))
       try {
