@@ -3645,10 +3645,30 @@ ${
           lWebsiteUrl ||
           (lSlug ? `https://crm.brfimoveis.com.br/l/${lSlug}` : 'https://www.brfimoveis.com.br')
 
-        let lUnits = matchedLaunch.get('units') || []
-        if (typeof lUnits === 'string') {
+        let lUnits = []
+        try {
+          // 05/12/2026 — ARMADILHA DO POD: dentro do hook, `get('units')` devolve
+          // os BYTES do JSON (lista de inteiros, .length = nº de bytes = 10081),
+          // não a lista de unidades. O código antigo só tratava string e por isso
+          // a tabela chegava vazia na Bia. O caminho certo é getString + JSON.parse,
+          // com dois fallbacks por segurança.
+          const asStr = matchedLaunch.getString('units')
+          if (asStr && asStr.trim().charAt(0) === '[') {
+            lUnits = JSON.parse(asStr)
+          }
+        } catch (_) {
+          lUnits = []
+        }
+        if (!Array.isArray(lUnits) || !lUnits.length || typeof lUnits[0] !== 'object') {
           try {
-            lUnits = JSON.parse(lUnits)
+            const rawU = matchedLaunch.get('units')
+            if (Array.isArray(rawU) && rawU.length && typeof rawU[0] === 'object') {
+              lUnits = rawU
+            } else if (Array.isArray(rawU) && rawU.length && typeof rawU[0] === 'number') {
+              lUnits = JSON.parse(String.fromCharCode.apply(null, rawU))
+            } else {
+              lUnits = []
+            }
           } catch (_) {
             lUnits = []
           }

@@ -34,10 +34,22 @@ routerAdd('GET', '/backend/v1/bia/teste/lancamento', (e) => {
     if (!ls || !ls.length) return e.json(200, { ok: false, erro: 'ficha nao encontrada' })
     var L = ls[0]
 
-    var units = L.get('units')
-    if (typeof units === 'string') {
+    var units = []
+    // ARMADILHA DO POD: get('units') devolve os BYTES do JSON (lista de inteiros),
+    // nao a lista de unidades. Caminho certo: getString + JSON.parse.
+    try {
+      var asStrU = L.getString('units')
+      if (asStrU && asStrU.trim().charAt(0) === '[') units = JSON.parse(asStrU)
+    } catch (_) {
+      units = []
+    }
+    if (!Array.isArray(units) || !units.length || typeof units[0] !== 'object') {
       try {
-        units = JSON.parse(units)
+        var rawU = L.get('units')
+        if (Array.isArray(rawU) && rawU.length && typeof rawU[0] === 'object') units = rawU
+        else if (Array.isArray(rawU) && rawU.length && typeof rawU[0] === 'number')
+          units = JSON.parse(String.fromCharCode.apply(null, rawU))
+        else units = []
       } catch (_) {
         units = []
       }
