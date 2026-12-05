@@ -2634,11 +2634,38 @@ ${
           const apelidoDoLancamento = String(matchedLaunch.getString('name') || '')
             .toLowerCase()
             .trim()
-          const clienteCitou =
-            (nomeDoLancamento.length > 2 &&
-              incomingCustMsgText.toLowerCase().includes(nomeDoLancamento)) ||
-            (apelidoDoLancamento.length > 2 &&
-              incomingCustMsgText.toLowerCase().includes(apelidoDoLancamento))
+          // A comparação tem de usar as PALAVRAS-CHAVE: o enterprise_name é
+          // "SKY - Agronômica, Florianópolis" e nunca aparece inteiro na fala do
+          // cliente ("estou falando do SKY"). keywords tem "sky".
+          const _termosCliente = [nomeDoLancamento, apelidoDoLancamento]
+          try {
+            let _kws = matchedLaunch.get('keywords')
+            if (typeof _kws === 'string') {
+              try {
+                _kws = JSON.parse(_kws)
+              } catch (_) {
+                _kws = [_kws]
+              }
+            }
+            if (Array.isArray(_kws)) {
+              for (let _ki = 0; _ki < _kws.length; _ki++) {
+                _termosCliente.push(
+                  String(_kws[_ki] || '')
+                    .toLowerCase()
+                    .trim(),
+                )
+              }
+            }
+          } catch (_) {}
+          const _msgBaixa = incomingCustMsgText.toLowerCase()
+          let clienteCitou = false
+          for (let _ti = 0; _ti < _termosCliente.length; _ti++) {
+            const _termo = _termosCliente[_ti]
+            if (_termo && _termo.length > 2 && _msgBaixa.indexOf(_termo) !== -1) {
+              clienteCitou = true
+              break
+            }
+          }
           if (clienteCitou) {
             targetSpecificProp = null
             matchedProps = []
