@@ -1,5 +1,5 @@
 // AUDITORIA 24h — quem escreveu, quem foi respondido, quem ficou sem resposta.
-// GET /backend/v1/bia/auditoria24?k=brf-analista-2026&horas=24
+// GET /backend/v1/bia/auditoria24?k=brf-analista-2026&horas=24&detalhes=tipo1,tipo2
 // Read-only. Existe porque o painel so da totais e o logs_24h estoura timeout.
 routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
   if (String(e.request.url.query().get('k') || '') !== 'brf-analista-2026') {
@@ -8,6 +8,12 @@ routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
   var horas = parseInt(e.request.url.query().get('horas') || '24', 10)
   if (isNaN(horas) || horas < 1) horas = 24
   if (horas > 168) horas = 168
+  var tiposPedidos = String(e.request.url.query().get('detalhes') || '')
+    .split(',')
+    .filter(function (x) {
+      return x.length > 2
+    })
+  var comDialogo = String(e.request.url.query().get('dialogos') || '1') === '1'
 
   var agoraMs = new Date().getTime()
   var inicioMs = agoraMs - horas * 3600 * 1000
@@ -19,7 +25,9 @@ routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
     resumo: {},
     sem_resposta: [],
     atendidas: [],
+    dialogos: [],
     logs: {},
+    detalhes: {},
     estagios: {},
     erros: [],
   }
@@ -51,6 +59,7 @@ routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
         primeira: q,
         ultima: q,
         ultimo_sender: '',
+        msgs: [],
       }
       ordem.push(cid)
     }
@@ -63,6 +72,8 @@ routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
       r.ultima = q
       r.ultimo_sender = snd
     }
+    if (r.msgs.length < 20)
+      r.msgs.push({ s: snd, q: q, t: String(c.getString('content') || '').substring(0, 400) })
   }
 
   var respondidas = 0
@@ -81,14 +92,13 @@ routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
     } catch (_) {}
     rr.nome = nome
     rr.estagio = est
-    rr.next_follow_up_at = nf
     var esperouMs = 0
     try {
       esperouMs = agoraMs - new Date(rr.ultima.replace(' ', 'T')).getTime()
     } catch (_) {
       esperouMs = 0
     }
-    rr.ultima_ha_min = Math.round(esperouMs / 60000)
+    rr.ha_min = Math.round(esperouMs / 60000)
     var item = {
       cliente: nome || cid2,
       id: cid2,
@@ -97,7 +107,8 @@ routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
       bia: rr.bia,
       ultima: rr.ultima,
       ultimo_sender: rr.ultimo_sender,
-      ha_min: rr.ultima_ha_min,
+      ha_min: rr.ha_min,
+      next_follow_up_at: nf,
     }
     if (rr.cli > 0 && rr.bia + rr.agente === 0) {
       semResp++
@@ -108,37 +119,51 @@ routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
     } else if (rr.bia + rr.agente > 0) {
       if (out.atendidas.length < 30) out.atendidas.push(item)
     }
+    if (comDialogo && rr.cli > 0 && out.dialogos.length < 25) {
+      var dlg = rr.msgs.slice().sort(function (a, b) {
+        return a.q.localeCompare(b.q)
+      })
+      var lin = []
+      for (var z2 = 0; z2 < dlg.length; z2++) {
+        lin.push((dlg[z2].s === 'ai' ? 'BIA: ' : 'CLI: ') + dlg[z2].t)
+      }
+      out.dialogos.push({
+        cliente: nome || cid2,
+        id: cid2,
+        estagio: est,
+        cli: rr.cli,
+        bia: rr.bia,
+        ultima: rr.ultima,
+        linhas: lin,
+      })
+    }
   }
 
   out.sem_resposta.sort(function (a, b) {
     return b.ha_min - a.ha_min
   })
 
+  var nEscreveram = 0
+  var nPendentes = 0
+  var nCliMsgs = 0
+  var nBiaMsgs = 0
+  for (var k = 0; k < ordem.length; k++) {
+    var o = porCli[ordem[k]]
+    if (o.cli > 0) nEscreveram++
+    if (o.ultimo_sender === 'customer') nPendentes++
+    nCliMsgs += o.cli
+    nBiaMsgs += o.bia
+  }
+
   out.resumo = {
     clientes_com_conversa: ordem.length,
-    clientes_escreveram: (function () {
-      var n = 0
-      for (var k = 0; k < ordem.length; k++) if (porCli[ordem[k]].cli > 0) n++
-      return n
-    })(),
+    clientes_escreveram: nEscreveram,
     clientes_respondidos: respondidas,
     clientes_sem_resposta: semResp,
+    pendentes_ultimo_cliente: nPendentes,
     mensagens_total: convs.length,
-    mensagens_cliente: convs.filter(function (x) {
-      return String(x.getString('sender')) === 'customer'
-    }).length,
-    mensagens_bia: convs.filter(function (x) {
-      return String(x.getString('sender')) === 'ai'
-    }).length,
-    // pendente = ultima mensagem da conversa e do cliente (independente de ja ter sido respondido antes)
-    pendentes_ultimo_cliente: (function () {
-      var n = 0
-      for (var z = 0; z < ordem.length; z++) {
-        var o = porCli[ordem[z]]
-        if (o.ultimo_sender === 'customer') n++
-      }
-      return n
-    })(),
+    mensagens_cliente: nCliMsgs,
+    mensagens_bia: nBiaMsgs,
   }
 
   // ---------- 2) logs da janela por tipo ----------
@@ -155,6 +180,32 @@ routerAdd('GET', '/backend/v1/bia/auditoria24', (e) => {
     out.logs_total = lg.length
   } catch (ex2) {
     out.erros.push('system_logs: ' + String(ex2).substring(0, 150))
+  }
+
+  // ---------- 2.b) detalhe dos tipos pedidos ----------
+  for (var tp = 0; tp < tiposPedidos.length && tp < 8; tp++) {
+    var alvo = tiposPedidos[tp]
+    var achados = []
+    try {
+      var rr2 = $app.findRecordsByFilter(
+        'system_logs',
+        'type = {:t} && created >= {:d}',
+        '-created',
+        12,
+        0,
+        { t: alvo, d: inicio },
+      )
+      for (var x = 0; x < rr2.length; x++) {
+        achados.push({
+          quando: String(rr2[x].getString('created') || '').substring(0, 19),
+          msg: String(rr2[x].getString('message') || '').substring(0, 200),
+          det: String(rr2[x].getString('details') || '').substring(0, 400),
+        })
+      }
+    } catch (ex4) {
+      achados.push({ erro: String(ex4).substring(0, 120) })
+    }
+    out.detalhes[alvo] = achados
   }
 
   // ---------- 3) estagios de TODOS os clientes ----------
