@@ -2627,7 +2627,21 @@ ${
         // Causa: matchedLaunch (o SKY, casado pelo histórico) era zerado logo abaixo
         // porque targetSpecificProp existia. Agora, se o cliente nomeou um
         // lançamento pelo nome, ele é o foco e o imóvel achado por texto NÃO manda.
-        if (matchedLaunch && !targetIsThirdParty && !isOwnerCaptureLead) {
+        // 06/12/2026 — TDZ: isOwnerCaptureLead/targetIsThirdParty são declarados
+        // com const lá embaixo (~3690), DEPOIS deste ponto. Usá-los aqui disparava
+        // "ReferenceError: Cannot access a variable before initialization" em TODA
+        // resposta -> properties_lookup_error e o laço de imóveis abortava antes
+        // de preencher o catálogo (a Bia respondia sem estoque). Cálculo local.
+        const _ownerIntentRx =
+          /quero vender|tenho um (?:imóvel|apartamento|apto|casa|terreno|imovel)|tenho uma (?:casa|cobertura|sala)|por quanto vendo|colocar (?:à|a) venda|colocar para vender|quero alugar meu|quero anunciar|anunciar meu|administrar meu|captar|avaliação do meu|quanto vale meu/i
+        const _isOwnerCaptureLocal = _ownerIntentRx.test(
+          `${customerMessage} ${customerNotes}`.toLowerCase(),
+        )
+        const _targetIsThirdPartyLocal = !!(
+          targetSpecificProp &&
+          !/^LM/i.test((targetSpecificProp.getString('code') || '').replace(/[-_\s]+/g, ''))
+        )
+        if (matchedLaunch && !_targetIsThirdPartyLocal && !_isOwnerCaptureLocal) {
           const nomeDoLancamento = String(matchedLaunch.getString('enterprise_name') || '')
             .toLowerCase()
             .trim()
