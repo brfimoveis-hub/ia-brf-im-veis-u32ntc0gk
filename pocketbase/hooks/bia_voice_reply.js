@@ -360,7 +360,11 @@ onRecordAfterCreateSuccess((e) => {
           var pq = /quarto/i.test(m[1]) ? 'quarto' : 'dormitório'
           conv = 'Tem ' + qv + _vozPlural(qv, pq)
         } else if ((m = ln.match(/^(?:metragem|[aá]rea)\s*:\s*(.+)$/i))) {
-          var mv = m[2].trim()
+          // 06/12/2026: era m[2], mas este regex tem UM grupo só (o (?:...) é
+          // não-captura). dava "Cannot read property 'trim' of undefined" em
+          // TODA resposta que citava metragem -> voice_reply_fatal e o cliente
+          // que mandou áudio ficava sem a nota de voz.
+          var mv = m[1].trim()
           conv = /metro/i.test(mv) ? 'Tem ' + mv : 'Tem ' + mv + ' de área'
         } else if ((m = ln.match(/^(?:pre[çc]o|valor)\s*:\s*(.+)$/i))) {
           conv = 'O valor é ' + m[1].trim()

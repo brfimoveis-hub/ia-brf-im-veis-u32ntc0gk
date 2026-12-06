@@ -3273,11 +3273,19 @@ ${
           // (customers.maestro_interest) entra no texto de relevância — se citar
           // um empreendimento do catálogo, o documento dele recebe prioridade
           // (25k chars) no mesmo padrão de relevância já existente.
-          const maestroInterestText =
-            typeof maestroInterest === 'string' &&
-            !/^(n[ãa]o detectado|nao detectado)$/i.test(maestroInterest)
-              ? maestroInterest
-              : ''
+          // 06/12/2026: maestroInterest é declarado com `let` MAIS ABAIXO (perto da
+          // linha 3634). Usá-lo aqui disparava
+          // "ReferenceError: Cannot access a variable before initialization"
+          // em TODA resposta -> ai_knowledge_files_error e o bloco de documentos
+          // do empreendimento NUNCA entrava no prompt. Leitura direta do campo.
+          const maestroInterestText = (() => {
+            try {
+              const v = String(customer.getString('maestro_interest') || '').trim()
+              return /^(n[ãa]o detectado|nao detectado)$/i.test(v) ? '' : v
+            } catch (_) {
+              return ''
+            }
+          })()
           const leadTextForRelevance =
             `${customerMessage} ${customerSource} ${customerNotes} ${effectiveOrigin} ${maestroInterestText}`.toLowerCase()
 
