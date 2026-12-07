@@ -63,17 +63,57 @@ routerAdd('GET', '/backend/v1/bia/lead_template_fix', (e) => {
     }
 
     // Descobre o tipo sem depender de helpers que a JSVM pode não ter.
+    // ARMADILHA MEDIDA EM 07/12/2026: o campo `json` do PocketBase chega aqui
+    // como BYTES — um array de inteiros como [123,34,110,...] que decodifica
+    // para '{"name":"","neighborhood":""...}'. Tratar esse array como lista
+    // de configuração é o erro que produzia "Can't set property on Go slice".
     var tipo = 'desconhecido'
     var texto = ''
     try {
       texto = JSON.stringify(cru === null || cru === undefined ? null : cru) || ''
       if (texto === 'null') tipo = 'nulo'
       else if (texto === '[]') tipo = 'lista_vazia'
-      else if (texto.charAt(0) === '[') tipo = 'lista_com_itens'
-      else if (texto.charAt(0) === '{') tipo = 'objeto'
+      else if (texto.charAt(0) === '[') {
+        // array de inteiros 0-255 => bytes de JSON
+        tipo = 'bytes_json'
+      } else if (texto.charAt(0) === '{') tipo = 'objeto'
       else tipo = 'outro'
     } catch (errT) {
       tipo = 'nao_serializavel'
+    }
+
+    // Decodifica bytes -> string JSON -> objeto, quando for o caso.
+    if (tipo === 'bytes_json') {
+      try {
+        var arr = JSON.parse(texto)
+        var okBytes = true
+        for (var bi = 0; bi < arr.length; bi++) {
+          var nv = arr[bi]
+          if (typeof nv !== 'number' || nv < 0 || nv > 255) {
+            okBytes = false
+            break
+          }
+        }
+        if (okBytes) {
+          var decodificado = ''
+          for (var bj = 0; bj < arr.length; bj++) {
+            decodificado = decodificado + String.fromCharCode(arr[bj])
+          }
+          // utf-8: usa o decodificador da plataforma quando existir
+          try {
+            decodificado = decodeURIComponent(escape(decodificado))
+          } catch (_) {}
+          texto = decodificado
+          tipo =
+            texto.charAt(0) === '{'
+              ? 'bytes_objeto'
+              : texto.charAt(0) === '['
+                ? 'bytes_lista'
+                : 'bytes_outro'
+        }
+      } catch (errB) {
+        tipo = 'bytes_ilegiveis'
+      }
     }
     step(
       'tipo do project_data',
@@ -91,14 +131,21 @@ routerAdd('GET', '/backend/v1/bia/lead_template_fix', (e) => {
     // ------------------------------------------- reconstruir como OBJETO
     var pd = {}
     var preservado = ''
-    if (tipo === 'objeto') {
+    if (tipo === 'objeto' || tipo === 'bytes_objeto') {
       try {
         pd = JSON.parse(texto)
-        if (!pd || typeof pd !== 'object') pd = {}
+        if (!pd || typeof pd !== 'object' || pd instanceof Array) pd = {}
       } catch (_) {
         pd = {}
       }
-      step('reconstruir', 'ok', 'Já era objeto; chaves atuais preservadas.')
+      step(
+        'reconstruir',
+        'ok',
+        tipo === 'bytes_objeto'
+          ? 'Conteúdo estava em BYTES; decodificado para objeto. Chaves: ' +
+              Object.keys(pd).join(', ')
+          : 'Já era objeto; chaves atuais preservadas.',
+      )
     } else if (tipo === 'lista_com_itens' || tipo === 'lista_vazia') {
       // Preserva o que havia, para não perder configuração do projeto.
       try {
@@ -113,8 +160,18 @@ routerAdd('GET', '/backend/v1/bia/lead_template_fix', (e) => {
         preservado = 'lista ilegível — convertida em objeto vazio'
       }
       step('reconstruir', 'ok', 'Lista convertida em objeto. ' + preservado)
+    } else if (tipo === 'bytes_lista') {
+      // JSON que é uma lista de verdade (raro aqui) — preserva em _legado.
+      try {
+        var lb = JSON.parse(texto)
+        if (lb && lb.length > 0) {
+          pd._legado = lb
+          preservado = 'lista com ' + String(lb.length) + ' item(ns) guardada em _legado'
+        }
+      } catch (_) {}
+      step('reconstruir', 'ok', 'Bytes eram uma lista; ' + preservado)
     } else {
-      step('reconstruir', 'warn', 'Tipo inesperado; começando de objeto vazio.')
+      step('reconstruir', 'warn', 'Tipo inesperado (' + tipo + '); começando de objeto vazio.')
     }
 
     // Já tem o valor certo?
@@ -148,6 +205,27 @@ routerAdd('GET', '/backend/v1/bia/lead_template_fix', (e) => {
       var u2 = $app.findRecordById('users', user.id)
       var pd2 = u2.get('project_data')
       var t2 = JSON.stringify(pd2 === null || pd2 === undefined ? null : pd2) || ''
+      // pode voltar como bytes de novo; normaliza antes de conferir
+      if (t2.charAt(0) === '[') {
+        try {
+          var a2 = JSON.parse(t2)
+          var allNum = a2.length > 0
+          var s2 = ''
+          for (var z = 0; z < a2.length; z++) {
+            if (typeof a2[z] !== 'number') {
+              allNum = false
+              break
+            }
+            s2 = s2 + String.fromCharCode(a2[z])
+          }
+          if (allNum) {
+            try {
+              s2 = decodeURIComponent(escape(s2))
+            } catch (_) {}
+            t2 = s2
+          }
+        } catch (_) {}
+      }
       confirmaTipo = t2.charAt(0) === '{' ? 'objeto' : t2.charAt(0) === '[' ? 'lista' : 'outro'
       var o2 = JSON.parse(t2)
       conferido = String((o2 && o2.lead_template) || '')
