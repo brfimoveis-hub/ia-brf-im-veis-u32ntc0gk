@@ -7,8 +7,13 @@
 //    a mensagem consultiva da Bia ("Me diz: você procura mais para investir ou para morar?").
 // 4. CANCELAMENTO: se o cliente responder QUALQUER mensagem antes dos 10 minutos, a
 //    continuidade agendada é cancelada para não duplicar.
-// 5. REGRA 8h-18h (Mauro 23/10): envio apenas na janela comercial de Brasília; fora da
-//    janela, agenda para as 08h do próximo dia útil.
+// 5. REGRA DAS JANELAS (Mauro, definitivas — auditoria 08/12/2026): esta fila nasce da
+//    CONVERSA do cliente com a Bia (cliente respondeu "OK" a uma conversa) — é RESPOSTA
+//    CONVERSACIONAL da porta da Bia, e roda 24h/7 dias SEM janela comercial. A janela
+//    8h-18h pertence SOMENTE à porta da régua/campanha (cron_bia_persistence,
+//    ebook_resend, convite_vistage). Antes, o gate `isWithinBusinessHoursBrasilia`
+//    adiava a continuidade para as 08h — contaminação proibida entre as janelas.
+//    (A antiga nota "REGRA 8h-18h (Mauro 23/10)" está revogada por esta regra.)
 // 6. Integração com estatísticas: logs tipo 'whatsapp_ai_send' para aparecer em /atendimentos.
 // NOTA DE ESCOPO: Todas as funções auxiliares são declaradas internamente em cada callback
 // para respeitar o isolamento da JSVM do PocketBase.
@@ -20,28 +25,12 @@
 // 2. Continuidade após 10 min (se o cliente não tiver respondido).
 // ============================================================================
 cronAdd('regua_ok_tasks_worker', '* * * * *', function () {
-  function isWithinBusinessHoursBrasilia() {
-    var now = new Date()
-    var brDate = new Date(now.getTime() - 3 * 3600 * 1000)
-    var hour = brDate.getUTCHours()
-    return hour >= 8 && hour < 18
-  }
-
-  function getNextBusinessWindowDateIso(minutesOffset) {
-    var offsetMs = (minutesOffset || 0) * 60 * 1000
-    var target = new Date(Date.now() + offsetMs)
-    var brTarget = new Date(target.getTime() - 3 * 3600 * 1000)
-    var brHour = brTarget.getUTCHours()
-
-    if (brHour < 8) {
-      target.setUTCHours(11, 0, 0, 0)
-    } else if (brHour >= 18) {
-      target = new Date(target.getTime() + 24 * 3600 * 1000)
-      target.setUTCHours(11, 0, 0, 0)
-    }
-    return target.toISOString().replace('T', ' ').substring(0, 19)
-  }
-
+  // REGRA DAS JANELAS (Mauro, definitivas — auditoria 08/12/2026): as tarefas desta
+  // fila (ebook_retry e continuidade) nascem de UMA conversa real do cliente com a
+  // Bia — são RESPOSTA CONVERSACIONAL da porta da Bia, e rodam 24h/7 dias SEM
+  // janela de horário. A janela comercial 8h-18h pertence SOMENTE à porta da
+  // régua/campanha (cron_bia_persistence, ebook_resend, convite_vistage) — as
+  // portas nunca se misturam. Nenhum gate de horário abaixo de propósito.
   function getMetaWhatsAppCredentials(userId) {
     var token = $os.getenv('META_WHATSAPP_TOKEN') || ''
     var phoneId = $os.getenv('META_PHONE_NUMBER_ID') || ''
@@ -311,12 +300,11 @@ cronAdd('regua_ok_tasks_worker', '* * * * *', function () {
             contTask.set('user_id', userId)
             contTask.set('task_type', 'continuidade')
             contTask.set('status', 'pending')
-            var schedTime = isWithinBusinessHoursBrasilia()
-              ? new Date(Date.now() + 10 * 60 * 1000)
-                  .toISOString()
-                  .replace('T', ' ')
-                  .substring(0, 19)
-              : getNextBusinessWindowDateIso(10)
+            // Sem janela: continuidade é resposta conversacional da Bia (24h)
+            var schedTime = new Date(Date.now() + 10 * 60 * 1000)
+              .toISOString()
+              .replace('T', ' ')
+              .substring(0, 19)
             contTask.set('scheduled_at', schedTime)
             contTask.set('attempts', 0)
             $app.saveNoValidate(contTask)
@@ -350,14 +338,10 @@ cronAdd('regua_ok_tasks_worker', '* * * * *', function () {
 
       // TAREFA 2: CONTINUIDADE (10 minutos após o ebook)
       if (taskType === 'continuidade') {
-        if (!isWithinBusinessHoursBrasilia()) {
-          var rescheduledAt = getNextBusinessWindowDateIso(0)
-          task.set('scheduled_at', rescheduledAt)
-          $app.saveNoValidate(task)
-          console.log('[REGUA_OK_FLOW] Continuidade adiada para janela comercial: ' + rescheduledAt)
-          continue
-        }
-
+        // REGRA DAS JANELAS (Mauro, definitivas — auditoria 08/12/2026): SEM gate de
+        // horário aqui. A continuidade é resposta CONVERSACIONAL da Bia (nasce da
+        // conversa do cliente) — roda 24h/7 dias. O gate 8h-18h antigo adiava a
+        // conversa para as 08h — contaminação proibida entre as janelas.
         // Checar se o cliente respondeu no intervalo
         var recentCustMsgs = []
         try {

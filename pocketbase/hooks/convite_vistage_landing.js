@@ -317,10 +317,15 @@ cronAdd('convite_vistage_disparo', '*/15 * * * *', () => {
   }
 
   // ---- Janela 8h–18h America/Sao_Paulo (UTC-3) ----
+  // REGRA DAS JANELAS (Mauro): este é o caminho da CAMPANHA (convite em massa
+  // da base) — fica preso à janela comercial 8h-18h seg-sáb. Correção de
+  // relógio (auditoria 08/12/2026): getHours()/getDay() no Date deslocado
+  // (-3h) herda o fuso local do servidor e já gerou janela errada em outros
+  // hooks; o padrão provado é getUTCHours()/getUTCDay() sobre o deslocamento.
   var now = new Date()
   var brTime = new Date(now.getTime() - 3 * 3600000)
-  var brHour = brTime.getHours()
-  var brDay = brTime.getDay()
+  var brHour = brTime.getUTCHours()
+  var brDay = brTime.getUTCDay()
   // Domingo (0) ou fora de 8h..17h59: não dispara
   if (brDay === 0 || brHour < 8 || brHour >= 18) {
     return
