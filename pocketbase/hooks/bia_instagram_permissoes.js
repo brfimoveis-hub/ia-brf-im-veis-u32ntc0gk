@@ -53,7 +53,6 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
         return ''
       }
     }
-
     // ------------------------------------------------- debug_token: escopos
     try {
       var dRes = $http.send({
@@ -85,15 +84,18 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
     }
 
     // ------------------------------------------- capacidade 1: ler o perfil
+    // ORDEM CORRETA do ? : parametros primeiro, DEPOIS ?access_token.
+    // Invertido a Meta le '/content_publishing_limit&appsecret_proof...' como
+    // parte do PATH e responde "Unknown path components" (code 2500).
     try {
       var r1 = $http.send({
         url:
           'https://graph.facebook.com/v22.0/' +
           encodeURIComponent(igBizId) +
           '?fields=username' +
-          proof() +
           '&access_token=' +
-          encodeURIComponent(token),
+          encodeURIComponent(token) +
+          proof(),
         method: 'GET',
         timeout: 20,
       })
@@ -110,9 +112,9 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
           'https://graph.facebook.com/v22.0/' +
           encodeURIComponent(igBizId) +
           '/content_publishing_limit' +
-          proof() +
-          '&access_token=' +
-          encodeURIComponent(token),
+          '?access_token=' +
+          encodeURIComponent(token) +
+          proof(),
         method: 'GET',
         timeout: 20,
       })
@@ -141,14 +143,17 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
     if (imagemTeste) {
       try {
         var r3 = $http.send({
-          url: 'https://graph.facebook.com/v22.0/' + encodeURIComponent(igBizId) + '/media',
+          url:
+            'https://graph.facebook.com/v22.0/' +
+            encodeURIComponent(igBizId) +
+            '/media?access_token=' +
+            encodeURIComponent(token) +
+            proof(),
           method: 'POST',
           timeout: 30,
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             image_url: imagemTeste,
             caption: 'teste de permissao (nao publicado)',
-            access_token: token,
           }),
         })
         if (r3 && r3.statusCode >= 200 && r3.statusCode < 300) {
