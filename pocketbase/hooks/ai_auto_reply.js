@@ -4535,10 +4535,7 @@ Siga IMEDIATAMENTE as diretrizes da TRILHA B:
             // a continuidade é adiada para 08h BRT em vez de 10 min.
             var __bia24hC = true
             try {
-              var __c24hC = $app.findFirstRecordByFilter(
-                'app_controls',
-                "key = 'bia_window_24h'",
-              )
+              var __c24hC = $app.findFirstRecordByFilter('app_controls', "key = 'bia_window_24h'")
               if (__c24hC) __bia24hC = !!__c24hC.getBool('is_active')
             } catch (_) {}
             var __delayMsC = 10 * 60 * 1000

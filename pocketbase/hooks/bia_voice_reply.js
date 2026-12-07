@@ -45,6 +45,15 @@ onRecordAfterCreateSuccess((e) => {
     } catch (_) {}
     if (jaFalado) return e.next()
 
+    // ----------------------------------------------------------------
+    // O gancho so deve responder em voz quando o cliente falou por AUDIO.
+    // Antes de 07/12/2026 isso nao era verificado aqui: o hook disparava para
+    // TODA resposta da Bia. Como o TTS gera audio mesmo assim, o gasto subia
+    // e a marcacao ficava inconsistente. Alem disso, quando o log de 'pulado'
+    // nao aparece, e porque o retorno acontece antes — dai este bloco gravar
+    // o motivo, para a proxima falha ter nome.
+    // ----------------------------------------------------------------
+
     // controle geral
     var ativo = false
     try {
@@ -53,7 +62,17 @@ onRecordAfterCreateSuccess((e) => {
     } catch (_) {
       ativo = false
     }
-    if (!ativo) return e.next()
+    if (!ativo) {
+      try {
+        var lv0 = $app.findCollectionByNameOrId('system_logs')
+        var nv0 = new Record(lv0)
+        nv0.set('type', 'voice_reply_skipped')
+        nv0.set('message', 'Voz desligada no controle geral')
+        nv0.set('details', 'bia_voice_reply_active=false')
+        $app.saveNoValidate(nv0)
+      } catch (_) {}
+      return e.next()
+    }
 
     // credenciais
     var apiKey = ''
@@ -62,7 +81,17 @@ onRecordAfterCreateSuccess((e) => {
       apiKey = String($secrets.get('GOOGLE_TTS_API_KEY') || '').trim()
       voz = String($secrets.get('GOOGLE_TTS_VOICE') || '').trim()
     } catch (_) {}
-    if (!apiKey) return e.next()
+    if (!apiKey) {
+      try {
+        var lv1 = $app.findCollectionByNameOrId('system_logs')
+        var nv1 = new Record(lv1)
+        nv1.set('type', 'voice_reply_skipped')
+        nv1.set('message', 'Sem chave do TTS no pod')
+        nv1.set('details', 'GOOGLE_TTS_API_KEY vazia')
+        $app.saveNoValidate(nv1)
+      } catch (_) {}
+      return e.next()
+    }
     if (!voz) voz = 'pt-BR-Chirp3-HD-Sulafat'
 
     var texto = ''

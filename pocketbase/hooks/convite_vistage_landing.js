@@ -331,7 +331,8 @@ cronAdd('convite_vistage_disparo', '*/15 * * * *', () => {
       __winCfg.on = !!__winRec.getBool('is_active')
       var __winRaw = __winRec.get('metadata')
       var __winObj = __winRaw && typeof __winRaw === 'object' ? __winRaw : null
-      if (__winObj && typeof __winObj.start_hour === 'number') __winCfg.startHour = __winObj.start_hour
+      if (__winObj && typeof __winObj.start_hour === 'number')
+        __winCfg.startHour = __winObj.start_hour
       if (__winObj && typeof __winObj.end_hour === 'number') __winCfg.endHour = __winObj.end_hour
     }
   } catch (_) {}

@@ -1891,10 +1891,7 @@ function handleMetaWhatsAppWebhookPost(e) {
             // atual — a porta 24h não pode fechar por acidente).
             var __bia24hW1 = true
             try {
-              var __c24hW1 = $app.findFirstRecordByFilter(
-                'app_controls',
-                "key = 'bia_window_24h'",
-              )
+              var __c24hW1 = $app.findFirstRecordByFilter('app_controls', "key = 'bia_window_24h'")
               if (__c24hW1) __bia24hW1 = !!__c24hW1.getBool('is_active')
             } catch (_) {}
             var nowDate0 = new Date()

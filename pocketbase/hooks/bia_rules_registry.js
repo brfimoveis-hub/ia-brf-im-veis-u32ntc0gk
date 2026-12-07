@@ -148,8 +148,10 @@ function nextCampaignWindowOpenIso(ms) {
   if (day === 0) {
     days = 1 // domingo -> segunda
   } else if (hour >= 18) {
-    if (day === 5) days = 3 // sexta pós-18h -> segunda
-    else if (day === 6) days = 2 // sábado pós-18h -> segunda
+    if (day === 5)
+      days = 3 // sexta pós-18h -> segunda
+    else if (day === 6)
+      days = 2 // sábado pós-18h -> segunda
     else days = 1 // seg-qui -> dia seguinte
   } else if (hour < 8) {
     days = 0 // mesmo dia, às 8h

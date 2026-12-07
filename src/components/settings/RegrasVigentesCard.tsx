@@ -67,9 +67,7 @@ export function RegrasVigentesCard() {
     carregar()
   }, [carregar])
 
-  const divergentes = regras
-    ? ORDEM.filter((k) => regras[k]?.divergente)
-    : []
+  const divergentes = regras ? ORDEM.filter((k) => regras[k]?.divergente) : []
 
   return (
     <Card className="border-sky-500/30 shadow-sm overflow-hidden bg-gradient-to-b from-sky-50/20 to-background dark:from-sky-950/10">
@@ -134,9 +132,7 @@ export function RegrasVigentesCard() {
                     className="flex items-start justify-between gap-3 rounded-md border bg-background p-3"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-foreground">
-                        {LABELS[k] || item.key}
-                      </p>
+                      <p className="text-xs font-medium text-foreground">{LABELS[k] || item.key}</p>
                       <p className="text-xs text-muted-foreground mt-0.5 break-words">
                         {item.value}
                         {!item.existe && (

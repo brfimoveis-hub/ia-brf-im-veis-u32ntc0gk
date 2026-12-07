@@ -30,9 +30,7 @@ cronAdd('bia_queue_processor', '*/5 * * * *', () => {
       var __ctrl24h = $app.findFirstRecordByFilter('app_controls', "key = 'bia_window_24h'")
       if (__ctrl24h) {
         __bia24h = !!__ctrl24h.getBool('is_active')
-        console.log(
-          '[BIA_QUEUE] bia_window_24h=' + __bia24h + ' (registro único de regras)',
-        )
+        console.log('[BIA_QUEUE] bia_window_24h=' + __bia24h + ' (registro único de regras)')
       }
     } catch (_) {}
     if (!__bia24h) {
