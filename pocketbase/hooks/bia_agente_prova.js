@@ -30,7 +30,7 @@ routerAdd('GET', '/backend/v1/bia/agente/prova', (e) => {
     var conversaId = ''
     try {
       var r = $ai.agent(slug).chat({
-        user_id: 'diagnostico-brf',
+        user_id: String(q.get('user') || 'diagnostico-brf'),
         message: pergunta,
       })
       if (r && r.content) resposta = String(r.content)
