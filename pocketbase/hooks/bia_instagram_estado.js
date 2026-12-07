@@ -95,6 +95,40 @@ routerAdd('GET', '/backend/v1/bia/instagram/estado', (e) => {
         followers: res.json.followers_count,
         media_count: res.json.media_count,
       }
+
+      // LIMITE REAL DA CONTA: o unico numero que vale e o que a Meta responde.
+      // A doc da Meta se contradiz (50 numa pagina, 100 noutra); medir aqui.
+      var limite = null
+      try {
+        var lurl =
+          'https://graph.facebook.com/v22.0/' +
+          encodeURIComponent(igBizId) +
+          '/content_publishing_limit?fields=quota_usage,config' +
+          (appSecret ? '&appsecret_proof=' + $security.hs256(String(token), appSecret) : '') +
+          '&access_token=' +
+          encodeURIComponent(token)
+        var lres = $http.send({ url: lurl, method: 'GET', timeout: 20 })
+        if (lres && lres.statusCode === 200 && lres.json && lres.json.data && lres.json.data[0]) {
+          var d0 = lres.json.data[0]
+          limite = {
+            usado_24h: d0.quota_usage,
+            teto_24h: d0.config ? d0.config.quota_total : null,
+            janela_segundos: d0.config ? d0.config.quota_duration : null,
+          }
+          if (limite.teto_24h) {
+            limite.posts_por_hora_possivel = Math.floor(limite.teto_24h / 24)
+            limite.a_cada_30min_cabe = limite.teto_24h >= 48
+          }
+        } else {
+          limite = {
+            erro: 'limite nao informado pela Meta (HTTP ' + (lres ? lres.statusCode : '?') + ')',
+          }
+        }
+      } catch (errL) {
+        limite = { erro: String(errL).substring(0, 140) }
+      }
+      out.limite_publicacao = limite
+
       out.motivo = out.pode_publicar
         ? 'Credencial valida: publicacao automatica habilitada'
         : 'Token marcado como expirado no CRM — renovar'
