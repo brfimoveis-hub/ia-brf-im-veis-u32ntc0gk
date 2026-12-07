@@ -180,6 +180,9 @@ routerAdd('GET', '/backend/v1/bia/lead_template_fix', (e) => {
     if (!aplicar) {
       out.ok = true
       out.simulacao = true
+      // Informa o valor ATUAL mesmo em diagnóstico — sem isso a trava diária
+      // acusa "template nao fixado" mesmo estando fixado.
+      out.template_fixado = String(pd.lead_template || '')
       out.vai_gravar = { lead_template: nomeTpl, lead_template_lang: idioma, ja_estava: jaEstava }
       step('modo', 'ok', 'Somente diagnóstico. Use aplicar=SIM para gravar.')
       return e.json(200, out)
