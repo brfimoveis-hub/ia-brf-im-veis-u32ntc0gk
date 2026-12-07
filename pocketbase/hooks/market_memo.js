@@ -163,13 +163,17 @@ cronAdd('daily_market_memo_sync', '0 4 * * *', function () {
 
     for (var i = 0; i < neighborhoodsConfig.length; i++) {
       var cfg = neighborhoodsConfig[i]
+      // AUDITORIA 2 07/12: toLocaleString NÃO existe no JSVM (goja) — lançava
+      // "RangeError: toString() radix argument must be between 2 and 36" e
+      // derrubava este cron TODA noite às 04h. Formatação manual (só aritmética).
+      var _basePriceFmt = String(cfg.basePrice).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
       var memoText =
         'O bairro ' +
         cfg.name +
         ' (' +
         cfg.city +
         ') registra valor médio de R$ ' +
-        cfg.basePrice.toLocaleString('pt-BR') +
+        _basePriceFmt +
         '/m², com valorização de ' +
         cfg.baseAppr +
         '% nos últimos 12 meses. A poupança rende ~' +

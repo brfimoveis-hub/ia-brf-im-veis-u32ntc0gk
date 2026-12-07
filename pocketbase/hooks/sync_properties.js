@@ -668,10 +668,22 @@ function runCatalogSyncProcess(triggerSource) {
       property_type: propertyType,
       transaction_type: 'Venda',
       price: price,
+      // AUDITORIA 2 07/12: toLocaleString não existe no JSVM (goja) — lança RangeError
+      // e derrubava a sincronização de propriedades. Formatação manual pura.
       price_formatted:
         priceFormatted ||
         (price > 0
-          ? 'R$ ' + price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })
+          ? 'R$ ' +
+            (function () {
+              var totalCents = Math.round(Number(price) * 100)
+              var inteiro = Math.floor(totalCents / 100)
+              var cent = totalCents % 100
+              return (
+                String(inteiro).replace(/\B(?=(\d{3})+(?!\d))/g, '.') +
+                ',' +
+                (cent < 10 ? '0' + cent : String(cent))
+              )
+            })()
           : 'Consulte'),
       bedrooms: isNaN(bedrooms) ? 0 : bedrooms,
       suites: isNaN(suites) ? 0 : suites,

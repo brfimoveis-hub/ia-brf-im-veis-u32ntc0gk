@@ -123,9 +123,11 @@ onRecordAfterUpdateSuccess((e) => {
     if (propRecs.length > 0) {
       const pr = propRecs[0]
       const pTitle = pr.getString('title') || ''
+      // AUDITORIA 2 07/12: toLocaleString não existe no JSVM (goja) — lança RangeError.
+      const _pPriceNum = pr.getInt('price')
       const pPrice =
         pr.getString('price_formatted') ||
-        (pr.getInt('price') ? `R$ ${pr.getInt('price').toLocaleString('pt-BR')}` : '')
+        (_pPriceNum ? 'R$ ' + String(_pPriceNum).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '')
       const pNeigh = pr.getString('neighborhood') || ''
       const pCity = pr.getString('city') || ''
       const pUrl = pr.getString('url') || ''

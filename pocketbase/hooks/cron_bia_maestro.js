@@ -134,7 +134,10 @@ cronAdd('bia_maestro_daily', '0 3 * * *', function () {
         for (var v = 0; v < mVal.length; v++) {
           var num = parseInt(String(mVal[v]).replace(/[^\d]/g, ''), 10)
           if (num >= 50000 && num <= 20000000) {
-            val = 'faixa de valor citada: até R$ ' + num.toLocaleString('pt-BR')
+            // AUDITORIA 2 07/12: toLocaleString não existe no JSVM (goja) — lança
+            // RangeError e aborta o ciclo do Maestro. Formatação manual pura.
+            val =
+              'faixa de valor citada: até R$ ' + String(num).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
             break
           }
         }
@@ -227,13 +230,15 @@ cronAdd('bia_maestro_daily', '0 3 * * *', function () {
           // frequência de msgs nos últimos 7 dias
           var freq7 = 0
           try {
+            // AUDITORIA 2 07/12: countRecords no JSVM só aceita expressão dbx —
+            // string bruta lançava "could not convert ... to dbx.Expression" e
+            // freq7 ficava 0 (todo cliente virava 'frio'). Padrão cron_daily_report.
             freq7 = appRef.countRecords(
               'conversations',
-              "customer_id = '" +
-                cidC +
-                "' && sender = 'customer' && created >= '" +
-                maestroDateOffset(-7) +
-                "'",
+              $dbx.exp("customer_id = {:cid} && sender = 'customer' && created >= {:since}", {
+                cid: cidC,
+                since: maestroDateOffset(-7),
+              }),
             )
           } catch (_) {}
           var ex = maestroExtraiInteresse(convsC)
@@ -372,13 +377,17 @@ cronAdd('bia_maestro_daily', '0 3 * * *', function () {
     var aiMsgs = []
 
     try {
+      // AUDITORIA 2 07/12: string bruta não é aceita como filtro de countRecords
+      // (warn diário às 03h). Usa $dbx.exp, padrão já provado no projeto.
       metrics.mensagens_clientes = app.countRecords(
         'conversations',
-        "created >= '" + sinceIso + "' && (sender = 'customer' || sender = 'user')",
+        $dbx.exp("created >= {:since} && (sender = 'customer' || sender = 'user')", {
+          since: sinceIso,
+        }),
       )
       metrics.respostas_bia = app.countRecords(
         'conversations',
-        "created >= '" + sinceIso + "' && sender = 'ai'",
+        $dbx.exp("created >= {:since} && sender = 'ai'", { since: sinceIso }),
       )
     } catch (mErr) {
       console.warn('[MAESTRO] Falha métricas conversas: ' + mErr.message)
@@ -434,10 +443,10 @@ cronAdd('bia_maestro_daily', '0 3 * * *', function () {
     }
 
     try {
-      metrics.clientes_ativos = app.countRecords('customers', 'is_blocked = false') || 0
-      metrics.imoveis_ativos = app.countRecords('properties', 'is_active = true') || 0
+      metrics.clientes_ativos = app.countRecords('customers', $dbx.exp('is_blocked = false')) || 0
+      metrics.imoveis_ativos = app.countRecords('properties', $dbx.exp('is_active = true')) || 0
       metrics.arquivos_conhecimento =
-        app.countRecords('ai_knowledge_files', 'is_active = true') || 0
+        app.countRecords('ai_knowledge_files', $dbx.exp('is_active = true')) || 0
     } catch (_) {}
 
     // 2-B. FASE CRM: enriquecimento de perfis (antes da IA, nunca bloqueia o ciclo)
@@ -790,7 +799,10 @@ routerAdd(
           for (var v = 0; v < mVal.length; v++) {
             var num = parseInt(String(mVal[v]).replace(/[^\d]/g, ''), 10)
             if (num >= 50000 && num <= 20000000) {
-              val = 'faixa de valor citada: até R$ ' + num.toLocaleString('pt-BR')
+              // AUDITORIA 2 07/12: toLocaleString não existe no JSVM (goja) — lança
+              // RangeError e aborta o ciclo do Maestro. Formatação manual pura.
+              val =
+                'faixa de valor citada: até R$ ' + String(num).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
               break
             }
           }
@@ -880,13 +892,13 @@ routerAdd(
             }
             var freq7 = 0
             try {
+              // AUDITORIA 2 07/12: countRecords no JSVM só aceita expressão dbx (ver l.234).
               freq7 = appRef.countRecords(
                 'conversations',
-                "customer_id = '" +
-                  cidC +
-                  "' && sender = 'customer' && created >= '" +
-                  maestroDateOffset(-7) +
-                  "'",
+                $dbx.exp("customer_id = {:cid} && sender = 'customer' && created >= {:since}", {
+                  cid: cidC,
+                  since: maestroDateOffset(-7),
+                }),
               )
             } catch (_) {}
             var ex = maestroExtraiInteresse(convsC)
@@ -1033,13 +1045,16 @@ routerAdd(
       var aiMsgs = []
 
       try {
+        // AUDITORIA 2 07/12: ver l.379 — countRecords exige $dbx.exp no JSVM.
         metrics.mensagens_clientes = app.countRecords(
           'conversations',
-          "created >= '" + sinceIso + "' && (sender = 'customer' || sender = 'user')",
+          $dbx.exp("created >= {:since} && (sender = 'customer' || sender = 'user')", {
+            since: sinceIso,
+          }),
         )
         metrics.respostas_bia = app.countRecords(
           'conversations',
-          "created >= '" + sinceIso + "' && sender = 'ai'",
+          $dbx.exp("created >= {:since} && sender = 'ai'", { since: sinceIso }),
         )
       } catch (mErr2) {
         console.warn('[MAESTRO] Falha métricas conversas: ' + mErr2.message)
@@ -1092,10 +1107,10 @@ routerAdd(
       } catch (_) {}
 
       try {
-        metrics.clientes_ativos = app.countRecords('customers', 'is_blocked = false') || 0
-        metrics.imoveis_ativos = app.countRecords('properties', 'is_active = true') || 0
+        metrics.clientes_ativos = app.countRecords('customers', $dbx.exp('is_blocked = false')) || 0
+        metrics.imoveis_ativos = app.countRecords('properties', $dbx.exp('is_active = true')) || 0
         metrics.arquivos_conhecimento =
-          app.countRecords('ai_knowledge_files', 'is_active = true') || 0
+          app.countRecords('ai_knowledge_files', $dbx.exp('is_active = true')) || 0
       } catch (_) {}
 
       // 2-B. FASE CRM: enriquecimento de perfis (antes da IA, nunca bloqueia o ciclo)
@@ -1445,27 +1460,27 @@ routerAdd(
       // distribuição de temperatura dos classificados + total needs_human.
       var totais = { quente: 0, morno: 0, frio: 0, classificados: 0, needs_human: 0 }
       try {
-        totais.quente = $app.countRecords('customers', "maestro_temperature = 'quente'")
+        totais.quente = $app.countRecords('customers', $dbx.exp("maestro_temperature = 'quente'"))
       } catch (tErrQ) {
         console.warn('[MAESTRO][CRM] contagem quente falhou: ' + tErrQ.message)
       }
       try {
-        totais.morno = $app.countRecords('customers', "maestro_temperature = 'morno'")
+        totais.morno = $app.countRecords('customers', $dbx.exp("maestro_temperature = 'morno'"))
       } catch (tErrM) {
         console.warn('[MAESTRO][CRM] contagem morno falhou: ' + tErrM.message)
       }
       try {
-        totais.frio = $app.countRecords('customers', "maestro_temperature = 'frio'")
+        totais.frio = $app.countRecords('customers', $dbx.exp("maestro_temperature = 'frio'"))
       } catch (tErrF) {
         console.warn('[MAESTRO][CRM] contagem frio falhou: ' + tErrF.message)
       }
       try {
-        totais.classificados = $app.countRecords('customers', "maestro_temperature != ''")
+        totais.classificados = $app.countRecords('customers', $dbx.exp("maestro_temperature != ''"))
       } catch (tErrC) {
         console.warn('[MAESTRO][CRM] contagem classificados falhou: ' + tErrC.message)
       }
       try {
-        totais.needs_human = $app.countRecords('customers', 'maestro_needs_human = true')
+        totais.needs_human = $app.countRecords('customers', $dbx.exp('maestro_needs_human = true'))
       } catch (tErrN) {
         console.warn('[MAESTRO][CRM] contagem needs_human falhou: ' + tErrN.message)
       }
