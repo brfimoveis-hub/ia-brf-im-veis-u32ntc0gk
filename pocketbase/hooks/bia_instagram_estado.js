@@ -122,6 +122,13 @@ routerAdd('GET', '/backend/v1/bia/instagram/estado', (e) => {
         } else {
           limite = {
             erro: 'limite nao informado pela Meta (HTTP ' + (lres ? lres.statusCode : '?') + ')',
+            resposta_meta:
+              lres && lres.json && lres.json.error
+                ? {
+                    codigo: lres.json.error.code,
+                    mensagem: String(lres.json.error.message || '').substring(0, 240),
+                  }
+                : String(lres ? lres.body : '').substring(0, 240),
           }
         }
       } catch (errL) {
