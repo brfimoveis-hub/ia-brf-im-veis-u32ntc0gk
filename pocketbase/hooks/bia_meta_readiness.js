@@ -13,6 +13,66 @@ function handleMetaReadiness(e) {
   var checks = []
   var startedAt = Date.now()
 
+  // ---- leitura tolerante de `users.project_data` --------------------------
+  // ARMADILHA MEDIDA EM 07/12/2026: o campo `json` chega à JSVM como BYTES
+  // (array de inteiros). `pd.lead_template` dava undefined e a atribuição
+  // estourava "Can't set property 'lead_template' on Go slice", engolida por
+  // um catch vazio — por isso o template nunca aparecia como fixado.
+  function _pdBytesParaTexto(arr) {
+    var out = ''
+    for (var i = 0; i < arr.length; i++) {
+      var b = arr[i]
+      if (typeof b !== 'number' || b < 0 || b > 255) return ''
+      if (b < 128) {
+        out = out + String.fromCharCode(b)
+      } else {
+        var hx = b.toString(16)
+        if (hx.length < 2) hx = '0' + hx
+        out = out + '%' + hx
+      }
+    }
+    try {
+      return decodeURIComponent(out)
+    } catch (_) {
+      return ''
+    }
+  }
+
+  function _pdObjeto(rec) {
+    var cru = null
+    try {
+      cru = rec.get('project_data')
+    } catch (_) {
+      return {}
+    }
+    var txt = ''
+    try {
+      txt = JSON.stringify(cru === null || cru === undefined ? null : cru) || ''
+    } catch (_) {
+      return {}
+    }
+    if (txt === '' || txt === 'null' || txt === '[]') return {}
+    if (txt.charAt(0) === '[') {
+      var arr = null
+      try {
+        arr = JSON.parse(txt)
+      } catch (_) {
+        return {}
+      }
+      var dec = _pdBytesParaTexto(arr || [])
+      if (!dec) return {}
+      txt = dec
+    }
+    if (txt.charAt(0) !== '{') return {}
+    try {
+      var o = JSON.parse(txt)
+      if (!o || typeof o !== 'object' || o instanceof Array) return {}
+      return o
+    } catch (_) {
+      return {}
+    }
+  }
+
   function add(id, label, status, detail, action) {
     checks.push({
       id: id,
@@ -198,9 +258,9 @@ function handleMetaReadiness(e) {
   var leadTpl = ''
   var leadTplLang = 'pt_BR'
   try {
-    const pdReady = user.get('project_data') || {}
-    leadTpl = String((pdReady && pdReady.lead_template) || '').trim()
-    leadTplLang = String((pdReady && pdReady.lead_template_lang) || 'pt_BR').trim() || 'pt_BR'
+    const pdReady = _pdObjeto(user)
+    leadTpl = String(pdReady.lead_template || '').trim()
+    leadTplLang = String(pdReady.lead_template_lang || 'pt_BR').trim() || 'pt_BR'
   } catch (_) {}
   var approvedTemplates = []
   try {
@@ -238,11 +298,10 @@ function handleMetaReadiness(e) {
         var atStatus = (at.getString('status') || '').toUpperCase()
         if (atStatus === 'APPROVED') {
           if (!leadTpl) {
-            const pdFix = user.get('project_data') || {}
-            const pdObj = typeof pdFix === 'object' && pdFix !== null ? pdFix : {}
-            pdObj.lead_template = atName
-            pdObj.lead_template_lang = (at.getString('language') || 'pt_BR').trim() || 'pt_BR'
-            user.set('project_data', pdObj)
+            const pdFix = _pdObjeto(user)
+            pdFix.lead_template = atName
+            pdFix.lead_template_lang = (at.getString('language') || 'pt_BR').trim() || 'pt_BR'
+            user.set('project_data', pdFix)
             $app.saveNoValidate(user)
             leadTpl = atName
           }
@@ -323,6 +382,7 @@ function handleMetaReadiness(e) {
     var rc = $app.findFirstRecordByFilter('app_controls', "key = 'regua_automations_active'")
     reguaActive = rc.getBool('is_active')
   } catch (_) {}
+
   add(
     'regua',
     'Régua de retomada',

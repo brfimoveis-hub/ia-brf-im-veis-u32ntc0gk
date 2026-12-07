@@ -228,10 +228,68 @@ function handleLeadTemplateSetup(e) {
   }
 
   // --------------------------- fixar em project_data SÓ se aprovado
+  // ARMADILHA MEDIDA EM 07/12/2026: `users.project_data` chega à JSVM como
+  // BYTES (array de inteiros). O código antigo fazia `pd[campo] = valor` nesse
+  // array e estourava "Can't set property 'lead_template' on Go slice", com o
+  // erro visível só porque este arquivo o loga. Decodifica antes.
+  function _pdBytesParaTexto(arr) {
+    var out = ''
+    for (var i = 0; i < arr.length; i++) {
+      var b = arr[i]
+      if (typeof b !== 'number' || b < 0 || b > 255) return ''
+      if (b < 128) {
+        out = out + String.fromCharCode(b)
+      } else {
+        var hx = b.toString(16)
+        if (hx.length < 2) hx = '0' + hx
+        out = out + '%' + hx
+      }
+    }
+    try {
+      return decodeURIComponent(out)
+    } catch (_) {
+      return ''
+    }
+  }
+
+  function _pdObjeto(rec) {
+    var cru = null
+    try {
+      cru = rec.get('project_data')
+    } catch (_) {
+      return {}
+    }
+    var txt = ''
+    try {
+      txt = JSON.stringify(cru === null || cru === undefined ? null : cru) || ''
+    } catch (_) {
+      return {}
+    }
+    if (txt === '' || txt === 'null' || txt === '[]') return {}
+    if (txt.charAt(0) === '[') {
+      var arr = null
+      try {
+        arr = JSON.parse(txt)
+      } catch (_) {
+        return {}
+      }
+      var dec = _pdBytesParaTexto(arr || [])
+      if (!dec) return {}
+      txt = dec
+    }
+    if (txt.charAt(0) !== '{') return {}
+    try {
+      var o = JSON.parse(txt)
+      if (!o || typeof o !== 'object' || o instanceof Array) return {}
+      return o
+    } catch (_) {
+      return {}
+    }
+  }
+
   var fixed = false
   try {
-    var pd = user.get('project_data') || {}
-    if (typeof pd !== 'object' || pd === null) pd = {}
+    var pd = _pdObjeto(user)
     if (metaStatus === 'APPROVED') {
       pd.lead_template = TPL_NAME
       pd.lead_template_lang = TPL_LANG
