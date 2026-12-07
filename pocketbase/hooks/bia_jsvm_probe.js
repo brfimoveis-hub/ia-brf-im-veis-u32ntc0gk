@@ -41,7 +41,7 @@ routerAdd('GET', '/backend/v1/bia/jsvm', (e) => {
   t('Date.toISOString', function () {
     return new Date().toISOString()
   })
-  t("require('crypto')", function () {
+  t('require crypto', function () {
     var c = require('crypto')
     return typeof c
   })
