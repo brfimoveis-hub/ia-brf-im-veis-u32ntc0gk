@@ -1079,29 +1079,14 @@ onRecordAfterCreateSuccess(function (e) {
         isMessengerChannel ||
         isInstagramChannel
 
-      if (!is24_7Flow) {
-        if (
-          !deliveryDays.includes(currentDay) ||
-          currentTimeStr < deliveryStart ||
-          currentTimeStr > deliveryEnd
-        ) {
-          console.log(`[AI_REPLY] Message deferred: outside business hours (${currentTimeStr})`)
-          try {
-            const logsCol = $app.findCollectionByNameOrId('system_logs')
-            const log = new Record(logsCol)
-            log.set('user_id', userId || '')
-            log.set('type', 'ai_reply_deferred')
-            log.set('message', 'IA adiada: fora do horário de atendimento')
-            log.set(
-              'details',
-              `Horário atual: ${currentTimeStr}, expediente: ${deliveryStart}-${deliveryEnd}`,
-            )
-            log.set('payload', JSON.stringify({ customer_id: customerId }))
-            $app.saveNoValidate(log)
-          } catch (_) {}
-          return e.next()
-        }
-      }
+      // REGRA DAS JANELAS (Mauro, definitivas — auditoria 08/12/2026): este hook é a
+      // PORTA DA BIA — resposta conversacional a mensagem entrante do cliente.
+      // Rode 24h/7 dias SEM janela comercial: o bloco antigo `if (!is24_7Flow)`
+      // com delivery_start/end/days (9h-18h seg-sex) foi removido porque, para
+      // userRecord sem config explícita, ele podia adiar a resposta da Bia à
+      // noite/fim de semana — contaminação proibida. A janela comercial 8h-18h
+      // pertence SOMENTE à porta da régua/campanha (cron_bia_persistence,
+      // regua_flow_ok_continuidade, ebook_resend, convite_vistage).
 
       // Variáveis hoistadas no topo do hook para evitar ReferenceError em Goja
       matchedProps = []
@@ -4526,21 +4511,17 @@ Siga IMEDIATAMENTE as diretrizes da TRILHA B:
             contTask.set('task_type', 'continuidade')
             contTask.set('status', 'pending')
 
-            // Regra do Mauro: envio somente na janela 8h-18h (Brasília)
-            const nowUtc = new Date()
-            const brDate = new Date(nowUtc.getTime() - 3 * 3600 * 1000)
-            const brHour = brDate.getUTCHours()
-            let schedIso = ''
-            if (brHour >= 8 && brHour < 18) {
-              schedIso = new Date(Date.now() + 10 * 60 * 1000)
-                .toISOString()
-                .replace('T', ' ')
-                .substring(0, 19)
-            } else {
-              const nextDay = new Date(Date.now() + 24 * 3600 * 1000)
-              nextDay.setUTCHours(11, 0, 0, 0) // 08:00 BRT
-              schedIso = nextDay.toISOString().replace('T', ' ').substring(0, 19)
-            }
+            // REGRA DAS JANELAS (Mauro, definitivas — auditoria 08/12/2026):
+            // a continuidade aqui nasce de UMA conversa do cliente com a Bia
+            // (gatilho OK pós-entrega do e-book) — é RESPOSTA CONVERSACIONAL
+            // da porta da Bia, e sai em 10 min a qualquer hora (24h/7 dias).
+            // A janela comercial 8h-18h fica SOMENTE na porta da régua
+            // (cron_bia_persistence, regua_flow_ok_continuidade, ebook_resend,
+            // convite_vistage) — as portas nunca se misturam.
+            const schedIso = new Date(Date.now() + 10 * 60 * 1000)
+              .toISOString()
+              .replace('T', ' ')
+              .substring(0, 19)
 
             contTask.set('scheduled_at', schedIso)
             contTask.set('attempts', 0)

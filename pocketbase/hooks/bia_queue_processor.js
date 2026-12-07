@@ -16,19 +16,16 @@
 // ============================================================
 cronAdd('bia_queue_processor', '*/5 * * * *', () => {
   try {
-    // 1. Só dentro da janela de atendimento (7h-23h, Brasília, seg-sáb)
+    // REGRA DO MAURO (auditoria 08/12/2026): esta fila é 100% conversacional —
+    // reprocessa mensagens de CLIENTE que ficaram presas e reativa o motor da
+    // Bia. A porta da Bia é 24h/7 dias: NENHUMA restrição de horário aqui
+    // (a janela 7h-23h antiga travava respostas de madrugada — removida).
+    // A janela comercial 8h-18h pertence SOMENTE à porta da régua/campanha
+    // (cron_bia_persistence, regua_flow_ok_continuidade, ebook_resend,
+    // convite_vistage) — as duas janelas nunca se misturam.
     var now = new Date()
     var br = new Date(now.getTime() - 3 * 3600 * 1000)
-    var dayOfWeek = br.getUTCDay()
     var brHour = br.getUTCHours()
-    if (dayOfWeek === 0) {
-      console.log('[BIA_QUEUE] Domingo: fila aguarda.')
-      return
-    }
-    if (brHour < 7 || brHour >= 23) {
-      console.log('[BIA_QUEUE] Fora da janela (7h-23h). Fila aguarda.')
-      return
-    }
 
     // 2. Trava global da régua: se o Mauro desligou, não processa
     try {
@@ -167,7 +164,7 @@ cronAdd('bia_queue_processor', '*/5 * * * *', () => {
         log.set('type', 'bia_queue_processed')
         log.set(
           'message',
-          'Fila de mensagens fora da janela processada: ' + processados + ' conversa(s)',
+          'Fila de mensagens da Bia reativada (24h): ' + processados + ' conversa(s)',
         )
         log.set('details', JSON.stringify({ processados: processados, hora_br: brHour }))
         $app.saveNoValidate(log)

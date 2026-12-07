@@ -1878,21 +1878,16 @@ function handleMetaWhatsAppWebhookPost(e) {
           } catch (_) {}
 
           if (!isDuplicate) {
-            // Janela de envio WhatsApp: 8h–18h (horário de Brasília). Mensagem
-            // entrante FORA da janela é salva no CRM e AGENDADA para resposta na
-            // abertura da janela seguinte (8h do dia seguinte) — nunca morre
-            // sem resposta. O motor da Bia (ai_auto_reply) consulta
-            // conversations.next_follow_up_at para decidir o disparo.
+            // REGRA DO MAURO (janelas definitivas, auditoria 08/12/2026): a porta
+            // da Bia é 24h/7 dias — mensagem entrante de CLIENTE é gravada e
+            // respondida NA HORA, em qualquer horário. Nenhuma janela comercial
+            // (8h-18h) entra no caminho da Bia; a janela comercial pertence
+            // SOMENTE à porta da régua/campanha (cron_bia_persistence,
+            // regua_flow_ok_continuidade, ebook_resend, convite_vistage).
+            // A fila antiga 7h-23h foi removida: next_follow_up_at não é mais
+            // preenchido no caminho da Bia (o motor responde imediatamente).
             var nowDate0 = new Date()
             var brHour0 = new Date(nowDate0.getTime() - 3 * 3600 * 1000).getUTCHours()
-            var isOutsideSendWindow0 = brHour0 < 7 || brHour0 >= 23
-            var scheduleAt0 = ''
-            if (isOutsideSendWindow0) {
-              var open8 = new Date(nowDate0.getTime() - 3 * 3600 * 1000)
-              open8.setUTCHours(8, 0, 0, 0)
-              if (brHour0 >= 18) open8 = new Date(open8.getTime() + 24 * 3600 * 1000)
-              scheduleAt0 = open8.toISOString()
-            }
 
             try {
               var convCol = $app.findCollectionByNameOrId('conversations')
@@ -1912,7 +1907,6 @@ function handleMetaWhatsAppWebhookPost(e) {
               newMsg.set('sender', isSystemMsg ? 'system' : 'customer')
               newMsg.set('content', content)
               newMsg.set('channel', 'whatsapp')
-              if (scheduleAt0 && !isSystemMsg) newMsg.set('next_follow_up_at', scheduleAt0)
               $app.save(newMsg)
               // TRAÇO: salvou
               try {
@@ -1923,37 +1917,6 @@ function handleMetaWhatsAppWebhookPost(e) {
                 trL4.set('details', ('customer=' + customer.id).substring(0, 200))
                 $app.saveNoValidate(trL4)
               } catch (_) {}
-              if (scheduleAt0 && !isSystemMsg) {
-                console.log(
-                  '[AI_QUEUE] Mensagem FORA da janela de envio agendada para ' +
-                    scheduleAt0 +
-                    ' (customer=' +
-                    customer.id +
-                    ', msgId=' +
-                    newMsg.id +
-                    ')',
-                )
-                try {
-                  var queueLogCol = $app.findCollectionByNameOrId('system_logs')
-                  var queueLog = new Record(queueLogCol)
-                  queueLog.set('user_id', userId || '')
-                  queueLog.set('type', 'ai_reply_scheduled')
-                  queueLog.set(
-                    'message',
-                    'Mensagem fora da janela de envio agendada para resposta na abertura da janela (8h)',
-                  )
-                  queueLog.set(
-                    'details',
-                    'customer=' + customer.id + ' | agendada para ' + scheduleAt0,
-                  )
-                  queueLog.set('payload', {
-                    customer_id: customer.id,
-                    scheduled_for: scheduleAt0,
-                    br_hour: brHour0,
-                  })
-                  $app.saveNoValidate(queueLog)
-                } catch (_) {}
-              }
             } catch (err) {
               $app
                 .logger()
@@ -3229,54 +3192,11 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
               newMsg.set('sender', isSystemMsgSecond ? 'system' : 'customer')
               newMsg.set('content', content)
               newMsg.set('channel', 'whatsapp')
-              // Janela de envio WhatsApp: 8h–18h (horário de Brasília). Mensagem
-              // entrante FORA da janela é salva no CRM e AGENDADA para resposta na
-              // abertura da janela seguinte (8h do dia seguinte) — nunca morre
-              // sem resposta. O motor da Bia (ai_auto_reply) consulta
-              // conversations.next_follow_up_at para decidir o disparo.
-              var nowDate1 = new Date()
-              var brHour1 = new Date(nowDate1.getTime() - 3 * 3600 * 1000).getUTCHours()
-              var isOutsideSendWindow1 = brHour1 < 7 || brHour1 >= 23
-              var scheduleAt1 = ''
-              if (isOutsideSendWindow1 && !isSystemMsgSecond) {
-                var open8b = new Date(nowDate1.getTime() - 3 * 3600 * 1000)
-                open8b.setUTCHours(8, 0, 0, 0)
-                if (brHour1 >= 18) open8b = new Date(open8b.getTime() + 24 * 3600 * 1000)
-                scheduleAt1 = open8b.toISOString()
-              }
-              if (scheduleAt1) newMsg.set('next_follow_up_at', scheduleAt1)
+              // REGRA DO MAURO (janelas definitivas, auditoria 08/12/2026): porta
+              // da Bia 24h/7 dias — mensagem entrante de cliente é gravada e o
+              // motor responde NA HORA, em qualquer horário. Janela comercial
+              // 8h-18h pertence SOMENTE à porta da régua/campanha.
               $app.save(newMsg)
-              if (scheduleAt1) {
-                console.log(
-                  '[AI_QUEUE] Mensagem FORA da janela de envio agendada para ' +
-                    scheduleAt1 +
-                    ' (customer=' +
-                    customer.id +
-                    ', msgId=' +
-                    newMsg.id +
-                    ')',
-                )
-                try {
-                  var queueLogColB = $app.findCollectionByNameOrId('system_logs')
-                  var queueLogB = new Record(queueLogColB)
-                  queueLogB.set('user_id', userId || '')
-                  queueLogB.set('type', 'ai_reply_scheduled')
-                  queueLogB.set(
-                    'message',
-                    'Mensagem fora da janela de envio agendada para resposta na abertura da janela (8h)',
-                  )
-                  queueLogB.set(
-                    'details',
-                    'customer=' + customer.id + ' | agendada para ' + scheduleAt1,
-                  )
-                  queueLogB.set('payload', {
-                    customer_id: customer.id,
-                    scheduled_for: scheduleAt1,
-                    br_hour: brHour1,
-                  })
-                  $app.saveNoValidate(queueLogB)
-                } catch (_) {}
-              }
             } catch (err) {
               $app
                 .logger()
