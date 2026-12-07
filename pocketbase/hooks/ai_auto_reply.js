@@ -7142,6 +7142,13 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
       }
 
       // Update customer CRM status / stage — 10 Estágios Canônicos da Constituição v3.1
+      // AUDITORIA 07/12 (Nó 4/5): stageMoved precisa existir no escopo do handler.
+      // Era declarada com `let` DENTRO deste try e referenciada no bloco de
+      // aprendizado fora dele (mais abaixo), o que dava
+      // "[BIA_LEARNING_LOOP] ReferenceError: stageMoved is not defined" em TODO
+      // envio — aprendizados do tipo ACERTO (avanço de estágio) nunca eram
+      // gravados. Declarada aqui com var; o try apenas atribui.
+      var stageMoved = false
       try {
         const custToUpdate = safeFindRecordById('customers', customerId)
         if (!custToUpdate) {
@@ -7635,6 +7642,18 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
       // ======================================================================
       // LOOP DE APRENDIZADO DA BIA: REGISTRO AUTOMÁTICO PÓS-ATENDIMENTO
       // ======================================================================
+      // AUDITORIA 07/12 (Nó 4): 'stageMoved' é declarada com var DENTRO do try
+      // do CRM (mais acima) e referenciada AQUI FORA dele — ReferenceError em
+      // TODO envio, abortando o loop de aprendizado antes de gravar qualquer
+      // ACERTO em bia_learnings. Guarda defensiva: sem ela, o erro volta se
+      // alguém mover o try do CRM.
+      if (typeof stageMoved === 'undefined') {
+        try {
+          stageMoved = false
+        } catch (_) {
+          var stageMoved = false
+        }
+      }
       try {
         const isSystemOrBotCustomer =
           isSystemSenderNumber ||
