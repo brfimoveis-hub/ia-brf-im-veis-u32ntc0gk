@@ -5,12 +5,11 @@
 // Rota: GET /backend/v1/bia/instagram/permissoes?k=brf-analista-2026
 //
 // POR QUE (07/12/2026)
-// A rota de estado mediu: leitura do perfil OK, mas
-// `content_publishing_limit` respondeu
+// A leitura do perfil funciona, mas `content_publishing_limit` responde
 //   (#10) Requires instagram_content_publish permission
-// Ou seja: publicar por API está bloqueado por permissão, não por token.
-// Esta rota descobre EXATAMENTE o que está liberado, usando /debug_token
-// (que lista os escopos) e uma checagem de cada capacidade.
+// Ou seja: publicar por API está bloqueado por PERMISSÃO, não por token.
+// Esta rota descobre exatamente o que está liberado (via /debug_token, que lista
+// os escopos) e confirma o app_id dono do token — para não editar o app errado.
 //
 // NÃO PUBLICA NADA. Só lê.
 // ============================================================================
@@ -30,9 +29,9 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
     if (!user) return e.json(200, { ok: false, erro: 'usuario nao encontrado' })
 
     var token = String(
-      user.getString('meta_instagram_page_token') ||
+      user.getString('meta_instagram_user_token') ||
+        user.getString('meta_instagram_page_token') ||
         user.getString('meta_page_access_token') ||
-        user.getString('meta_instagram_user_token') ||
         '',
     ).trim()
     var igBizId = String(user.getString('meta_instagram_business_id') || '').trim()
@@ -41,6 +40,15 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
       appSecret =
         String(user.getString('meta_instagram_app_secret') || '').trim() ||
         String(user.getString('meta_app_secret') || '').trim()
+    } catch (_) {}
+
+    // ids de app gravados no CRM (para comparar com o app que o Mauro abriu)
+    out.app_ids_no_crm = {}
+    try {
+      out.app_ids_no_crm.meta_app_id = String(user.getString('meta_app_id') || '')
+      out.app_ids_no_crm.meta_instagram_app_id = String(
+        user.getString('meta_instagram_app_id') || '',
+      )
     } catch (_) {}
 
     if (!token) return e.json(200, { ok: false, erro: 'sem token' })
@@ -53,6 +61,7 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
         return ''
       }
     }
+
     // ------------------------------------------------- debug_token: escopos
     try {
       var dRes = $http.send({
@@ -68,14 +77,12 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
         var dd = dRes.json.data
         out.token = {
           tipo: dd.type || '',
-          app_id: dd.app_id || '',
+          app_id: String(dd.app_id || ''),
+          app_name: dd.application || '',
           valido: !!dd.is_valid,
           expira_em: dd.expires_at ? new Date(dd.expires_at * 1000).toISOString() : 'nunca',
-          scopes: dd.scopes || [],
         }
         out.escopos = dd.scopes || []
-        var gran = dd.granular_scopes || []
-        out.escopos_granulares = gran
       } else {
         out.erro_debug = 'HTTP ' + (dRes ? dRes.statusCode : '?')
       }
@@ -84,16 +91,12 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
     }
 
     // ------------------------------------------- capacidade 1: ler o perfil
-    // ORDEM CORRETA do ? : parametros primeiro, DEPOIS ?access_token.
-    // Invertido a Meta le '/content_publishing_limit&appsecret_proof...' como
-    // parte do PATH e responde "Unknown path components" (code 2500).
     try {
       var r1 = $http.send({
         url:
           'https://graph.facebook.com/v22.0/' +
           encodeURIComponent(igBizId) +
-          '?fields=username' +
-          '&access_token=' +
+          '?fields=username&access_token=' +
           encodeURIComponent(token) +
           proof(),
         method: 'GET',
@@ -111,8 +114,7 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
         url:
           'https://graph.facebook.com/v22.0/' +
           encodeURIComponent(igBizId) +
-          '/content_publishing_limit' +
-          '?access_token=' +
+          '/content_publishing_limit?access_token=' +
           encodeURIComponent(token) +
           proof(),
         method: 'GET',
@@ -136,9 +138,8 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
       out.capacidades.consultar_cota = 'erro: ' + String(err2).substring(0, 100)
     }
 
-    // ------------- capacidade 3: criar container (o passo que antecede)
-    // Não publica: só cria um container de teste que expira em 24h sozinho e
-    // NÃO é publicado. Prova se a permissão de escrita existe.
+    // ------------- capacidade 3: criar container (passo que antecede publicar)
+    // Não publica: o container expira sozinho em 24h e nunca é publicado.
     var imagemTeste = String(q.get('imagem') || '').trim()
     if (imagemTeste) {
       try {
@@ -186,11 +187,16 @@ routerAdd('GET', '/backend/v1/bia/instagram/permissoes', (e) => {
     out.tem_escopo_content_publish = temPublish
     out.pode_publicar_por_api = temPublish && out.capacidades.consultar_cota === 'OK'
     out.ok = true
-    out.veredito = out.pode_publicar_por_api
-      ? 'Publicacao automatica LIBERADA'
-      : temPublish
-        ? 'Escopo presente mas a Meta ainda recusa a cota — conferir conta profissional'
-        : 'FALTA o escopo instagram_content_publish — liberar no Meta Business Suite'
+    if (out.pode_publicar_por_api) {
+      out.veredito = 'Publicacao automatica LIBERADA'
+    } else if (temPublish) {
+      out.veredito = 'Escopo presente mas a Meta ainda recusa a cota — conferir conta profissional'
+    } else {
+      out.veredito =
+        'FALTA o escopo instagram_content_publish no app ' +
+        String((out.token && out.token.app_id) || '?') +
+        ' — liberar nele'
+    }
     return e.json(200, out)
   } catch (fatal) {
     return e.json(200, { ok: false, erro: String(fatal).substring(0, 300) })
