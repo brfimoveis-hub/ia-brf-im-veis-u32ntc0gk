@@ -1086,7 +1086,19 @@ onRecordAfterCreateSuccess(function (e) {
       // userRecord sem config explícita, ele podia adiar a resposta da Bia à
       // noite/fim de semana — contaminação proibida. A janela comercial 8h-18h
       // pertence SOMENTE à porta da régua/campanha (cron_bia_persistence,
-      // regua_flow_ok_continuidade, ebook_resend, convite_vistage).
+      // ebook_resend, convite_vistage).
+      // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): interruptor
+      // bia_window_24h em app_controls; fallback = true (comportamento atual —
+      // a porta 24h nunca fecha por acidente).
+      var __bia24h = true
+      try {
+        var __c24h = $app.findFirstRecordByFilter('app_controls', "key = 'bia_window_24h'")
+        if (__c24h) __bia24h = !!__c24h.getBool('is_active')
+      } catch (_) {}
+      if (!__bia24h) {
+        console.warn('[BIA] bia_window_24h=false no registro — porta da Bia fechada')
+        return e.next()
+      }
 
       // Variáveis hoistadas no topo do hook para evitar ReferenceError em Goja
       matchedProps = []
@@ -4516,9 +4528,39 @@ Siga IMEDIATAMENTE as diretrizes da TRILHA B:
             // (gatilho OK pós-entrega do e-book) — é RESPOSTA CONVERSACIONAL
             // da porta da Bia, e sai em 10 min a qualquer hora (24h/7 dias).
             // A janela comercial 8h-18h fica SOMENTE na porta da régua
-            // (cron_bia_persistence, regua_flow_ok_continuidade, ebook_resend,
-            // convite_vistage) — as portas nunca se misturam.
-            const schedIso = new Date(Date.now() + 10 * 60 * 1000)
+            // (cron_bia_persistence, ebook_resend, convite_vistage) — as portas
+            // nunca se misturam.
+            // REGISTRO ÚNICO DE REGRAS: interruptor bia_window_24h em
+            // app_controls; fallback = true (comportamento atual). Se falso,
+            // a continuidade é adiada para 08h BRT em vez de 10 min.
+            var __bia24hC = true
+            try {
+              var __c24hC = $app.findFirstRecordByFilter(
+                'app_controls',
+                "key = 'bia_window_24h'",
+              )
+              if (__c24hC) __bia24hC = !!__c24hC.getBool('is_active')
+            } catch (_) {}
+            var __delayMsC = 10 * 60 * 1000
+            if (!__bia24hC) {
+              var __brNowC = new Date(new Date().getTime() - 3 * 3600 * 1000)
+              var __openUtcC = Date.UTC(
+                __brNowC.getUTCFullYear(),
+                __brNowC.getUTCMonth(),
+                __brNowC.getUTCDate(),
+                8,
+                0,
+                0,
+                0,
+              )
+              var __nextOpenMsC = __openUtcC + 3 * 3600 * 1000
+              if (__brNowC.getUTCHours() >= 8) __nextOpenMsC += 24 * 3600 * 1000
+              __delayMsC = Math.max(10 * 60 * 1000, __nextOpenMsC - Date.now())
+              console.warn(
+                '[BIA] bia_window_24h=false no registro — continuidade adiada para a janela',
+              )
+            }
+            const schedIso = new Date(Date.now() + __delayMsC)
               .toISOString()
               .replace('T', ' ')
               .substring(0, 19)

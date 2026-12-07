@@ -31,6 +31,17 @@ cronAdd('regua_ok_tasks_worker', '* * * * *', function () {
   // janela de horário. A janela comercial 8h-18h pertence SOMENTE à porta da
   // régua/campanha (cron_bia_persistence, ebook_resend, convite_vistage) — as
   // portas nunca se misturam. Nenhum gate de horário abaixo de propósito.
+  // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): interruptor bia_window_24h
+  // em app_controls; fallback = true (comportamento atual — porta 24h).
+  var __bia24h = true
+  try {
+    var __c24h = $app.findFirstRecordByFilter('app_controls', "key = 'bia_window_24h'")
+    if (__c24h) __bia24h = !!__c24h.getBool('is_active')
+  } catch (_) {}
+  if (!__bia24h) {
+    console.log('[REGUA_OK] bia_window_24h=false no registro — worker conversacional pausado.')
+    return
+  }
   function getMetaWhatsAppCredentials(userId) {
     var token = $os.getenv('META_WHATSAPP_TOKEN') || ''
     var phoneId = $os.getenv('META_PHONE_NUMBER_ID') || ''

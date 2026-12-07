@@ -92,6 +92,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { MaestroPanel } from '@/components/configuracoes/MaestroPanel'
+import { RegrasVigentesCard } from '@/components/settings/RegrasVigentesCard'
 import {
   Select,
   SelectContent,
@@ -858,6 +859,9 @@ export default function SettingsAI() {
           </Badge>
         </div>
       </div>
+
+      {/* REGISTRO ÚNICO DE REGRAS — leitura ao vivo de app_controls via registry */}
+      <RegrasVigentesCard />
 
       {/* RELATÓRIO DE INTEGRIDADE DO CATÁLOGO & DOSSIÊS (ATENDE SOLICITAÇÃO MAURO) */}
       <CatalogIntegrityReport

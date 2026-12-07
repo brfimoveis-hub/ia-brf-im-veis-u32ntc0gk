@@ -75,11 +75,35 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   }
 
   // ============================================================================
-  // 1. CÁLCULO DE PRÓXIMO HORÁRIO VÁLIDO DENTRO DA JANELA COMERCIAL (08h-18h Brasília seg-sáb)
+  // 1. CÁLCULO DE PRÓXIMO HORÁRIO VÁLIDO DENTRO DA JANELA COMERCIAL
+  // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): os limites da janela vêm
+  // da chave campaign_window em app_controls (metadata start_hour/end_hour),
+  // semeada pela migration 1763000302 — com fallback para 08h-18h seg-sáb BRT.
   // Regra de Ouro (Mauro): NADA sai fora da janela 8h-18h; tentativa fora do horário
   // é reagendada para o próximo horário válido, nunca descartada.
   // ============================================================================
+  function __campaignWindowCfg() {
+    var cfg = { startHour: 8, endHour: 18 }
+    try {
+      var rec = app.findFirstRecordByFilter('app_controls', "key = 'campaign_window'")
+      if (rec) {
+        var meta = rec.get('metadata')
+        var obj = null
+        if (meta && typeof meta === 'object') obj = meta
+        else {
+          try {
+            obj = JSON.parse(rec.getString('metadata') || '')
+          } catch (_) {}
+        }
+        if (obj && typeof obj.start_hour === 'number') cfg.startHour = obj.start_hour
+        if (obj && typeof obj.end_hour === 'number') cfg.endHour = obj.end_hour
+      }
+    } catch (_) {}
+    return cfg
+  }
+
   function computeNextBusinessWindowIso(hoursFromNow) {
+    var cfg = __campaignWindowCfg()
     var addMs = (hoursFromNow || 2) * 3600 * 1000
     var target = new Date(Date.now() + addMs)
 
@@ -93,17 +117,17 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
     // Se cair no domingo (day === 0), adia para segunda-feira às 09h00 de Brasília
     if (day === 0) {
       br.setUTCDate(br.getUTCDate() + 1)
-      br.setUTCHours(9, 0, 0, 0)
-    } else if (hour < 8) {
-      // Antes das 8h: ajusta para hoje às 08h30
-      br.setUTCHours(8, 30, 0, 0)
-    } else if (hour >= 18) {
-      // Após 18h: ajusta para o próximo dia útil às 08h30
+      br.setUTCHours(cfg.startHour, 30, 0, 0)
+    } else if (hour < cfg.startHour) {
+      // Antes da abertura: ajusta para hoje, 30 min após a abertura
+      br.setUTCHours(cfg.startHour, 30, 0, 0)
+    } else if (hour >= cfg.endHour) {
+      // Após o fechamento: ajusta para o próximo dia útil, 30 min após a abertura
       br.setUTCDate(br.getUTCDate() + 1)
       if (br.getUTCDay() === 0) {
         br.setUTCDate(br.getUTCDate() + 1)
       }
-      br.setUTCHours(8, 30, 0, 0)
+      br.setUTCHours(cfg.startHour, 30, 0, 0)
     }
 
     // Converte "br" (Brasília em campos UTC) de volta para UTC real (+3h)
@@ -798,20 +822,27 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
 
   // ============================================================================
   // 3. JANELA DE HORÁRIO COMERCIAL (America/Sao_Paulo UTC-3: 08h00 às 18h00, seg a sáb)
+  // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): interruptor + limites vêm
+  // da chave campaign_window em app_controls (fallback: 8h-18h seg-sáb BRT).
   // ============================================================================
-  function isBrasiliaBusinessHours() {
+  function isCampaignWindowOpenNow() {
+    try {
+      var rec = app.findFirstRecordByFilter('app_controls', "key = 'campaign_window'")
+      if (rec && !rec.getBool('is_active')) return false // janela desligada
+    } catch (_) {}
     var now = new Date()
     var brTime = new Date(now.getTime() - 3 * 3600000)
     var dayOfWeek = brTime.getUTCDay()
     if (dayOfWeek === 0) return false // Domingo pausado por respeito comercial
 
+    var cfg = __campaignWindowCfg()
     var hours = brTime.getUTCHours()
-    return hours >= 8 && hours < 18
+    return hours >= cfg.startHour && hours < cfg.endHour
   }
 
-  if (!isBrasiliaBusinessHours()) {
+  if (!isCampaignWindowOpenNow()) {
     console.log(
-      '[BIA_PERSISTENCE] Fora da janela de atendimento de Brasília (08h-18h seg-sáb). Pausando execução.',
+      '[BIA_PERSISTENCE] Fora da janela de campanha (campaign_window em app_controls; padrão 08h-18h seg-sáb BRT). Pausando execução.',
     )
     return
   }
@@ -1695,6 +1726,7 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
     }
     // Saudação com identificação oficial da Bia (Mauro):
     // Na 1ª mensagem / retomada / remarketing: "Bia da BRF Imóveis — bom dia/boa tarde/boa noite, tudo bem?" (com nome quando confiável)
+    // (getUTCHours sobre Date-3h: relógio BRT imune ao fuso do servidor — lição de memória do projeto)
     var brTimePersistence = new Date(Date.now() - 3 * 3600 * 1000)
     var pBrHour = brTimePersistence.getUTCHours()
     var pTimeWord = pBrHour < 12 ? 'bom dia' : pBrHour < 18 ? 'boa tarde' : 'boa noite'

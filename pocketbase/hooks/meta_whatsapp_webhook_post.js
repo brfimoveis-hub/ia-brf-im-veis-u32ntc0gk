@@ -1883,11 +1883,26 @@ function handleMetaWhatsAppWebhookPost(e) {
             // respondida NA HORA, em qualquer horário. Nenhuma janela comercial
             // (8h-18h) entra no caminho da Bia; a janela comercial pertence
             // SOMENTE à porta da régua/campanha (cron_bia_persistence,
-            // regua_flow_ok_continuidade, ebook_resend, convite_vistage).
+            // ebook_resend, convite_vistage).
             // A fila antiga 7h-23h foi removida: next_follow_up_at não é mais
             // preenchido no caminho da Bia (o motor responde imediatamente).
+            // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): interruptor
+            // bia_window_24h em app_controls; fallback = true (comportamento
+            // atual — a porta 24h não pode fechar por acidente).
+            var __bia24hW1 = true
+            try {
+              var __c24hW1 = $app.findFirstRecordByFilter(
+                'app_controls',
+                "key = 'bia_window_24h'",
+              )
+              if (__c24hW1) __bia24hW1 = !!__c24hW1.getBool('is_active')
+            } catch (_) {}
             var nowDate0 = new Date()
             var brHour0 = new Date(nowDate0.getTime() - 3 * 3600 * 1000).getUTCHours()
+            if (!__bia24hW1) {
+              console.warn('[WA_WEBHOOK] bia_window_24h=false no registro — porta Bia fechada')
+              return e.string(200, 'EVENT_RECEIVED')
+            }
 
             try {
               var convCol = $app.findCollectionByNameOrId('conversations')
@@ -3196,6 +3211,20 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
               // da Bia 24h/7 dias — mensagem entrante de cliente é gravada e o
               // motor responde NA HORA, em qualquer horário. Janela comercial
               // 8h-18h pertence SOMENTE à porta da régua/campanha.
+              // REGISTRO ÚNICO DE REGRAS: interruptor bia_window_24h em
+              // app_controls; fallback = true (comportamento atual).
+              var __bia24hW2 = true
+              try {
+                var __c24hW2 = $app.findFirstRecordByFilter(
+                  'app_controls',
+                  "key = 'bia_window_24h'",
+                )
+                if (__c24hW2) __bia24hW2 = !!__c24hW2.getBool('is_active')
+              } catch (_) {}
+              if (!__bia24hW2) {
+                console.warn('[WA_WEBHOOK] bia_window_24h=false no registro — gravação pulada')
+                throw 'bia_window_24h=false'
+              }
               $app.save(newMsg)
             } catch (err) {
               $app

@@ -18,11 +18,27 @@ cronAdd('bia_queue_processor', '*/5 * * * *', () => {
   try {
     // REGRA DO MAURO (auditoria 08/12/2026): esta fila é 100% conversacional —
     // reprocessa mensagens de CLIENTE que ficaram presas e reativa o motor da
-    // Bia. A porta da Bia é 24h/7 dias: NENHUMA restrição de horário aqui
-    // (a janela 7h-23h antiga travava respostas de madrugada — removida).
+    // Bia. A porta da Bia é 24h/7 dias: NENHUMA restrição de horário aqui.
     // A janela comercial 8h-18h pertence SOMENTE à porta da régua/campanha
-    // (cron_bia_persistence, regua_flow_ok_continuidade, ebook_resend,
-    // convite_vistage) — as duas janelas nunca se misturam.
+    // (cron_bia_persistence, ebook_resend, convite_vistage) — as duas janelas
+    // nunca se misturam.
+    // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): o interruptor 24h é
+    // lido da chave bia_window_24h em app_controls. Fallback: ligado (24h) —
+    // se a chave sumir, o comportamento atual se mantém.
+    var __bia24h = true
+    try {
+      var __ctrl24h = $app.findFirstRecordByFilter('app_controls', "key = 'bia_window_24h'")
+      if (__ctrl24h) {
+        __bia24h = !!__ctrl24h.getBool('is_active')
+        console.log(
+          '[BIA_QUEUE] bia_window_24h=' + __bia24h + ' (registro único de regras)',
+        )
+      }
+    } catch (_) {}
+    if (!__bia24h) {
+      console.log('[BIA_QUEUE] bia_window_24h=false no registro — fila conversacional pausada.')
+      return
+    }
     var now = new Date()
     var br = new Date(now.getTime() - 3 * 3600 * 1000)
     var brHour = br.getUTCHours()

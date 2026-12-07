@@ -17,13 +17,32 @@
 routerAdd('GET', '/backend/v1/ebook-resend/audit', (c) => {
   const app = $app
 
+  // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): limites da janela vêm da
+  // chave campaign_window em app_controls (metadata start_hour/end_hour) —
+  // fallback: 8h-18h seg-sáb BRT. Relógio BRT: getUTCHours sobre Date-3h.
+  function __campaignWindowCfg() {
+    const cfg = { on: true, startHour: 8, endHour: 18 }
+    try {
+      const rec = app.findFirstRecordByFilter('app_controls', "key = 'campaign_window'")
+      if (rec) {
+        cfg.on = !!rec.getBool('is_active')
+        const raw = rec.get('metadata')
+        const obj = raw && typeof raw === 'object' ? raw : null
+        if (obj && typeof obj.start_hour === 'number') cfg.startHour = obj.start_hour
+        if (obj && typeof obj.end_hour === 'number') cfg.endHour = obj.end_hour
+      }
+    } catch (_) {}
+    return cfg
+  }
+
   function getBrasiliaHourAndWindow(dateObj) {
     const now = dateObj || new Date()
     const brTime = new Date(now.getTime() - 3 * 3600000)
     const brHour = brTime.getUTCHours()
     const brMinute = brTime.getUTCMinutes()
     const brDay = brTime.getUTCDay() // 0 = Domingo, 6 = Sábado
-    const isWindow = brDay !== 0 && brHour >= 8 && brHour < 18
+    const cfg = __campaignWindowCfg()
+    const isWindow = cfg.on && brDay !== 0 && brHour >= cfg.startHour && brHour < cfg.endHour
     return {
       hour: brHour,
       minute: brMinute,
@@ -570,13 +589,30 @@ routerAdd('GET', '/backend/v1/ebook-resend/audit', (c) => {
 routerAdd('POST', '/backend/v1/ebook-resend/batch', (c) => {
   const app = $app
 
+  // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): janela vem de app_controls.
+  function __campaignWindowCfg() {
+    const cfg = { on: true, startHour: 8, endHour: 18 }
+    try {
+      const rec = app.findFirstRecordByFilter('app_controls', "key = 'campaign_window'")
+      if (rec) {
+        cfg.on = !!rec.getBool('is_active')
+        const raw = rec.get('metadata')
+        const obj = raw && typeof raw === 'object' ? raw : null
+        if (obj && typeof obj.start_hour === 'number') cfg.startHour = obj.start_hour
+        if (obj && typeof obj.end_hour === 'number') cfg.endHour = obj.end_hour
+      }
+    } catch (_) {}
+    return cfg
+  }
+
   function getBrasiliaHourAndWindow(dateObj) {
     const now = dateObj || new Date()
     const brTime = new Date(now.getTime() - 3 * 3600000)
     const brHour = brTime.getUTCHours()
     const brMinute = brTime.getUTCMinutes()
     const brDay = brTime.getUTCDay()
-    const isWindow = brDay !== 0 && brHour >= 8 && brHour < 18
+    const cfg = __campaignWindowCfg()
+    const isWindow = cfg.on && brDay !== 0 && brHour >= cfg.startHour && brHour < cfg.endHour
     return {
       hour: brHour,
       minute: brMinute,
@@ -1344,9 +1380,26 @@ routerAdd('POST', '/backend/v1/ebook-resend/batch', (c) => {
 routerAdd('POST', '/backend/v1/ebook-resend/continuous-toggle', (c) => {
   const app = $app
 
+  // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): janela vem de app_controls.
+  function __campaignWindowCfg() {
+    const cfg = { on: true, startHour: 8, endHour: 18 }
+    try {
+      const rec = app.findFirstRecordByFilter('app_controls', "key = 'campaign_window'")
+      if (rec) {
+        cfg.on = !!rec.getBool('is_active')
+        const raw = rec.get('metadata')
+        const obj = raw && typeof raw === 'object' ? raw : null
+        if (obj && typeof obj.start_hour === 'number') cfg.startHour = obj.start_hour
+        if (obj && typeof obj.end_hour === 'number') cfg.endHour = obj.end_hour
+      }
+    } catch (_) {}
+    return cfg
+  }
+
   function getBrasiliaComponents(dateObj) {
     const d = dateObj || new Date()
     const brDate = new Date(d.getTime() - 3 * 3600000)
+    const cfg = __campaignWindowCfg()
     return {
       year: brDate.getUTCFullYear(),
       month: brDate.getUTCMonth(),
@@ -1355,7 +1408,13 @@ routerAdd('POST', '/backend/v1/ebook-resend/continuous-toggle', (c) => {
       hour: brDate.getUTCHours(),
       minute: brDate.getUTCMinutes(),
       second: brDate.getUTCSeconds(),
-      isWindow: brDate.getUTCDay() !== 0 && brDate.getUTCHours() >= 8 && brDate.getUTCHours() < 18,
+      isWindow:
+        cfg.on &&
+        brDate.getUTCDay() !== 0 &&
+        brDate.getUTCHours() >= cfg.startHour &&
+        brDate.getUTCHours() < cfg.endHour,
+      startHour: cfg.startHour,
+      endHour: cfg.endHour,
     }
   }
 
@@ -1381,37 +1440,37 @@ routerAdd('POST', '/backend/v1/ebook-resend/continuous-toggle', (c) => {
     const candidateUtcMs = baseMs + 15 * 60 * 1000
     const brComp = getBrasiliaComponents(new Date(candidateUtcMs))
 
-    // Se a data candidate já cai dentro do horário comercial (seg-sáb 8h-18h), agenda exatamente para daqui a 15 min!
-    if (brComp.day !== 0 && brComp.hour >= 8 && brComp.hour < 18) {
+    // Se a data candidate já cai dentro do horário comercial (seg-sáb, janela do registro), agenda para daqui a 15 min!
+    if (brComp.isWindow) {
       return new Date(candidateUtcMs).toISOString()
     }
 
-    // Se caiu fora da janela (domingo, antes das 8h ou a partir das 18h):
-    // Calcular o próximo dia útil às 08:00:00 BRT (= 11:00:00 UTC)
+    // Se caiu fora da janela (domingo, antes da abertura ou a partir do fechamento):
+    // Calcular o próximo dia útil à hora de abertura BRT
+    const sH = brComp.startHour
     let daysToAdd = 0
     if (brComp.day === 0) {
-      // Domingo -> Segunda-feira às 08h BRT
+      // Domingo -> Segunda-feira à abertura BRT
       daysToAdd = 1
-    } else if (brComp.day === 6 && brComp.hour >= 18) {
-      // Sábado a partir das 18h -> Segunda-feira às 08h BRT (pula domingo)
+    } else if (brComp.day === 6 && brComp.hour >= brComp.endHour) {
+      // Sábado a partir do fechamento -> Segunda-feira (pula domingo)
       daysToAdd = 2
-    } else if (brComp.hour >= 18) {
-      // De Seg-Qui 18h: se sexta 18h vai p/ sábado? Mauro solicitou segunda 08h
-      // Se for sexta (5) após 18h ou sábado (6): pula para segunda-feira
+    } else if (brComp.hour >= brComp.endHour) {
+      // De Seg-Qui após o fechamento: sexta pula para segunda (Mauro solicitou segunda)
       if (brComp.day === 5) {
-        daysToAdd = 3 // Sexta após 18h -> Segunda 08h
+        daysToAdd = 3 // Sexta após fechamento -> Segunda
       } else {
         daysToAdd = 1
       }
-    } else if (brComp.hour < 8) {
-      // Seg-Sáb antes das 8h da manhã -> mesmo dia às 08h BRT
+    } else if (brComp.hour < sH) {
+      // Seg-Sáb antes da abertura -> mesmo dia
       daysToAdd = 0
     } else {
       daysToAdd = 1
     }
 
-    const nextBrDateMs = Date.UTC(brComp.year, brComp.month, brComp.date + daysToAdd, 8, 0, 0, 0)
-    // 08:00 BRT equivale a 11:00 UTC (+3h)
+    const nextBrDateMs = Date.UTC(brComp.year, brComp.month, brComp.date + daysToAdd, sH, 0, 0, 0)
+    // abertura BRT equivale a +3h em UTC
     const targetUtcMs = nextBrDateMs + 3 * 3600000
     return new Date(targetUtcMs).toISOString()
   }
@@ -1496,13 +1555,15 @@ routerAdd('POST', '/backend/v1/ebook-resend/continuous-toggle', (c) => {
   // Se for INICIAR
   // A pausa da régua automática (regua_automations_active = false) bloqueia apenas retomadas da Bia (D+3, D+7 etc.)
   // e remarketing — NUNCA o Disparo Contínuo do E-book, que é ativado explicitamente pelo dono e tem seu próprio controle.
+  // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): janela vem de app_controls.
   function getBrasiliaHourAndWindowForStart(dateObj) {
     const now = dateObj || new Date()
     const brTime = new Date(now.getTime() - 3 * 3600000)
     const brHour = brTime.getUTCHours()
     const brMinute = brTime.getUTCMinutes()
     const brDay = brTime.getUTCDay()
-    const isWindow = brDay !== 0 && brHour >= 8 && brHour < 18
+    const cfg = __campaignWindowCfg()
+    const isWindow = cfg.on && brDay !== 0 && brHour >= cfg.startHour && brHour < cfg.endHour
     return {
       hour: brHour,
       minute: brMinute,
@@ -2162,9 +2223,26 @@ routerAdd('POST', '/backend/v1/ebook-resend/continuous-toggle', (c) => {
 cronAdd('ebook_continuous_dispatcher', '* * * * *', () => {
   const app = $app
 
+  // REGISTRO ÚNICO DE REGRAS (bia_rules_registry.js): janela vem de app_controls.
+  function __campaignWindowCfg() {
+    const cfg = { on: true, startHour: 8, endHour: 18 }
+    try {
+      const rec = app.findFirstRecordByFilter('app_controls', "key = 'campaign_window'")
+      if (rec) {
+        cfg.on = !!rec.getBool('is_active')
+        const raw = rec.get('metadata')
+        const obj = raw && typeof raw === 'object' ? raw : null
+        if (obj && typeof obj.start_hour === 'number') cfg.startHour = obj.start_hour
+        if (obj && typeof obj.end_hour === 'number') cfg.endHour = obj.end_hour
+      }
+    } catch (_) {}
+    return cfg
+  }
+
   function getBrasiliaComponents(dateObj) {
     const d = dateObj || new Date()
     const brDate = new Date(d.getTime() - 3 * 3600000)
+    const cfg = __campaignWindowCfg()
     return {
       year: brDate.getUTCFullYear(),
       month: brDate.getUTCMonth(),
@@ -2173,7 +2251,13 @@ cronAdd('ebook_continuous_dispatcher', '* * * * *', () => {
       hour: brDate.getUTCHours(),
       minute: brDate.getUTCMinutes(),
       second: brDate.getUTCSeconds(),
-      isWindow: brDate.getUTCDay() !== 0 && brDate.getUTCHours() >= 8 && brDate.getUTCHours() < 18,
+      isWindow:
+        cfg.on &&
+        brDate.getUTCDay() !== 0 &&
+        brDate.getUTCHours() >= cfg.startHour &&
+        brDate.getUTCHours() < cfg.endHour,
+      startHour: cfg.startHour,
+      endHour: cfg.endHour,
     }
   }
 
@@ -2194,27 +2278,32 @@ cronAdd('ebook_continuous_dispatcher', '* * * * *', () => {
     const candidateUtcMs = baseMs + 15 * 60 * 1000
     const brComp = getBrasiliaComponents(new Date(candidateUtcMs))
 
-    // Se o próximo lote cai dentro do horário comercial (seg-sáb 8h-18h), agenda exatamente para daqui a 15 min!
-    if (brComp.day !== 0 && brComp.hour >= 8 && brComp.hour < 18) {
+    // Se o próximo lote cai dentro do horário comercial (seg-sáb, janela do registro), agenda para daqui a 15 min!
+    if (brComp.isWindow) {
       return new Date(candidateUtcMs).toISOString()
     }
 
-    // Se caiu fora da janela (domingo, antes das 8h ou a partir das 18h):
-    // Calcular o próximo dia útil às 08:00:00 BRT (= 11:00:00 UTC)
+    // Se caiu fora da janela (domingo, antes da abertura ou a partir do fechamento):
+    // Calcular o próximo dia útil à hora de abertura BRT
+    const sH = brComp.startHour
     let daysToAdd = 0
     if (brComp.day === 0) {
       daysToAdd = 1
-    } else if (brComp.day === 6 && brComp.hour >= 18) {
+    } else if (brComp.day === 6 && brComp.hour >= brComp.endHour) {
       daysToAdd = 2
-    } else if (brComp.hour >= 18) {
-      daysToAdd = 1
-    } else if (brComp.hour < 8) {
+    } else if (brComp.hour >= brComp.endHour) {
+      if (brComp.day === 5) {
+        daysToAdd = 3 // Sexta após fechamento -> Segunda
+      } else {
+        daysToAdd = 1
+      }
+    } else if (brComp.hour < sH) {
       daysToAdd = 0
     } else {
       daysToAdd = 1
     }
 
-    const nextBrDateMs = Date.UTC(brComp.year, brComp.month, brComp.date + daysToAdd, 8, 0, 0, 0)
+    const nextBrDateMs = Date.UTC(brComp.year, brComp.month, brComp.date + daysToAdd, sH, 0, 0, 0)
     const targetUtcMs = nextBrDateMs + 3 * 3600000
     return new Date(targetUtcMs).toISOString()
   }

@@ -316,18 +316,31 @@ cronAdd('convite_vistage_disparo', '*/15 * * * *', () => {
     return
   }
 
-  // ---- Janela 8h–18h America/Sao_Paulo (UTC-3) ----
+  // ---- Janela de campanha (registro único de regras: campaign_window em app_controls) ----
   // REGRA DAS JANELAS (Mauro): este é o caminho da CAMPANHA (convite em massa
-  // da base) — fica preso à janela comercial 8h-18h seg-sáb. Correção de
-  // relógio (auditoria 08/12/2026): getHours()/getDay() no Date deslocado
-  // (-3h) herda o fuso local do servidor e já gerou janela errada em outros
-  // hooks; o padrão provado é getUTCHours()/getUTCDay() sobre o deslocamento.
+  // da base) — fica preso à janela comercial (registro: 8h-18h seg-sáb BRT).
+  // Correção de relógio (auditoria 08/12/2026): getHours()/getDay() no Date
+  // deslocado (-3h) herda o fuso local do servidor e já gerou janela errada
+  // em outros hooks; o padrão provado é getUTCHours()/getUTCDay() sobre o
+  // deslocamento. LIMITES vêm da chave campaign_window (metadata start_hour/
+  // end_hour) com fallback para 8h/18h — e a chave tem interruptor is_active.
+  var __winCfg = { on: true, startHour: 8, endHour: 18 }
+  try {
+    var __winRec = app.findFirstRecordByFilter('app_controls', "key = 'campaign_window'")
+    if (__winRec) {
+      __winCfg.on = !!__winRec.getBool('is_active')
+      var __winRaw = __winRec.get('metadata')
+      var __winObj = __winRaw && typeof __winRaw === 'object' ? __winRaw : null
+      if (__winObj && typeof __winObj.start_hour === 'number') __winCfg.startHour = __winObj.start_hour
+      if (__winObj && typeof __winObj.end_hour === 'number') __winCfg.endHour = __winObj.end_hour
+    }
+  } catch (_) {}
   var now = new Date()
   var brTime = new Date(now.getTime() - 3 * 3600000)
   var brHour = brTime.getUTCHours()
   var brDay = brTime.getUTCDay()
-  // Domingo (0) ou fora de 8h..17h59: não dispara
-  if (brDay === 0 || brHour < 8 || brHour >= 18) {
+  // Janela desligada, domingo (0) ou fora da janela: não dispara
+  if (!__winCfg.on || brDay === 0 || brHour < __winCfg.startHour || brHour >= __winCfg.endHour) {
     return
   }
 
