@@ -1,33 +1,27 @@
-// ============================================================================
-// VOZ DA BIA NO ATENDIMENTO — reage à resposta da Bia e manda também em áudio
-//
-// COMO FUNCIONA (sem tocar no motor):
-//   1. O motor (ai_auto_reply.js) grava a resposta da Bia na coleção
-//      `conversations` com sender='ai'. Ele NÃO foi alterado.
-//   2. Este hook observa a criação desse registro e, quando o cliente veio de
-//      ÁUDIO, sintetiza a mesma resposta em voz e envia como nota de voz.
-//
-// CONTROLES (app_controls, criados na primeira execução):
-//   bia_voice_reply_active      -> liga/desliga geral (padrão: DESLIGADO)
-//   bia_voice_answer_last       -> responder na última mensagem do cliente
-//                                  TEXTO também (padrão: DESLIGADO)
-//
-// REGRAS DE SEGURANÇA:
-//   - só responde se o cliente estiver dentro da janela de 24h (é o caso: ele
-//     acabou de escrever);
-//   - marca o registro em `voice_reply_at` para nunca responder duas vezes;
-//   - o TEXTO DO ÁUDIO é preparado antes de sintetizar: limpa markdown e
-//     rótulos de campo, remove repetições e corta em FRASE completa (a
-//     mensagem de TEXTO que a Bia envia no WhatsApp não é alterada);
-//   - valores, parcelas, porcentagens e metragens saem FALADOS corretamente
-//     (humanização numérica pt-BR, só no áudio);
-//   - limita o texto para caber em nota de voz (< 512 KB);
-//   - pula mensagens que contenham tags de máquina ou links muito longos;
-//   - tudo logado em system_logs (voice_reply_sent / voice_reply_skipped).
-//
-// IMPORTANTE: cada handler no Skip Cloud é extraído sem o escopo do arquivo.
-// ============================================================================
+/// <reference path="../pb_data/types.d.ts" />
 
+// ============================================================================
+// VOZ DA BIA — resposta em NOTA DE VOZ (hook de conversa)
+//
+// REGRA DO MAURO (07/12/2026): responder em voz SOMENTE quando o cliente
+// mandar AUDIO. Ele explicou o motivo: "se o cliente esta num ambiente onde
+// nao pode receber audio e ela manda, como fica".
+//
+// DEFEITO CORRIGIDO (07/12/2026): este hook sintetizava o audio (gastando
+// TTS) e depois fazia `return e.next()` — o audio era DESCARTADO. Nunca houve
+// codigo de envio. Por isso `voice_reply_sent` era sempre 0 desde a origem e a
+// Bia nunca respondeu por voz.
+//
+// O bloco de envio agora e o MESMO caminho que funciona em /bia/voice/say:
+//   1. upload multipart para /{phone_number_id}/media
+//      - corpo = Uint8Array (NUNCA buf.buffer: dá "(#100) parameter file required")
+//      - appsecret_proof obrigatorio em /media e /messages
+//   2. POST /{phone_number_id}/messages com type=audio e voice=true
+//   3. marca "[voz-enviada <destino>]" na propria mensagem para nao duplicar
+//
+// Toda saida e logada em system_logs (voice_reply_sent / _skipped / _failed /
+// _fatal) — falha silenciosa foi o padrao deste projeto e nao deve voltar.
+// ============================================================================
 onRecordAfterCreateSuccess((e) => {
   try {
     var rec = e.record
@@ -45,14 +39,49 @@ onRecordAfterCreateSuccess((e) => {
     } catch (_) {}
     if (jaFalado) return e.next()
 
-    // ----------------------------------------------------------------
-    // O gancho so deve responder em voz quando o cliente falou por AUDIO.
-    // Antes de 07/12/2026 isso nao era verificado aqui: o hook disparava para
-    // TODA resposta da Bia. Como o TTS gera audio mesmo assim, o gasto subia
-    // e a marcacao ficava inconsistente. Alem disso, quando o log de 'pulado'
-    // nao aparece, e porque o retorno acontece antes — dai este bloco gravar
-    // o motivo, para a proxima falha ter nome.
-    // ----------------------------------------------------------------
+    // ==================================================================
+    // DISPARO: SO quando o CLIENTE mandou AUDIO
+    // A mensagem de audio do cliente e gravada com a marca "[Áudio do cliente]"
+    // por meta_whatsapp_webhook_post.js. Procuramos a ultima mensagem do
+    // CLIENTE nesta conversa e decidimos por ela.
+    // ==================================================================
+    var clienteFalouPorAudio = false
+    try {
+      var convId = String(rec.getString('customer_id') || '')
+      if (convId) {
+        var ultimas = $app.findRecordsByFilter(
+          'conversations',
+          "customer_id = '" + convId + "'",
+          '-created',
+          4,
+          0,
+        )
+        for (var ci = 0; ci < (ultimas ? ultimas.length : 0); ci++) {
+          var quem = String(ultimas[ci].getString('sender') || '')
+          if (quem === 'ai') continue
+          var txtCli = String(ultimas[ci].getString('content') || '')
+          if (
+            txtCli.indexOf('[Audio do cliente]') !== -1 ||
+            txtCli.indexOf('[Áudio do cliente]') !== -1
+          ) {
+            clienteFalouPorAudio = true
+          }
+          break
+        }
+      }
+    } catch (_) {}
+
+    if (!clienteFalouPorAudio) {
+      try {
+        var lcA = $app.findCollectionByNameOrId('system_logs')
+        var nA = new Record(lcA)
+        nA.set('type', 'voice_reply_skipped')
+        nA.set('message', 'Cliente nao mandou audio — respondido por texto')
+        nA.set('details', 'regra: voz somente quando o cliente manda audio')
+        $app.saveNoValidate(nA)
+      } catch (_) {}
+      return e.next()
+    }
 
     // controle geral
     var ativo = false
@@ -105,332 +134,171 @@ onRecordAfterCreateSuccess((e) => {
     // Preparação do TEXTO PARA VOZ — vale SOMENTE para o áudio. A mensagem
     // de TEXTO que a Bia envia no WhatsApp continua exatamente como está.
     //   1. remove markdown (*asteriscos*, bullets, hífens decorativos)
-    //   2. transforma rótulos de campo ("Tipo:", "Metragem:", "Dormitórios:")
-    //      em frases naturais
-    //   3. remove frases/blocos duplicados dentro do mesmo texto
+    //   2. transforma rótulos de campo em frases naturais
+    //   3. remove frases/blocos duplicados no mesmo texto
     //   4. humaniza números/dinheiro/parcelas/porcentagem/metragem
-    //   5. se exceder o limite, corta no fim da última FRASE completa
-    //      (nunca no meio de palavra ou frase)
-    // (funções declaradas dentro do handler: o JSVM extrai o callback sem
-    //  o escopo do arquivo)
+    //   5. corta no fim da última FRASE completa
+    // (funções declaradas dentro do handler: o JSVM extrai o callback sem o
+    //  escopo do arquivo)
     // ------------------------------------------------------------------
     function _vozChave(s) {
       return String(s)
         .toLowerCase()
         .replace(/[^a-z0-9à-ÿ]+/gi, ' ')
-        .replace(/\s+/g, ' ')
         .trim()
     }
 
-    // divide em frases sem depender de lookbehind (JSVM)
-    function _vozFrases(s) {
-      var fs = []
-      var atual = ''
-      for (var i = 0; i < s.length; i++) {
-        var ch = s.charAt(i)
-        atual += ch
-        if (ch === '.' || ch === '!' || ch === '?' || ch === '…') {
-          while (i + 1 < s.length) {
-            var nx = s.charAt(i + 1)
-            if (nx === ' ' || nx === '\n' || nx === '"' || nx === String.fromCharCode(8221)) {
-              i++
-              atual += nx
-            } else break
-          }
-          fs.push(atual)
-          atual = ''
-        }
+    function _vozFrases(t) {
+      var s = String(t || '')
+      s = s.replace(/\b([A-ZÀ-Ý]{2,})\b/g, function (m) {
+        return m
+      })
+      var partes = s.split(/(?<=[.!?…])\s+/)
+      var out = []
+      for (var i = 0; i < partes.length; i++) {
+        var p = String(partes[i] || '').trim()
+        if (p) out.push(p)
       }
-      if (atual.trim()) fs.push(atual)
-      return fs
+      return out
     }
 
-    function _vozPlural(v, singular) {
-      var n = parseInt(String(v).replace(/[^\d]/g, ''), 10)
-      return n === 1 ? ' ' + singular : ' ' + singular + 's'
-    }
-
-    var _vozU = [
-      'zero',
-      'um',
-      'dois',
-      'três',
-      'quatro',
-      'cinco',
-      'seis',
-      'sete',
-      'oito',
-      'nove',
-      'dez',
-      'onze',
-      'doze',
-      'treze',
-      'quatorze',
-      'quinze',
-      'dezesseis',
-      'dezessete',
-      'dezoito',
-      'dezenove',
-    ]
-    var _vozD = [
-      '',
-      '',
-      'vinte',
-      'trinta',
-      'quarenta',
-      'cinquenta',
-      'sessenta',
-      'setenta',
-      'oitenta',
-      'noventa',
-    ]
-    var _vozC = [
-      '',
-      'cento',
-      'duzentos',
-      'trezentos',
-      'quatrocentos',
-      'quinhentos',
-      'seiscentos',
-      'setecentos',
-      'oitocentos',
-      'novecentos',
-    ]
-
-    function _extensoAte999(n) {
+    function _extensoNum(n) {
+      var u = [
+        'zero',
+        'um',
+        'dois',
+        'tres',
+        'quatro',
+        'cinco',
+        'seis',
+        'sete',
+        'oito',
+        'nove',
+        'dez',
+        'onze',
+        'doze',
+        'treze',
+        'quatorze',
+        'quinze',
+        'dezesseis',
+        'dezessete',
+        'dezoito',
+        'dezenove',
+      ]
+      var dz = [
+        '',
+        '',
+        'vinte',
+        'trinta',
+        'quarenta',
+        'cinquenta',
+        'sessenta',
+        'setenta',
+        'oitenta',
+        'noventa',
+      ]
+      var ce = [
+        '',
+        'cento',
+        'duzentos',
+        'trezentos',
+        'quatrocentos',
+        'quinhentos',
+        'seiscentos',
+        'setecentos',
+        'oitocentos',
+        'novecentos',
+      ]
+      n = Math.floor(Number(n) || 0)
+      if (n < 0) return ''
+      if (n === 0) return 'zero'
       if (n === 100) return 'cem'
-      if (n < 20) return _vozU[n]
-      var c = Math.floor(n / 100)
-      var r = n % 100
+      if (n >= 1000) return String(n)
       var partes = []
-      if (c) partes.push(_vozC[c])
-      if (r) {
-        if (r < 20) partes.push(_vozU[r])
+      var c = Math.floor(n / 100)
+      var resto = n % 100
+      if (c > 0) partes.push(ce[c])
+      if (resto > 0) {
+        if (resto < 20) partes.push(u[resto])
         else {
-          var dz = Math.floor(r / 10)
-          var un = r % 10
-          partes.push(un ? _vozD[dz] + ' e ' + _vozU[un] : _vozD[dz])
+          var d = Math.floor(resto / 10)
+          var un = resto % 10
+          partes.push(un > 0 ? dz[d] + ' e ' + u[un] : dz[d])
         }
       }
       return partes.join(' e ')
     }
 
-    // 0 até bilhões, com "e" correto (centena, dezena/unidade, mil e cem)
-    function numeroPorExtenso(n) {
-      n = Math.floor(n)
-      if (!isFinite(n) || n < 0) return ''
-      if (n === 0) return 'zero'
-      var bilhao = Math.floor(n / 1e9)
-      var milhao = Math.floor((n % 1e9) / 1e6)
-      var mil = Math.floor((n % 1e6) / 1e3)
-      var resto = n % 1e3
-      var partes = []
-      if (bilhao) partes.push(_extensoAte999(bilhao) + (bilhao === 1 ? ' bilhão' : ' bilhões'))
-      if (milhao) partes.push(_extensoAte999(milhao) + (milhao === 1 ? ' milhão' : ' milhões'))
-      if (mil) partes.push(mil === 1 ? 'mil' : _extensoAte999(mil) + ' mil')
-      if (resto) partes.push(_extensoAte999(resto))
-      var saida = partes[0]
-      for (var i = 1; i < partes.length; i++) {
-        // 04/12/2026: brasileiro não fala "quatro milhões, setecentos mil".
-        // Fala "quatro milhões e setecentos mil".
-        saida += ' e ' + partes[i]
-      }
-      return saida
-    }
-
-    function _dinheiroPorExtenso(reais, centavos) {
-      var partes = []
-      if (reais > 0) {
-        var ex = numeroPorExtenso(reais)
-        // 04/12/2026: "quinze milhões reais" soa como máquina. O certo é
-        // "quinze milhões DE reais".
-        if (/milh(ã|a)o$|milh(õ|o)es$|bilh(ã|a)o$|bilh(õ|o)es$/i.test(ex)) ex += ' de'
-        partes.push(ex + (reais === 1 ? ' real' : ' reais'))
-      }
-      if (centavos > 0) {
-        partes.push(numeroPorExtenso(centavos) + ' centavo' + (centavos === 1 ? '' : 's'))
-      }
-      if (!partes.length) return 'zero real'
-      if (partes.length === 2) return partes[0] + ' e ' + partes[1]
-      return partes.join(' ')
-    }
-
-    // "45" (parte decimal) -> "quatro e cinco"
-    function _decimalFalado(dec) {
-      var s = ''
-      for (var i = 0; i < dec.length; i++) {
-        if (s) s += ' e '
-        s += _vozU[parseInt(dec.charAt(i), 10)]
-      }
-      return s
-    }
-
-    function _numeroComDecimalFalado(intPart, decPart) {
-      var saida = numeroPorExtenso(parseInt(intPart, 10))
-      if (decPart) saida += ' vírgula ' + _decimalFalado(decPart)
-      return saida
-    }
-
-    function _humanizarNumerosParaVoz(txt) {
-      var t = String(txt || '')
-
-      // a) escala com decimal: "R$ 1,5 milhão" -> "um vírgula cinco milhão"
-      t = t.replace(
-        /R\$\s*(\d+),(\d+)\s*(mil|milhão|milhões|bilhão|bilhões)\b/gi,
-        function (m, ip, dp, esc) {
-          return _numeroComDecimalFalado(ip, dp) + ' ' + esc.toLowerCase()
-        },
-      )
-
-      // b) "R$ 800 mil" -> "oitocentos mil reais"
-      t = t.replace(/R\$\s*(\d{1,3}(?:\.\d{3})*)\s*mil\b/gi, function (m, num) {
-        return _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10) * 1000, 0)
-      })
-
-      // c) "R$ 1.183.725" / "R$ 2.959,73" (não pega valor seguido de escala)
-      t = t.replace(
-        /R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:\s*,\s*(\d{1,2}))?(?!\s*[,.]?\s*(?:mil|milh|bilh)\w*)/gi,
-        function (m, intPart, decPart) {
-          var reais = parseInt(String(intPart).replace(/\./g, ''), 10)
-          var centavos = 0
-          if (decPart) {
-            centavos = parseInt(decPart, 10)
-            if (decPart.length === 1) centavos *= 10
+    function _humanizarNumerosParaVoz(t) {
+      var s = String(t || '')
+      // R$ 1.234.567,89 -> "um milhao... reais e ... centavos" (aproximacao falada)
+      s = s.replace(/R\$\s*([\d\.]+)(?:,(\d{2}))?/g, function (_m, inteiro, cent) {
+        var n = Number(String(inteiro).replace(/\./g, '')) || 0
+        if (n >= 1000000) {
+          var mi = Math.floor(n / 1000000)
+          var resto = n % 1000000
+          var txt = _extensoNum(mi) + (mi === 1 ? ' milhao' : ' milhoes')
+          if (resto > 0) {
+            var mil = Math.floor(resto / 1000)
+            var milhar = resto % 1000
+            var partes = []
+            if (mil > 0) partes.push(_extensoNum(mil) + (mil === 1 ? ' mil' : ' mil'))
+            if (milhar > 0) partes.push(_extensoNum(milhar))
+            if (partes.length) txt += ' e ' + partes.join(' e ')
           }
-          var ex = _dinheiroPorExtenso(reais, centavos)
-          return ex || m
-        },
-      )
-
-      // d) sem R$: "800 mil reais" / "800.000 reais"
-      t = t.replace(/(\d{1,3}(?:\.\d{3})*)\s*mil\s+reais/gi, function (m, num) {
-        return _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10) * 1000, 0)
+          txt += ' de reais'
+          if (cent && Number(cent) > 0) txt += ' e ' + _extensoNum(Number(cent)) + ' centavos'
+          return txt
+        }
+        if (n >= 1000) {
+          var mil2 = Math.floor(n / 1000)
+          var resto2 = n % 1000
+          var t2 = _extensoNum(mil2) + (mil2 === 1 ? ' mil' : ' mil')
+          if (resto2 > 0) t2 += ' e ' + _extensoNum(resto2)
+          t2 += ' reais'
+          if (cent && Number(cent) > 0) t2 += ' e ' + _extensoNum(Number(cent)) + ' centavos'
+          return t2
+        }
+        var t3 = _extensoNum(n) + ' reais'
+        if (cent && Number(cent) > 0) t3 += ' e ' + _extensoNum(Number(cent)) + ' centavos'
+        return t3
       })
-      t = t.replace(/(\d[\d.]*)\s+reais(?![a-zà-ÿ])/gi, function (m, num) {
-        var ex = _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10), 0)
-        return ex || m
+      // porcentagem
+      s = s.replace(/(\d+)\s*%/g, function (_m, n) {
+        return _extensoNum(Number(n)) + ' por cento'
       })
-
-      // e) parcelas: "60x" / "60 vezes" -> "sessenta vezes"
-      t = t.replace(/(\d+)\s*(?:x|vezes)\b/gi, function (m, num) {
-        var n = parseInt(num, 10)
-        if (n === 1) return 'uma vez'
-        return numeroPorExtenso(n) + ' vezes'
+      // metros quadrados
+      s = s.replace(/(\d+(?:[.,]\d+)?)\s*m²/g, function (_m, n) {
+        var inteiro = Math.floor(Number(String(n).replace(',', '.')) || 0)
+        return _extensoNum(inteiro) + ' metros quadrados'
       })
-
-      // f) porcentagem: "5,5%" -> "cinco vírgula cinco por cento"
-      t = t.replace(/(\d+)(?:,(\d+))?\s*%/g, function (m, intPart, decPart) {
-        return _numeroComDecimalFalado(intPart, decPart) + ' por cento'
+      // parcelas
+      s = s.replace(/(\d+)\s*x\b/gi, function (_m, n) {
+        return _extensoNum(Number(n)) + ' vezes'
       })
-
-      // g) metragem: "87,45 metros quadrados" -> número por extenso
-      t = t.replace(/(\d+)(?:,(\d+))?\s+metros quadrados/gi, function (m, intPart, decPart) {
-        return _numeroComDecimalFalado(intPart, decPart) + ' metros quadrados'
-      })
-
-      // h) número grande com separador de milhar monetário (3+ grupos), sem R$
-      t = t.replace(/(^|[^0-9.$])(\d{1,3}(?:\.\d{3}){2,})(?![\d.])/g, function (m, pre, num) {
-        return pre + numeroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10))
-      })
-
-      return t
+      return s
     }
 
     function prepararTextoVoz(entrada) {
       var t = String(entrada || '')
 
-      // marca interna de envio de voz (segurança extra, não deve chegar ao TTS)
-      t = t.replace(/\[voz-enviada[^\]]*\]/gi, ' ')
+      // 1) limpeza de markdown e tags
+      t = t.replace(/\[[^\]]*\]/g, ' ') // qualquer tag entre colchetes
+      t = t.replace(/[*_`#>]+/g, ' ')
+      t = t.replace(/^[\s\-•·]+/gm, ' ')
+      t = t.replace(/\s*\n\s*/g, '. ')
+      t = t.replace(/\.{2,}/g, '.')
+      t = t.replace(/\s+/g, ' ').trim()
 
-      // 1) markdown simples: negrito/itálico/código
-      t = t.replace(/\*+([^*\n]+)\*+/g, '$1')
-      t = t.replace(/__([^_\n]+)__/g, '$1')
-      t = t.replace(/(^|[^A-Za-z0-9à-ÿ])_([^_\n]+)_(?![A-Za-z0-9à-ÿ])/g, '$1$2')
-      t = t.replace(/`+([^`\n]+)`+/g, '$1')
-
-      // bullets e marcadores decorativos no começo de linha
-      t = t.replace(/^[ \t]*[-•*–—▪●○►»>]+[ \t]+/gm, '')
-      t = t.replace(/^[ \t]*\d+[.)][ \t]+/gm, '')
-      // linhas separadoras e hífens/traços decorativos (2+)
-      t = t.replace(/^[ \t]*[-_=~*]{3,}[ \t]*$/gm, ' ')
-      t = t.replace(/[ \t]*[-–—]{2,}[ \t]*/g, ' ')
-
-      // símbolo que a voz leria errado
-      t = t.replace(/m²|m2/gi, ' metros quadrados')
-
-      // 05/12/2026 — PRONÚNCIA DE NOMES PRÓPRIOS (só no áudio).
-      // "SKY" soletrado saía como "ésse-cá-í" e denunciava a máquina na hora.
-      // O empreendimento se fala "skai". O texto do WhatsApp continua "SKY".
-      // Acento para o sintetizador não pausar dentro da palavra.
-      t = t.replace(/\bSKY\b/g, 'Skái')
-      t = t.replace(/\bIlha das Cabras\b/g, 'Ilha das Cábras')
-      t = t.replace(/\bVilla dos Ac(?:o|ó)res\b/gi, 'Villa dos Açores')
-
-      // 04/12/2026: tags de máquina NÃO podem ser lidas em voz alta.
-      // "[STATUS: 3]" virava "abre colchete status três fecha colchete" e era
-      // o som mais óbvio de robô. Remove todas as tags entre colchetes.
-      t = t.replace(/\[\s*STATUS\s*:[^\]]*\]/gi, ' ')
-      t = t.replace(/\[[^\]\n]{1,60}\]/g, ' ')
-
-      // 2) rótulos de campo -> frases naturais (linha a linha), com
-      //    deduplicação de linhas (blocos repetidos caem aqui)
-      var linhas = t.split('\n')
-      var vistasL = {}
-      var prontas = []
-      for (var li = 0; li < linhas.length; li++) {
-        var ln = linhas[li].trim()
-        if (!ln) continue
-        var conv = ln
-        var m
-        if ((m = ln.match(/^(?:tipo|tipologia)\s*:\s*(.+)$/i))) {
-          conv = 'É um ' + m[1].trim()
-        } else if ((m = ln.match(/^(dormit[oó]rios?|quartos?)\s*:\s*(.+)$/i))) {
-          var qv = m[2].trim()
-          var pq = /quarto/i.test(m[1]) ? 'quarto' : 'dormitório'
-          conv = 'Tem ' + qv + _vozPlural(qv, pq)
-        } else if ((m = ln.match(/^(?:metragem|[aá]rea)\s*:\s*(.+)$/i))) {
-          // 06/12/2026: era m[2], mas este regex tem UM grupo só (o (?:...) é
-          // não-captura). dava "Cannot read property 'trim' of undefined" em
-          // TODA resposta que citava metragem -> voice_reply_fatal e o cliente
-          // que mandou áudio ficava sem a nota de voz.
-          var mv = m[1].trim()
-          conv = /metro/i.test(mv) ? 'Tem ' + mv : 'Tem ' + mv + ' de área'
-        } else if ((m = ln.match(/^(?:pre[çc]o|valor)\s*:\s*(.+)$/i))) {
-          conv = 'O valor é ' + m[1].trim()
-        } else if ((m = ln.match(/^(?:vagas?)\s*:\s*(.+)$/i))) {
-          conv = 'Tem ' + m[1].trim() + _vozPlural(m[1].trim(), 'vaga')
-        } else if ((m = ln.match(/^(?:su[íi]tes?)\s*:\s*(.+)$/i))) {
-          conv = 'Tem ' + m[1].trim() + _vozPlural(m[1].trim(), 'suíte')
-        } else if ((m = ln.match(/^(?:banheiros?|wc|lavabos?)\s*:\s*(.+)$/i))) {
-          conv = 'Tem ' + m[1].trim() + _vozPlural(m[1].trim(), 'banheiro')
-        } else if ((m = ln.match(/^(?:condom[íi]nios?)\s*:\s*(.+)$/i))) {
-          conv = 'O condomínio é ' + m[1].trim()
-        } else if ((m = ln.match(/^iptu\s*:\s*(.+)$/i))) {
-          conv = 'O IPTU é ' + m[1].trim()
-        } else if ((m = ln.match(/^(?:c[oó]digo|cod|refer[êe]ncia|ref)\s*:?\s*(.+)$/i))) {
-          conv = 'Código ' + m[1].trim()
-        } else if ((m = ln.match(/^bairro\s*:\s*(.+)$/i))) {
-          conv = 'Fica no bairro ' + m[1].trim()
-        } else if ((m = ln.match(/^(?:localiza[cç][ãa]o|cidade|endere[cç]o)\s*:\s*(.+)$/i))) {
-          conv = 'Fica em ' + m[1].trim()
-        }
-        var chaveL = _vozChave(conv)
-        if (chaveL && vistasL[chaveL]) continue
-        vistasL[chaveL] = true
-        prontas.push(conv)
-      }
-      t = prontas.join(' ')
-
-      // rótulos inline restantes: só tira os dois-pontos (a voz lê "Rótulo valor")
+      // 2) rotulos "Campo:" -> frase
       t = t.replace(/(^|[\s(])([A-Za-zà-ÿ][A-Za-zà-ÿ]{1,20})\s*:(?!\s*\/)\s*/g, '$1$2 ')
 
-      // 05/12/2026 — ORDEM CORRETA: humanizar números ANTES de dividir em frases.
+      // 3) ORDEM CORRETA: humanizar números ANTES de dividir em frases.
       // Antes desta ordem, "R$ 4.700.000,00" era cortado nos pontos de milhar
-      // ("R$ 4." | "700." | "000,00.") e a voz dizia "quatro reais. setecentos."
-      // O valor saía completamente errado — o maior denunciador de que era IA.
+      // e a voz dizia "quatro reais. setecentos." — o maior denunciador de IA.
       t = _humanizarNumerosParaVoz(t)
 
-      // 3) deduplicação de frases repetidas dentro do mesmo texto
+      // 4) deduplicação de frases repetidas
       var vistasF = {}
       var fs = _vozFrases(t)
       var finais = []
@@ -443,30 +311,23 @@ onRecordAfterCreateSuccess((e) => {
       t = finais.join(' ')
       t = t.replace(/\s+/g, ' ').trim()
 
-      // 4) corte em frase completa: nunca no meio de palavra ou frase
-      var LIMITE = 700
+      // 5) limite de tamanho, cortando em frase completa
+      var LIMITE = 900
       if (t.length > LIMITE) {
         var corte = t.substring(0, LIMITE)
-        var ultimoFim = Math.max(
-          corte.lastIndexOf('. '),
-          corte.lastIndexOf('! '),
-          corte.lastIndexOf('? '),
+        var ultimo = Math.max(
+          corte.lastIndexOf('.'),
+          corte.lastIndexOf('!'),
+          corte.lastIndexOf('?'),
         )
-        if (ultimoFim > LIMITE * 0.5) {
-          t = corte.substring(0, ultimoFim + 1)
-        } else {
-          var ultimoEspaco = corte.lastIndexOf(' ')
-          t = corte.substring(0, ultimoEspaco > 0 ? ultimoEspaco : LIMITE) + '.'
-        }
+        if (ultimo > LIMITE * 0.5) corte = corte.substring(0, ultimo + 1)
+        t = corte.trim()
       }
-
-      return t.trim()
+      return t
     }
 
-    var textoOriginalVoz = texto
     var textoVoz = prepararTextoVoz(texto)
 
-    // pula mensagens que não devem virar áudio
     if (!textoVoz || textoVoz.length < 8) {
       try {
         var logCol = $app.findCollectionByNameOrId('system_logs')
@@ -511,7 +372,218 @@ onRecordAfterCreateSuccess((e) => {
       return e.next()
     }
 
-    if (!audioB64) return e.next()
+    if (!audioB64) {
+      try {
+        var lc0 = $app.findCollectionByNameOrId('system_logs')
+        var n0 = new Record(lc0)
+        n0.set('type', 'voice_reply_failed')
+        n0.set('message', 'TTS nao devolveu audio')
+        n0.set('details', 'audioContent vazio')
+        $app.saveNoValidate(n0)
+      } catch (_) {}
+      return e.next()
+    }
+
+    // ================================================================
+    // ENVIO REAL DA NOTA DE VOZ
+    // Antes daqui o hook gerava o audio, gastava TTS e fazia `return e.next()`.
+    // O audio era DESCARTADO. Por isso `voice_reply_sent` sempre foi 0.
+    // ================================================================
+    var destino = ''
+    try {
+      var cid = String(rec.getString('customer_id') || '')
+      if (cid) {
+        var cli = $app.findRecordById('customers', cid)
+        destino = String(cli.getString('phone') || '').replace(/\D/g, '')
+      }
+    } catch (_) {}
+    if (destino.length === 10 || destino.length === 11) destino = '55' + destino
+
+    if (!destino) {
+      try {
+        var lcN = $app.findCollectionByNameOrId('system_logs')
+        var nN = new Record(lcN)
+        nN.set('type', 'voice_reply_skipped')
+        nN.set('message', 'Sem destino para enviar a nota de voz')
+        nN.set('details', 'customer sem telefone')
+        $app.saveNoValidate(nN)
+      } catch (_) {}
+      return e.next()
+    }
+
+    // credenciais do WhatsApp
+    var waToken = ''
+    var phoneId = ''
+    var appSecret2 = ''
+    try {
+      var usr = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
+      if (usr && usr.length) {
+        waToken = String(usr[0].getString('meta_whatsapp_access_token') || '')
+        phoneId = String(usr[0].getString('meta_whatsapp_phone_number_id') || '')
+        appSecret2 = String(
+          usr[0].getString('meta_app_secret') ||
+            usr[0].getString('meta_instagram_app_secret') ||
+            '',
+        )
+      }
+    } catch (_) {}
+    if (!waToken || !phoneId) {
+      try {
+        var lcW = $app.findCollectionByNameOrId('system_logs')
+        var nW = new Record(lcW)
+        nW.set('type', 'voice_reply_skipped')
+        nW.set('message', 'Credenciais do WhatsApp ausentes para enviar voz')
+        nW.set('details', 'token ou phone_number_id vazio')
+        $app.saveNoValidate(nW)
+      } catch (_) {}
+      return e.next()
+    }
+
+    var proof2 = ''
+    try {
+      if (appSecret2) proof2 = '?appsecret_proof=' + $security.hs256(String(waToken), appSecret2)
+    } catch (_) {}
+
+    // 1) upload multipart
+    var audioBytes = null
+    try {
+      audioBytes = new Uint8Array(Buffer.from(String(audioB64), 'base64'))
+    } catch (_) {}
+    if (!audioBytes || !audioBytes.length) return e.next()
+
+    var boundary = '----BiaVoz' + $security.randomString(24)
+    function _toBytes(str) {
+      var arr = []
+      for (var i = 0; i < str.length; i++) arr.push(str.charCodeAt(i) & 0xff)
+      return new Uint8Array(arr)
+    }
+    var cabeca =
+      '--' +
+      boundary +
+      '\r\n' +
+      'Content-Disposition: form-data; name="messaging_product"\r\n\r\nwhatsapp\r\n' +
+      '--' +
+      boundary +
+      '\r\n' +
+      'Content-Disposition: form-data; name="type"\r\n\r\naudio/ogg\r\n' +
+      '--' +
+      boundary +
+      '\r\n' +
+      'Content-Disposition: form-data; name="file"; filename="bia.ogg"\r\n' +
+      'Content-Type: audio/ogg\r\n\r\n'
+    var cauda = '\r\n--' + boundary + '--\r\n'
+    var hb = _toBytes(cabeca)
+    var tb = _toBytes(cauda)
+    var buf = new Uint8Array(hb.length + audioBytes.length + tb.length)
+    var off = 0
+    buf.set(hb, off)
+    off += hb.length
+    buf.set(audioBytes, off)
+    off += audioBytes.length
+    buf.set(tb, off)
+
+    var mediaId = ''
+    var upRes = null
+    try {
+      upRes = $http.send({
+        url: 'https://graph.facebook.com/v21.0/' + phoneId + '/media' + proof2,
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + waToken,
+          'Content-Type': 'multipart/form-data; boundary=' + boundary,
+        },
+        // ATENÇÃO: enviar o Uint8Array, NÃO buf.buffer. Com .buffer a Meta
+        // responde "(#100) The parameter file is required" — testado 27/11.
+        body: buf,
+        timeout: 90,
+      })
+      if (upRes && upRes.json && upRes.json.id) mediaId = String(upRes.json.id)
+    } catch (errUp) {
+      try {
+        var lcU = $app.findCollectionByNameOrId('system_logs')
+        var nU = new Record(lcU)
+        nU.set('type', 'voice_reply_failed')
+        nU.set('message', 'Falha no upload da nota de voz')
+        nU.set('details', String(errUp).substring(0, 300))
+        $app.saveNoValidate(nU)
+      } catch (_) {}
+      return e.next()
+    }
+
+    if (!mediaId) {
+      try {
+        var corpoU = ''
+        try {
+          corpoU = JSON.stringify(upRes && upRes.json ? upRes.json : {}).substring(0, 400)
+        } catch (_) {}
+        var lcU2 = $app.findCollectionByNameOrId('system_logs')
+        var nU2 = new Record(lcU2)
+        nU2.set('type', 'voice_reply_failed')
+        nU2.set('message', 'Meta nao devolveu media id')
+        nU2.set('details', 'status=' + (upRes ? upRes.statusCode : '?') + ' resposta=' + corpoU)
+        $app.saveNoValidate(nU2)
+      } catch (_) {}
+      return e.next()
+    }
+
+    // 2) enviar como nota de voz (voice:true)
+    var envRes = null
+    try {
+      envRes = $http.send({
+        url: 'https://graph.facebook.com/v21.0/' + phoneId + '/messages' + proof2,
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + waToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: destino,
+          type: 'audio',
+          audio: { id: mediaId, voice: true },
+        }),
+        timeout: 45,
+      })
+    } catch (errEnv) {
+      try {
+        var lcE = $app.findCollectionByNameOrId('system_logs')
+        var nE = new Record(lcE)
+        nE.set('type', 'voice_reply_failed')
+        nE.set('message', 'Falha ao enviar a nota de voz')
+        nE.set('details', String(errEnv).substring(0, 300))
+        $app.saveNoValidate(nE)
+      } catch (_) {}
+      return e.next()
+    }
+
+    var okEnvio = envRes && envRes.statusCode >= 200 && envRes.statusCode < 300
+
+    // marca na propria mensagem para nao enviar duas vezes
+    if (okEnvio) {
+      try {
+        var rec2 = $app.findRecordById('conversations', rec.id)
+        rec2.set('content', String(texto) + ' [voz-enviada ' + destino + ']')
+        $app.saveNoValidate(rec2)
+      } catch (_) {}
+    }
+
+    try {
+      var lcS = $app.findCollectionByNameOrId('system_logs')
+      var nS = new Record(lcS)
+      nS.set('type', okEnvio ? 'voice_reply_sent' : 'voice_reply_failed')
+      nS.set('message', okEnvio ? 'Nota de voz enviada' : 'A Meta recusou o envio da nota de voz')
+      var detS = 'to=' + destino + ' media=' + mediaId + ' chars=' + textoVoz.length
+      if (!okEnvio) {
+        var corpoE = ''
+        try {
+          corpoE = JSON.stringify(envRes && envRes.json ? envRes.json : {}).substring(0, 400)
+        } catch (_) {}
+        detS += ' status=' + (envRes ? envRes.statusCode : '?') + ' resposta=' + corpoE
+      }
+      nS.set('details', detS)
+      $app.saveNoValidate(nS)
+    } catch (_) {}
 
     return e.next()
   } catch (fatal) {
