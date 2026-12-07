@@ -110,8 +110,13 @@ routerAdd('GET', '/backend/v1/bia/regra/telefone', (e) => {
     if (dir && !jaTemRule) {
       try {
         dir.set('rule_text', ruleAtual + BLOCO)
-        $app.save(dir)
-        step('gravar rule_text', 'ok', 'bloco anexado no fim')
+        // `rule_text` declara max 5000 no schema, mas a diretriz já guarda
+        // 23609 chars: ela foi gravada sem validação desde a origem. Salvar com
+        // `$app.save` estoura "Must be no more than 5000 character(s)" e o bloco
+        // nunca entra. `saveNoValidate` é o mesmo caminho que já a mantém viva —
+        // e o objetivo aqui é ANEXAR no fim, nunca reescrever o que existe.
+        $app.saveNoValidate(dir)
+        step('gravar rule_text', 'ok', 'bloco anexado no fim (saveNoValidate)')
       } catch (errR) {
         step('gravar rule_text', 'fail', String(errR).substring(0, 200))
       }
