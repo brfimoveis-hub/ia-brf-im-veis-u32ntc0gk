@@ -348,7 +348,9 @@ function handleMetaGenericWebhookPost(e) {
               const customer = new Record(customersCol)
               customer.set('user_id', globalUserId)
               customer.set('name', commenterName)
-              customer.set('status', 'Novo')
+              // CORRECAO 08/12/2026: 'Novo' nao existe no SELECT de customers.status.
+              // Gravar 'Novo' faz o save falhar e a mensagem ser descartada.
+              customer.set('status', '1. Acolhimento')
               customer.set('source', 'Meta')
               customer.set(
                 'notes',
@@ -391,7 +393,7 @@ function handleMetaGenericWebhookPost(e) {
               const customer = new Record(customersCol)
               customer.set('user_id', globalUserId)
               customer.set('name', contactName)
-              customer.set('status', 'Novo')
+              customer.set('status', '1. Acolhimento')
               customer.set('source', 'Meta')
               customer.set(
                 'notes',
@@ -435,7 +437,7 @@ function handleMetaGenericWebhookPost(e) {
               customer = new Record(customersCol)
               customer.set('user_id', globalUserId)
               customer.set('name', contactName)
-              customer.set('status', 'Novo')
+              customer.set('status', '1. Acolhimento')
               customer.set('source', 'Meta')
               customer.set('notes', 'FB Sender ID: ' + senderId + '\nOrigin: Meta Facebook')
               $app.save(customer)
@@ -497,7 +499,7 @@ function handleMetaGenericWebhookPost(e) {
               customer = new Record(customersCol)
               customer.set('user_id', globalUserId)
               customer.set('name', contactName)
-              customer.set('status', 'Novo')
+              customer.set('status', '1. Acolhimento')
               customer.set('source', 'Meta')
               customer.set(
                 'notes',
