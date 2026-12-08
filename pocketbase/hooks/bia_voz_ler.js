@@ -256,6 +256,62 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
         if (total > 260 || escolhidas.length >= 2) break
       }
 
+      // ============================================================
+      // DOIS TIPOS DE RESPOSTA COM LISTA — cada um pede uma fala diferente:
+      //
+      // (A) TABELA DE PRECOS (item com 2+ valores): a voz NUNCA le a tabela.
+      //     Ela da UM exemplo: tipologia, metragem e o valor inicial.
+      //
+      // (B) LISTA DE CONVERSA (seguranca, valorizacao, lazer...): aqui a voz
+      //     PRECISA falar os pontos, porque eles SAO a resposta.
+      // ============================================================
+      var pontosFalados = ''
+      var exemploTabela = ''
+      var ehTabela = false
+      for (var tt = 0; tt < itens.length; tt++) {
+        if ((String(itens[tt] || '').match(/R\$/g) || []).length >= 2) ehTabela = true
+      }
+
+      if (ehTabela) {
+        for (var ti = 0; ti < itens.length; ti++) {
+          var linh = String(itens[ti] || '').trim()
+          if (!linh) continue
+          var mT = linh.match(/(\d+)\s*su[ií]tes?/i)
+          var mA = linh.match(/(\d+(?:[.,]\d+)?)\s*m²/i)
+          var mS = linh.match(/(\d+)\s*vagas?/i)
+          if (!mT && !mA) continue
+          var pp = []
+          if (mT) pp.push(mT[1] + ' suítes')
+          if (mA) pp.push('com ' + mA[1].replace(',', ' e ') + ' metros quadrados')
+          if (mS) pp.push('e ' + mS[1] + ' vagas')
+          var mv = linh.match(/R\$\s*([0-9][0-9\s\u00a0.,]*[0-9]|[0-9])/)
+          var vt = ''
+          if (mv) vt = ' O valor começa em R$ ' + mv[1] + '.'
+          exemploTabela = 'Uma das opções tem ' + pp.join(' ') + '.' + vt
+          break
+        }
+      } else if (itens.length > 0) {
+        var uteisItem = []
+        for (var ii = 0; ii < itens.length; ii++) {
+          var itx = String(itens[ii] || '').trim()
+          if (!itx) continue
+          if (HE_CABECALHO.test(itx)) continue
+          var rotulo = ''
+          var mr = itx.match(/^([^:]{2,28}):\s*(.+)$/)
+          if (mr) {
+            rotulo = mr[1].trim()
+            itx = mr[2].trim()
+          }
+          var fimFrase = itx.search(/[.;](\s|$)/)
+          if (fimFrase > 20) itx = itx.substring(0, fimFrase)
+          if (itx.split(/\s+/).length < 3) continue
+          if (itx.length > 170) itx = itx.substring(0, 170).replace(/[\s,;]+\S*$/, '')
+          uteisItem.push(rotulo ? rotulo.toLowerCase() + ': ' + itx : itx)
+          if (uteisItem.length >= 3) break
+        }
+        if (uteisItem.length > 0) pontosFalados = uteisItem.join('. ') + '.'
+      }
+
       // O PRECO e o que o cliente pediu: se nenhuma frase escolhida tem valor,
       // troca a ultima por uma que tenha. Audio respondendo "quanto custa" sem
       // falar preco nao serve.
@@ -293,6 +349,18 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
           break
         }
         if (base && !/[.!?]$/.test(base)) base += '.'
+      }
+
+      // TABELA tem precedencia: e o que o cliente pediu (preco, metragem).
+      if (exemploTabela) {
+        base = exemploTabela
+      } else if (pontosFalados) {
+        var abertura = escolhidas.length > 0 ? escolhidas[0] : ''
+        var juntos = []
+        if (abertura) juntos.push(abertura)
+        juntos.push(pontosFalados)
+        if (pergunta) juntos.push(pergunta)
+        base = juntos.join(' ')
       }
 
       if (!base) base = pergunta
@@ -426,6 +494,15 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
       t = t.replace(/(^|[.!?]\s+)([a-zà-ÿ])/g, function (m, pre, letra) {
         return pre + letra.toUpperCase()
       })
+
+      // rotulo de lista seguido de artigo: "Valorizacao a regiao" soa errado
+      // em voz -> "Valorizacao. A regiao".
+      t = t.replace(
+        /\b(Valoriza[çc][ãa]o|Seguran[çc]a|Localiza[çc][ãa]o|Diferenciais)\s+(a|o|as|os|em|com)\s/g,
+        function (m, rot, art) {
+          return rot + '. ' + art.toUpperCase() + ' '
+        },
+      )
 
       return t
     }

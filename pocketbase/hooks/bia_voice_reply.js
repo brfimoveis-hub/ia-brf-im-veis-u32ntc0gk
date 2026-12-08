@@ -287,6 +287,15 @@ onRecordAfterCreateSuccess((e) => {
       if (p.inteiro < 1000) {
         var t = cardinal(p.inteiro) + ' reais'
         if (p.cents > 0) t += ' e ' + cardinal(p.cents) + ' centavos'
+        // rotulo de lista seguido de artigo: "Valorizacao a regiao" soa errado
+        // em voz -> "Valorizacao. A regiao".
+        t = t.replace(
+          /\b(Valoriza[çc][ãa]o|Seguran[çc]a|Localiza[çc][ãa]o|Diferenciais)\s+(a|o|as|os|em|com)\s/g,
+          function (m, rot, art) {
+            return rot + '. ' + art.toUpperCase() + ' '
+          },
+        )
+
         return t
       }
       // Preco alto ninguem fala ao centavo: arredonda para o milhar, PARA
@@ -401,45 +410,81 @@ onRecordAfterCreateSuccess((e) => {
         if (total > 260 || escolhidas.length >= 2) break
       }
 
-      // O PRECO e o que o cliente pediu: se nenhuma frase escolhida tem valor,
-      // troca a ultima por uma que tenha. Audio respondendo "quanto custa" sem
-      // falar preco nao serve.
-      var temValor = false
-      for (var vv = 0; vv < escolhidas.length; vv++) {
-        if (escolhidas[vv].indexOf('R$') !== -1) temValor = true
+      // ============================================================
+      // DOIS TIPOS DE RESPOSTA COM LISTA — cada um pede uma fala diferente:
+      //
+      // (A) TABELA DE PRECOS (item com 2+ valores): a voz NUNCA le a tabela.
+      //     Ela da UM exemplo: tipologia, metragem e o valor inicial.
+      //     Caso real de 07/12: pediu preco e ela recitou a planilha inteira.
+      //
+      // (B) LISTA DE CONVERSA (seguranca, valorizacao, lazer...): aqui a voz
+      //     PRECISA falar os pontos, porque eles SAO a resposta.
+      //     Caso real de 08/12: perguntou "seguranca e valorizacao" e o audio
+      //     descartava a lista — nao respondia nada.
+      // ============================================================
+      var ehTabela = false
+      for (var tt = 0; tt < itens.length; tt++) {
+        if ((String(itens[tt] || '').match(/R\$/g) || []).length >= 2) ehTabela = true
       }
-      if (!temValor && escolhidas.length > 0) {
-        for (var vc = 0; vc < uteis.length; vc++) {
-          var candV = uteis[vc]
-          if (!candV || candV === pergunta) continue
-          if (candV.indexOf('R$') === -1) continue
-          if ((candV.match(/R\$/g) || []).length >= 3) continue
-          escolhidas[escolhidas.length - 1] = candV
+
+      var pontosFalados = ''
+      var exemploDeTabela = ''
+
+      if (ehTabela) {
+        // (A) um exemplo, com o valor inicial
+        for (var ti = 0; ti < itens.length; ti++) {
+          var linh = String(itens[ti] || '').trim()
+          if (!linh) continue
+          var mT = linh.match(/(\d+)\s*su[ií]tes?/i)
+          var mA = linh.match(/(\d+(?:[.,]\d+)?)\s*m²/i)
+          var mS = linh.match(/(\d+)\s*vagas?/i)
+          if (!mT && !mA) continue
+          var partes = []
+          if (mT) partes.push(mT[1] + ' suítes')
+          if (mA) partes.push('com ' + mA[1].replace(',', ' e ') + ' metros quadrados')
+          if (mS) partes.push('e ' + mS[1] + ' vagas')
+          var mv = linh.match(/R\$\s*([0-9][0-9\s\u00a0.,]*[0-9]|[0-9])/)
+          var valorTxt = ''
+          if (mv) valorTxt = ' O valor começa em R$ ' + mv[1] + '.'
+          exemploDeTabela = 'Uma das opções tem ' + partes.join(' ') + '.' + valorTxt
           break
         }
+        if (!exemploDeTabela) exemploDeTabela = escolhidas.join(' ').trim()
+      } else if (itens.length > 0) {
+        // (B) fala os pontos que respondem a pergunta
+        var uteisItem = []
+        for (var ii = 0; ii < itens.length; ii++) {
+          var itx = String(itens[ii] || '').trim()
+          if (!itx) continue
+          if (HE_CABECALHO.test(itx)) continue
+          var rotulo = ''
+          var mr = itx.match(/^([^:]{2,28}):\s*(.+)$/)
+          if (mr) {
+            rotulo = mr[1].trim()
+            itx = mr[2].trim()
+          }
+          var fimFrase = itx.search(/[.;](\s|$)/)
+          if (fimFrase > 20) itx = itx.substring(0, fimFrase)
+          if (itx.split(/\s+/).length < 3) continue
+          if (itx.length > 170) itx = itx.substring(0, 170).replace(/[\s,;]+\S*$/, '')
+          uteisItem.push(rotulo ? rotulo.toLowerCase() + ': ' + itx : itx)
+          if (uteisItem.length >= 3) break
+        }
+        if (uteisItem.length > 0) pontosFalados = uteisItem.join('. ') + '.'
       }
 
       var base = escolhidas.join(' ').trim()
 
-      // mensagem so com lista: fala o conteudo do primeiro item util, SEM preco
-      // (o dado completo ja vai no texto do WhatsApp)
-      if (!base && itens.length > 0) {
-        for (var it = 0; it < itens.length; it++) {
-          var item = String(itens[it] || '').trim()
-          if (!item) continue
-          item = item.replace(/R\$\s*[0-9][0-9\s\u00a0.,]*/g, ' ')
-          item = item.replace(/\b(faixa de custo|pre[çc]o por)\b[^.;]*/gi, ' ')
-          item = item.replace(/^[^:]{1,26}:\s*/, '')
-          item = item
-            .replace(/\s{2,}/g, ' ')
-            .replace(/^[\s,;]+/, '')
-            .replace(/[\s,;]+$/, '')
-            .trim()
-          if (item.split(/\s+/).length < 4) continue
-          base = (nomeAchado ? nomeAchado + '. ' : '') + item
-          break
-        }
-        if (base && !/[.!?]$/.test(base)) base += '.'
+      // TABELA tem precedencia: e o que o cliente pediu (preco, metragem).
+      if (exemploDeTabela) {
+        base = exemploDeTabela
+      } else if (pontosFalados) {
+        var abertura = escolhidas.length > 0 ? escolhidas[0] : ''
+        var juntos = []
+        if (abertura) juntos.push(abertura)
+        juntos.push(pontosFalados)
+        if (pergunta) juntos.push(pergunta)
+        base = juntos.join(' ')
       }
 
       if (!base) base = pergunta
