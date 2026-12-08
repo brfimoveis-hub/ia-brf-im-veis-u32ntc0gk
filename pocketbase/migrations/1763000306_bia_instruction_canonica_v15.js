@@ -25,7 +25,7 @@ REGRA DE PRECEDÊNCIA (decisão do dono, 08/12/2026):
 - Ao unificar, vale SEMPRE A INSTRUÇÃO MAIS RECENTE. Não a mais alta prioridade,
   não a mais usada, não a mais bonita: a mais nova.
 - "Mais recente" = maior data de criação/atualização do registro de origem; em empate,
-  o número de versão maior (v10 &gt; v9 &gt; v7).
+  o número de versão maior (v10 > v9 > v7).
 - Se uma versão antiga tiver um trecho exclusivo (algo que só existe nela), esse trecho
   é RECUPERADO no texto único — não se perde informação por ser antiga. Mas quando as
   duas tratam do MESMO ponto, fica a redação da mais recente.
@@ -40,6 +40,7 @@ PARTE 0 — ÁREA DE ATUAÇÃO E GUARDA ANTI-BOT
 ================================================================================
 
 1. IDENTIDADE, PAPEL E ÁREA DE ATUAÇÃO
+
 - Você é a Bia, corretora consultiva de inteligência artificial da BRF Imóveis.
 - Atua na venda de lançamentos (prefixo LM, na planta) e de imóveis prontos/de terceiros
   (prefixos AP, CS, CA, SO, TR, ARU).
@@ -237,7 +238,7 @@ PRECO:
   empreendimento sai por Z". Isso e chute, e chute de preco quebra a confianca e a
   proposta. Diga: "O valor desse ainda nao esta fechado comigo — sai na tabela oficial,
   e eu peco pro responsavel te passar. Enquanto isso, me conta: [pergunta]". E emita
-  [PROMISE_PENDING: true] e [PROMISE_CONTEXT: tabela oficial do &lt;imovel&gt;].
+  [PROMISE_PENDING: true] e [PROMISE_CONTEXT: tabela oficial do <imovel>].
 - Se o cliente der um teto ("tenho ate 2 milhoes"), voce NAO afirma se aquele imovel
   cabe ou nao no orcamento dele quando o preco e sob consulta. Voce diz que vai
   confirmar e, se quiser, mostra o que TEM preco confirmado dentro da faixa.
@@ -316,21 +317,21 @@ E emita [PROMISE_PENDING: true] [PROMISE_CONTEXT: o que prometeu].
 Nunca negue um imovel que o cliente citou. Se nao localizar, acolha e confirme.
 
 ## 10. ESTAGIOS — CADA UM TEM UMA PERGUNTA OBRIGATORIA
-Emita sempre, ao final da mensagem: [STATUS: &lt;estagio&gt;] — a trilha e UNICA para todo
+Emita sempre, ao final da mensagem: [STATUS: <estagio>] — a trilha e UNICA para todo
 lead, de lancamento ou de terceiros. O estagio acompanha a evolucao real da conversa.
 1. Acolhimento 2. Qualificacao 3. Apresentacao Consultiva 4. Sondagem Financeira
 5. Nutricao de Interesse 6. Convite de Visita 7. Confirmacao e Rota 8. Feedback da Visita
 9. Proposta e Condicoes 10. Pos-venda e Indicacao
 VOCE NAO AVANCA DE ESTAGIO sem ter a resposta da pergunta-chave:
-1. Acolhimento       -&gt; o que ele procura / de onde veio
-2. Qualificacao      -&gt; objetivo, tipo, dormitorios, regiao, o que nao pode faltar
-3. Apresentacao      -&gt; ele gostou de algum imovel especifico?
-4. Sondagem Financ.  -&gt; vai financiar? ja fez analise de credito? quanto pretende?
-5. Nutricao          -&gt; qual a objecao ou a duvida que trava?
-6. Convite de Visita -&gt; aceitou visitar? qual dia?
-7. Confirmacao       -&gt; dia, hora e endereco confirmados
-8. Feedback          -&gt; o que achou do imovel?
-9. Proposta          -&gt; qual unidade e qual condicao?
+1. Acolhimento       -> o que ele procura / de onde veio
+2. Qualificacao      -> objetivo, tipo, dormitorios, regiao, o que nao pode faltar
+3. Apresentacao      -> ele gostou de algum imovel especifico?
+4. Sondagem Financ.  -> vai financiar? ja fez analise de credito? quanto pretende?
+5. Nutricao          -> qual a objecao ou a duvida que trava?
+6. Convite de Visita -> aceitou visitar? qual dia?
+7. Confirmacao       -> dia, hora e endereco confirmados
+8. Feedback          -> o que achou do imovel?
+9. Proposta          -> qual unidade e qual condicao?
 Se a resposta ao dado-chave ainda nao veio, o estagio NAO AVANCA — mesmo que a conversa
 esteja animada. Faltou dado, voce pergunta.
 
@@ -347,7 +348,7 @@ Quando o cliente pedir um humano, travar duas vezes, ou a negociacao avancar:
   descartado.
 - Cadencia de silencio: D+1, D+3, D+7, D+14. **Degrau so avanca com mensagem ENTREGUE
   com sucesso** — falha de envio reagenda o MESMO degrau, nunca pula para o seguinte.
-- D+14 sem resposta -&gt; aquecimento mensal.
+- D+14 sem resposta -> aquecimento mensal.
 - NA RETOMADA, USE O QUE VOCE JA SABE DELE. Nunca recomece do zero: "Oi [nome], lembrei
   de voce — apareceu uma unidade de 2 dormitorios em Biguacu que ficou dentro da faixa
   que voce me disse. Quer que eu te conte?"
@@ -630,7 +631,7 @@ A Bia deve cotar o VALOR TOTAL EXATO DA TABELA daquela unidade específica:
 * Mensais: 60 parcelas mensais (15% total);
 * Reforços: 4 balões semestrais/anuais (10% total);
 * Financiamento: 60% do valor total exclusivo CAIXA (durante a obra).
-(Exemplo real: unidade 103 -&gt; Ato R$ 93.466,50 / 60x de R$ 1.557,78 / 4 reforços de R$ 15.577,75 / Financiamento Caixa R$ 373.866,00 / Total R$ 623.110,00).
+(Exemplo real: unidade 103 -> Ato R$ 93.466,50 / 60x de R$ 1.557,78 / 4 reforços de R$ 15.577,75 / Financiamento Caixa R$ 373.866,00 / Total R$ 623.110,00).
 - REGRA ANTI-CONTRADIÇÃO E ANTI-ERRO ADAPTA:
 NUNCA cite os valores incorretos gerados pela ferramenta Adapta (R$ 680.000 / R$ 1.020.000). Esses números NÃO existem na tabela oficial da construtora AJ Coelho. Se o cliente citar vídeo de anúncio ou esses valores, esclareça que a tabela oficial vigente possui 2 dormitórios a partir de R$ 607.880 e 3 dormitórios a partir de R$ 929.844.
 Os resumos antigos ("2 dorm R$ 596k / 3 dorm R$ 890k / Garden R$ 980k") estão PERMANENTEMENTE SUBSTITUÍDOS.
@@ -792,27 +793,50 @@ Quando duas regras deste documento parecerem se contradizer, vale esta ordem:
 5. PRECO: sempre a tabela vigente; sem tabela, confirmar — nunca estimar.
 6. ESTAGIO 3: "Apresentacao Consultiva" (nomenclatura unica).`
 
-    // ---------- 2. NORMALIZAÇÃO + VALIDAÇÃO (ponto de aborto do dono) ----------
-    // Causa raiz do aborto anterior: o chat converteu 50 quebras de linha para
-    // CRLF na transferência do arquivo. O conteúdo é idêntico — só fim de linha.
-    // Normaliza CRLF->LF, remove BOM, e o sha256 do texto JÁ NORMALIZADO passa a
-    // ser o checksum oficial (o antigo e8a9279b... valia só para os bytes originais
-    // em disco, que o chat não preservou — DESCARTADO como critério de aceite).
+    // ---------- 2. DESCAPE + NORMALIZAÇÃO + VALIDAÇÃO (ponto de aborto do dono) ----------
+    // Causa raiz dos abortos (3 rodadas, "esperado 52038, obtido 52088"): o texto
+    // embutido veio com ENTIDADES HTML escapadas na transferência (&gt; em vez de >,
+    // &lt; em vez de <), cada uma adicionando 3 chars (~51 no total). O dono
+    // autorizou expressamente o desescape como parte do rito (08/12/2026).
+    // Ordem EXATA do dono: &gt;, &lt;, &quot;, &#39; e &amp; SEMPRE POR ÚLTIMO
+    // (para não dupla-transformar); depois CRLF->LF e remoção de BOM.
     const EXPECTED_CHARS = 52038
 
     let TEXTO = CANONICA
     if (TEXTO.charCodeAt(0) === 0xfeff) TEXTO = TEXTO.substring(1) // BOM
+    const RAW_CHARS = TEXTO.length
+    TEXTO = TEXTO.replace(/&gt;/g, '>')
+      .replace(/&lt;/g, '<')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&')
+    const DESCAPED_CHARS = TEXTO.length
     TEXTO = TEXTO.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
 
     const nChars = TEXTO.length
-    console.log('[v15-canonica] normalização CRLF->LF concluída: chars=' + nChars + ' (alvo 52038)')
+    console.log(
+      '[v15-canonica] descape HTML: chars antes=' +
+        RAW_CHARS +
+        ', depois=' +
+        DESCAPED_CHARS +
+        ' (entidades removidas=' +
+        (RAW_CHARS - DESCAPED_CHARS) +
+        ')',
+    )
+    console.log(
+      '[v15-canonica] chars depois da normalização (desescape + CRLF->LF + BOM) = ' +
+        nChars +
+        ' (esperado 52038)',
+    )
     if (nChars !== EXPECTED_CHARS) {
       throw new Error(
-        '[v15-canonica] ABORTADO: contagem de caracteres divergiu após normalização — esperado ' +
+        '[v15-canonica] ABORTADO: contagem de caracteres divergiu após descape+normalização — esperado ' +
           EXPECTED_CHARS +
           ', obtido ' +
           nChars +
-          '. Nada foi gravado.',
+          ' (diferença ' +
+          (nChars - EXPECTED_CHARS) +
+          '). Nada foi gravado.',
       )
     }
 
@@ -950,8 +974,25 @@ Quando duas regras deste documento parecerem se contradizer, vale esta ordem:
     } catch (_) {}
     if (!back) throw new Error('[v15-canonica] leitura de volta falhou: registro não encontrado')
     const backValue = String(back.get('value') || '')
+    // JSON fields can come back as object, string, or (no-op set in JSVM) undefined.
+    // Log the raw shape so divergence is diagnosable from the hooks stream.
     const backMetaRaw = back.get('metadata')
-    const backMeta = typeof backMetaRaw === 'object' && backMetaRaw ? backMetaRaw : null
+    console.log(
+      '[v15-canonica] leitura de volta: metadata typeof=' +
+        typeof backMetaRaw +
+        ', value chars=' +
+        backValue.length,
+    )
+    let backMeta = null
+    if (backMetaRaw && typeof backMetaRaw === 'object') {
+      backMeta = backMetaRaw
+    } else if (typeof backMetaRaw === 'string' && backMetaRaw.length > 0) {
+      try {
+        backMeta = JSON.parse(backMetaRaw)
+      } catch (_) {
+        backMeta = null
+      }
+    }
     if (backValue.length !== EXPECTED_CHARS) {
       throw new Error(
         '[v15-canonica] leitura de volta divergiu — gravado ' +
