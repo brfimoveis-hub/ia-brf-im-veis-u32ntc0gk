@@ -24,7 +24,10 @@ cronAdd('bia_t5_prova', '* * * * *', function () {
 
     var logEnviado = null
     try {
-      logEnviado = $app.findFirstRecordByFilter('system_logs', "type = 'bia_t5_prova' && message = 'enviado'")
+      logEnviado = $app.findFirstRecordByFilter(
+        'system_logs',
+        "type = 'bia_t5_prova' && message = 'enviado'",
+      )
     } catch (_) {}
 
     // -------- passo 2: enviar a fala do cliente --------
