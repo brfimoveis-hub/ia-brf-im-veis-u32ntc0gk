@@ -406,18 +406,29 @@ routerAdd('POST', '/backend/v1/bia/voice/say', (e) => {
   if (!voz) voz = 'pt-BR-Chirp3-HD-Kore'
   if (!/^pt-BR-[A-Za-z0-9-]+$/.test(voz)) return e.json(400, { ok: false, erro: 'voz inválida' })
 
-  // credenciais do WhatsApp
+  // credenciais do WhatsApp — MESMA FONTE do envio de texto provado
+  // (ai_auto_reply.js): só usuários com token E phone_number_id preenchidos.
+  // Antes pegava o usuário mais novo sem filtro, o que devolvia credenciais
+  // vazias quando existia usuário de teste recém-criado.
   var user = null
+  var waToken = ''
+  var phoneId = ''
+  var appSecret = ''
   try {
-    var us = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
+    var us = $app.findRecordsByFilter(
+      'users',
+      "meta_whatsapp_access_token != '' && meta_whatsapp_phone_number_id != ''",
+      '-created',
+      1,
+      0,
+    )
     if (us && us.length) user = us[0]
   } catch (_) {}
   if (!user) return e.json(500, { ok: false, erro: 'usuário do CRM não encontrado' })
-  var waToken = user.getString('meta_whatsapp_access_token') || ''
-  var phoneId = user.getString('meta_whatsapp_phone_number_id') || ''
+  waToken = user.getString('meta_whatsapp_access_token') || ''
+  phoneId = user.getString('meta_whatsapp_phone_number_id') || ''
   if (!waToken || !phoneId)
     return e.json(400, { ok: false, erro: 'credenciais do WhatsApp ausentes' })
-
   // autenticação Google
   var authHeader = null
   if (apiKey) {
@@ -575,7 +586,7 @@ routerAdd('POST', '/backend/v1/bia/voice/say', (e) => {
   // O projeto já usa $security.hs256 para isso no readiness.
   var proof = ''
   try {
-    var appSecret = user.getString('meta_app_secret') || ''
+    appSecret = user.getString('meta_app_secret') || ''
     if (!appSecret) appSecret = user.getString('meta_instagram_app_secret') || ''
     if (!appSecret) appSecret = String($os.getenv('META_APP_SECRET') || '')
     if (appSecret && waToken) {

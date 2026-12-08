@@ -648,6 +648,17 @@ onRecordAfterCreateSuccess((e) => {
     }
 
     var textoVoz = prepararTextoVoz(texto)
+    var textoLimpo = ''
+    try {
+      var conteudoBruto = String(rec.getString('content') || '')
+      textoLimpo = conteudoBruto
+        .replace(/\[[^\]]*\]/g, ' ')
+        .replace(/[*_`#>]/g, ' ')
+        .replace(/\s*\|\s*/g, '. ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+    } catch (_) {}
+    if (!textoLimpo) textoLimpo = String(texto || '')
 
     if (!textoVoz || textoVoz.length < 8) {
       try {
@@ -655,10 +666,198 @@ onRecordAfterCreateSuccess((e) => {
         var lg = new Record(logCol)
         lg.set('type', 'voice_reply_skipped')
         lg.set('message', 'Texto curto demais para voz')
-        lg.set('details', JSON.stringify({ motivo: 'texto_curto', chars: textoVoz.length }))
+        lg.set(
+          'details',
+          JSON.stringify({ motivo: 'texto_curto', chars: String(textoVoz || '').length }),
+        )
         $app.saveNoValidate(lg)
       } catch (_) {}
       return e.next()
+    }
+
+    // ------------------------------------------------------------------
+    // REDE DE PROTEÇÃO (pedido do dono, 08/12): se o envio da NOTA DE VOZ
+    // falhar por qualquer motivo (token, upload, erro da Meta), a rotina
+    // responde por TEXTO — a mensagem que a Bia já teria gerado — em vez de
+    // abortar em silêncio. Mesmo padrão do envio de texto feliz
+    // (ai_auto_reply.js): POST /messages com appsecret_proof.
+    // ------------------------------------------------------------------
+    function _enviarTextoProtecao(motivo, detalhe) {
+      try {
+        var lcT = $app.findCollectionByNameOrId('system_logs')
+        var nT = new Record(lcT)
+        nT.set('type', 'voice_reply_texto_fallback')
+        nT.set('message', 'Voz falhou — cliente recebeu a resposta por TEXTO')
+        nT.set(
+          'details',
+          'motivo=' +
+            String(motivo).substring(0, 200) +
+            ' | ' +
+            String(detalhe || '').substring(0, 300),
+        )
+        $app.saveNoValidate(nT)
+      } catch (_) {}
+
+      // destino e credenciais são lidos de novo aqui (mesma fonte do bloco
+      // principal), porque a proteção roda antes deles existirem no escopo.
+      var destProt = typeof destino !== 'undefined' ? String(destino || '') : ''
+      try {
+        if (!destProt) {
+          var cidP = String(rec.getString('customer_id') || '')
+          if (cidP) {
+            var cliP = $app.findRecordById('customers', cidP)
+            destProt = String(cliP.getString('phone') || '').replace(/\D/g, '')
+          }
+        }
+      } catch (_) {}
+      if (destProt.length === 10 || destProt.length === 11) destProt = '55' + destProt
+      if (!destProt) {
+        try {
+          var lcT2 = $app.findCollectionByNameOrId('system_logs')
+          var nT2 = new Record(lcT2)
+          nT2.set('type', 'voice_reply_texto_fallback')
+          nT2.set('message', 'Proteção por TEXTO não pôde enviar: customer sem telefone')
+          $app.saveNoValidate(nT2)
+        } catch (_) {}
+        return
+      }
+
+      var tokProt = ''
+      var pidProt = ''
+      var secProt = ''
+      // reuse as credenciais já resolvidas no bloco principal quando existirem
+      // (mesma fonte provada do envio de texto).
+      try {
+        if (typeof waToken !== 'undefined' && waToken) tokProt = String(waToken)
+        if (typeof phoneId !== 'undefined' && phoneId) pidProt = String(phoneId)
+        if (typeof appSecret2 !== 'undefined' && appSecret2) secProt = String(appSecret2)
+      } catch (_) {}
+      try {
+        var uidP = ''
+        try {
+          uidP = String(rec.getString('user_id') || '')
+        } catch (_) {}
+        if (uidP) {
+          try {
+            var uP1 = $app.findRecordById('users', uidP)
+            var tP1 = String(uP1.getString('meta_whatsapp_access_token') || '')
+            var pP1 = String(uP1.getString('meta_whatsapp_phone_number_id') || '')
+            // só sobrescreve se vier preenchido — nunca apagar credencial boa
+            // com usuário de teste recém-criado (defeito de 08/12)
+            if (tP1) tokProt = tP1
+            if (pP1) pidProt = pP1
+          } catch (_) {}
+        }
+        if (!tokProt || !pidProt) {
+          try {
+            var uP2 = $app.findRecordsByFilter(
+              'users',
+              "meta_whatsapp_access_token != '' && meta_whatsapp_phone_number_id != ''",
+              '-created',
+              1,
+              0,
+            )
+            if (uP2 && uP2.length) {
+              tokProt = String(uP2[0].getString('meta_whatsapp_access_token') || '')
+              pidProt = String(uP2[0].getString('meta_whatsapp_phone_number_id') || '')
+              secProt = String(
+                uP2[0].getString('meta_app_secret') ||
+                  uP2[0].getString('meta_instagram_app_secret') ||
+                  '',
+              )
+            }
+          } catch (_) {}
+        }
+        if (tokProt && pidProt && !secProt && uidP) {
+          try {
+            var uP3 = $app.findRecordById('users', uidP)
+            secProt = String(
+              uP3.getString('meta_app_secret') || uP3.getString('meta_instagram_app_secret') || '',
+            )
+          } catch (_) {}
+        }
+        if (!secProt) {
+          try {
+            secProt = String($os.getenv('META_APP_SECRET') || '').trim()
+          } catch (_) {}
+        }
+      } catch (_) {}
+
+      if (!tokProt || !pidProt) {
+        try {
+          var lcT3 = $app.findCollectionByNameOrId('system_logs')
+          var nT3 = new Record(lcT3)
+          nT3.set('type', 'voice_reply_texto_fallback')
+          nT3.set('message', 'Proteção por TEXTO não pôde enviar: credenciais ausentes')
+          nT3.set(
+            'details',
+            'token ou phone_number_id vazio (customer sem telefone e sem user_id na conversa)',
+          )
+          $app.saveNoValidate(nT3)
+        } catch (_) {}
+        return
+      }
+
+      var proofProt = ''
+      try {
+        if (secProt) proofProt = '?appsecret_proof=' + $security.hs256(String(tokProt), secProt)
+        else {
+          try {
+            var lcT6 = $app.findCollectionByNameOrId('system_logs')
+            var nT6 = new Record(lcT6)
+            nT6.set('type', 'voice_reply_texto_fallback')
+            nT6.set('message', 'Proteção por TEXTO: app_secret vazio (prova não gerada)')
+            $app.saveNoValidate(nT6)
+          } catch (_) {}
+        }
+      } catch (_) {}
+
+      try {
+        var envP = $http.send({
+          url: 'https://graph.facebook.com/v21.0/' + pidProt + '/messages' + proofProt,
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + tokProt,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: destProt,
+            type: 'text',
+            text: { body: String(texto || '') },
+          }),
+          timeout: 45,
+        })
+        var okP = envP && envP.statusCode >= 200 && envP.statusCode < 300
+        try {
+          var lcT4 = $app.findCollectionByNameOrId('system_logs')
+          var nT4 = new Record(lcT4)
+          nT4.set('type', 'voice_reply_texto_fallback')
+          nT4.set(
+            'message',
+            okP ? 'Proteção por TEXTO enviada com sucesso' : 'Proteção por TEXTO também falhou',
+          )
+          var detP = 'to=' + destProt + ' status=' + (envP ? envP.statusCode : '?')
+          if (!okP) {
+            var corpoP = ''
+            try {
+              corpoP = JSON.stringify(envP && envP.json ? envP.json : {}).substring(0, 300)
+            } catch (_) {}
+            detP += ' resposta=' + corpoP
+          }
+          nT4.set('details', detP)
+          $app.saveNoValidate(nT4)
+        } catch (_) {}
+      } catch (envPerr) {
+        try {
+          var lcT5 = $app.findCollectionByNameOrId('system_logs')
+          var nT5 = new Record(lcT5)
+          nT5.set('type', 'voice_reply_texto_fallback')
+          nT5.set('message', 'Proteção por TEXTO: exceção no envio')
+          nT5.set('details', String(envPerr).substring(0, 300))
+          $app.saveNoValidate(nT5)
+        } catch (_) {}
+      }
     }
 
     // sintetiza
@@ -690,6 +889,9 @@ onRecordAfterCreateSuccess((e) => {
         l2.set('details', String(ttsErr).substring(0, 300))
         $app.saveNoValidate(l2)
       } catch (_) {}
+      // REDE DE PROTEÇÃO: TTS caiu — responde por TEXTO (igual ao caminho
+      // feliz de ai_auto_reply.js), nunca deixa o cliente sem resposta.
+      _enviarTextoProtecao('Falha ao sintetizar voz', String(ttsErr).substring(0, 200))
       return e.next()
     }
 
@@ -702,6 +904,8 @@ onRecordAfterCreateSuccess((e) => {
         n0.set('details', 'audioContent vazio')
         $app.saveNoValidate(n0)
       } catch (_) {}
+      // REDE DE PROTEÇÃO: sem áudio do TTS — responde por TEXTO.
+      _enviarTextoProtecao('TTS nao devolveu audio', 'audioContent vazio')
       return e.next()
     }
 
@@ -727,40 +931,133 @@ onRecordAfterCreateSuccess((e) => {
         nN.set('details', 'customer sem telefone')
         $app.saveNoValidate(nN)
       } catch (_) {}
+      // Sem destino válido, NÃO há para quem mandar nem a proteção — fica o log.
       return e.next()
     }
 
     // credenciais do WhatsApp
+    // (08/12/2026 — correção do defeito "token ou phone_number_id vazio"):
+    // a rotina antiga pegava o USUÁRIO MAIS NOVO (`-created`, sem filtro) e
+    // tropeçava em contas de teste com credenciais vazias — no mesmo minuto em
+    // que o caminho de TEXTO (ai_auto_reply.js:8176+) achava as credenciais.
+    // Agora usa a MESMA FONTE do envio de texto que funciona: primeiro o
+    // usuário dono da conversa (users.id), depois fallback com FILTRO de
+    // credenciais preenchidas, igual a ai_auto_reply.js:8200.
     var waToken = ''
     var phoneId = ''
     var appSecret2 = ''
+    var origemCred = ''
     try {
-      var usr = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
-      if (usr && usr.length) {
-        waToken = String(usr[0].getString('meta_whatsapp_access_token') || '')
-        phoneId = String(usr[0].getString('meta_whatsapp_phone_number_id') || '')
-        appSecret2 = String(
-          usr[0].getString('meta_app_secret') ||
-            usr[0].getString('meta_instagram_app_secret') ||
-            '',
-        )
+      var vozUserId = ''
+      try {
+        vozUserId = String(rec.getString('user_id') || '')
+      } catch (_) {}
+      if (vozUserId) {
+        try {
+          var usrDono = $app.findRecordById('users', vozUserId)
+          waToken = String(usrDono.getString('meta_whatsapp_access_token') || '')
+          phoneId = String(usrDono.getString('meta_whatsapp_phone_number_id') || '')
+          if (waToken && phoneId) origemCred = 'user_id:' + vozUserId
+        } catch (_) {}
       }
     } catch (_) {}
+    if (!waToken || !phoneId) {
+      try {
+        var usrComMeta = $app.findRecordsByFilter(
+          'users',
+          "meta_whatsapp_access_token != '' && meta_whatsapp_phone_number_id != ''",
+          '-created',
+          1,
+          0,
+        )
+        if (usrComMeta && usrComMeta.length) {
+          waToken = String(usrComMeta[0].getString('meta_whatsapp_access_token') || '')
+          phoneId = String(usrComMeta[0].getString('meta_whatsapp_phone_number_id') || '')
+          if (waToken && phoneId) origemCred = 'fallback_com_credenciais'
+        }
+      } catch (_) {}
+    }
+    try {
+      if (origemCred === 'user_id:' + String(rec.getString('user_id') || '')) {
+        var usrDono2 = $app.findRecordById('users', String(rec.getString('user_id') || ''))
+        appSecret2 = String(
+          usrDono2.getString('meta_app_secret') ||
+            usrDono2.getString('meta_instagram_app_secret') ||
+            '',
+        )
+      } else if (origemCred === 'fallback_com_credenciais') {
+        var usrFb = $app.findRecordsByFilter(
+          'users',
+          "meta_whatsapp_access_token != '' && meta_whatsapp_phone_number_id != ''",
+          '-created',
+          1,
+          0,
+        )
+        if (usrFb && usrFb.length) {
+          appSecret2 = String(
+            usrFb[0].getString('meta_app_secret') ||
+              usrFb[0].getString('meta_instagram_app_secret') ||
+              '',
+          )
+        }
+      }
+    } catch (_) {}
+    if (!appSecret2) {
+      try {
+        appSecret2 = String($os.getenv('META_APP_SECRET') || '').trim()
+        if (appSecret2) origemCred += '+env_META_APP_SECRET'
+      } catch (_) {}
+    }
     if (!waToken || !phoneId) {
       try {
         var lcW = $app.findCollectionByNameOrId('system_logs')
         var nW = new Record(lcW)
         nW.set('type', 'voice_reply_skipped')
         nW.set('message', 'Credenciais do WhatsApp ausentes para enviar voz')
-        nW.set('details', 'token ou phone_number_id vazio')
+        nW.set(
+          'details',
+          'token ou phone_number_id vazio (origem tentada: ' + (origemCred || 'nenhuma') + ')',
+        )
         $app.saveNoValidate(nW)
       } catch (_) {}
+      // REDE DE PROTEÇÃO: sem credenciais não dá para enviar nem a nota de voz
+      // nem o texto real — loga a queda para o dono e sai SEM duplicar.
       return e.next()
     }
 
     var proof2 = ''
     try {
       if (appSecret2) proof2 = '?appsecret_proof=' + $security.hs256(String(waToken), appSecret2)
+      else {
+        try {
+          var lcPr = $app.findCollectionByNameOrId('system_logs')
+          var nPr = new Record(lcPr)
+          nPr.set('type', 'voice_reply_failed')
+          nPr.set('message', 'app_secret vazio — appsecret_proof não gerado')
+          nPr.set(
+            'details',
+            'sem users.meta_app_secret / meta_instagram_app_secret / env META_APP_SECRET; a Meta recusaria com code=100. Falha cai na rede de proteção (resposta por texto).',
+          )
+          $app.saveNoValidate(nPr)
+        } catch (_) {}
+      }
+    } catch (_) {}
+    // PROVA DE ORIGEM: o log de envio carrega de onde vieram token/phone_id.
+    try {
+      var lcO = $app.findCollectionByNameOrId('system_logs')
+      var nO = new Record(lcO)
+      nO.set('type', 'voice_reply_cred_source')
+      nO.set('message', 'Credenciais resolvidas para a nota de voz')
+      nO.set(
+        'details',
+        'origem=' +
+          (origemCred || 'desconhecida') +
+          ' phone_id=' +
+          phoneId +
+          ' token_chars=' +
+          String(waToken).length,
+      )
+      $app.saveNoValidate(nO)
     } catch (_) {}
 
     // 1) upload multipart
@@ -826,15 +1123,17 @@ onRecordAfterCreateSuccess((e) => {
         nU.set('details', String(errUp).substring(0, 300))
         $app.saveNoValidate(nU)
       } catch (_) {}
+      // REDE DE PROTEÇÃO: upload caiu — responde por TEXTO.
+      _enviarTextoProtecao('Falha no upload da nota de voz', String(errUp).substring(0, 200))
       return e.next()
     }
 
     if (!mediaId) {
+      var corpoU = ''
       try {
-        var corpoU = ''
-        try {
-          corpoU = JSON.stringify(upRes && upRes.json ? upRes.json : {}).substring(0, 400)
-        } catch (_) {}
+        corpoU = JSON.stringify(upRes && upRes.json ? upRes.json : {}).substring(0, 400)
+      } catch (_) {}
+      try {
         var lcU2 = $app.findCollectionByNameOrId('system_logs')
         var nU2 = new Record(lcU2)
         nU2.set('type', 'voice_reply_failed')
@@ -842,6 +1141,11 @@ onRecordAfterCreateSuccess((e) => {
         nU2.set('details', 'status=' + (upRes ? upRes.statusCode : '?') + ' resposta=' + corpoU)
         $app.saveNoValidate(nU2)
       } catch (_) {}
+      // REDE DE PROTEÇÃO: upload recusado pela Meta — responde por TEXTO.
+      _enviarTextoProtecao(
+        'Meta nao devolveu media id',
+        'status=' + (upRes ? upRes.statusCode : '?') + ' resposta=' + corpoU,
+      )
       return e.next()
     }
 
@@ -873,10 +1177,45 @@ onRecordAfterCreateSuccess((e) => {
         nE.set('details', String(errEnv).substring(0, 300))
         $app.saveNoValidate(nE)
       } catch (_) {}
+      // REDE DE PROTEÇÃO: chamada da Meta caiu — responde por TEXTO.
+      _enviarTextoProtecao('Falha ao enviar a nota de voz', String(errEnv).substring(0, 200))
       return e.next()
     }
 
-    var okEnvio = envRes && envRes.statusCode >= 200 && envRes.statusCode < 300
+    var okEnvio = !!(
+      envRes &&
+      envRes.statusCode >= 200 &&
+      envRes.statusCode < 300 &&
+      envRes.json &&
+      envRes.json.messages &&
+      envRes.json.messages[0] &&
+      envRes.json.messages[0].id
+    )
+
+    // REDE DE PROTEÇÃO (pedido do dono, 08/12): se a VOZ falhar por QUALQUER
+    // motivo (token, upload, erro da Meta), o cliente recebe a resposta por
+    // TEXTO — a mensagem que a Bia já teria gerado — em vez de ficar sem
+    // resposta nenhuma. Mesmo padrão de chamada do envio de texto feliz
+    // (ai_auto_reply.js:8468): /messages com appsecret_proof.
+    if (!okEnvio) {
+      var corpoE0 = ''
+      try {
+        corpoE0 = JSON.stringify(envRes && envRes.json ? envRes.json : {}).substring(0, 300)
+      } catch (_) {}
+      try {
+        var lcFb = $app.findCollectionByNameOrId('system_logs')
+        var nFb = new Record(lcFb)
+        nFb.set('type', 'voice_reply_failed')
+        nFb.set('message', 'Meta recusou a nota de voz — caindo para TEXTO')
+        nFb.set('details', 'status=' + (envRes ? envRes.statusCode : '?') + ' resposta=' + corpoE0)
+        $app.saveNoValidate(nFb)
+      } catch (_) {}
+      _enviarTextoProtecao(
+        'Meta recusou a nota de voz',
+        'status=' + (envRes ? envRes.statusCode : '?') + ' resposta=' + corpoE0,
+      )
+      return e.next()
+    }
 
     // marca na propria mensagem para nao enviar duas vezes
     if (okEnvio) {
@@ -892,7 +1231,12 @@ onRecordAfterCreateSuccess((e) => {
       var nS = new Record(lcS)
       nS.set('type', okEnvio ? 'voice_reply_sent' : 'voice_reply_failed')
       nS.set('message', okEnvio ? 'Nota de voz enviada' : 'A Meta recusou o envio da nota de voz')
-      var detS = 'to=' + destino + ' media=' + mediaId + ' chars=' + textoVoz.length
+      var wamidS = ''
+      try {
+        wamidS = String(envRes.json.messages[0].id || '')
+      } catch (_) {}
+      var detS =
+        'to=' + destino + ' media=' + mediaId + ' wamid=' + wamidS + ' chars=' + textoVoz.length
       if (!okEnvio) {
         var corpoE = ''
         try {
