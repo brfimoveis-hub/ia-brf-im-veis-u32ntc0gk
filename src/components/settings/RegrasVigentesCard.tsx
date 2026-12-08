@@ -31,7 +31,7 @@ interface RegrasSnapshot {
   _meta: { generated_at: string }
 }
 
-const LABELS: Record<string, string> = {
+export const LABELS: Record<string, string> = {
   bia_window_24h: 'Bia conversacional (porta 24h)',
   campaign_window: 'Janela de campanha/régua',
   regua_automations_active: 'Régua automática',

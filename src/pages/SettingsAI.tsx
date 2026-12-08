@@ -93,6 +93,7 @@ import {
 } from '@/components/ui/dialog'
 import { MaestroPanel } from '@/components/configuracoes/MaestroPanel'
 import { RegrasVigentesCard } from '@/components/settings/RegrasVigentesCard'
+import { RegrasHistoricoCard } from '@/components/settings/RegrasHistoricoCard'
 import {
   Select,
   SelectContent,
@@ -862,6 +863,9 @@ export default function SettingsAI() {
 
       {/* REGISTRO ÚNICO DE REGRAS — leitura ao vivo de app_controls via registry */}
       <RegrasVigentesCard />
+
+      {/* HISTÓRICO DE ALTERAÇÕES DE REGRAS — rastreabilidade do registro único */}
+      <RegrasHistoricoCard />
 
       {/* RELATÓRIO DE INTEGRIDADE DO CATÁLOGO & DOSSIÊS (ATENDE SOLICITAÇÃO MAURO) */}
       <CatalogIntegrityReport
