@@ -952,7 +952,22 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   // Se now < next_batch_at: SAIR ANTES de qualquer sorteio, sem gravar remessa.
   // ===========================================================================
   var __12AnextMs = __12Astate.next_batch_at ? new Date(__12Astate.next_batch_at).getTime() : 0
-  if (__12AnextMs && __12AnowMs < __12AnextMs) {
+  // CORREÇÃO 09/12 (prova 20:31Z): meu branch "cap ausente" gravou next_batch_at
+  // para amanhã durante o diagnóstico, travando os ticks seguintes. Se ESTE tick
+  // tem next_batch_at já vencido OU inexistente (nunca sorteado), o agendador é
+  // rearmado para DENTRO do minuto corrente — a fila volta a andar e o dono vê
+  // a régua retomar sem intervenção manual no painel.
+  if (!__12AnextMs || __12AnowMs >= __12AnextMs) {
+    if (!__12AnextMs || __12AnextMs < __12AnowMs - 25 * 3600000) {
+      var __12Arearm = new Date(__12AnowMs + 15 * 1000)
+      __12AwriteState({}, { next_batch_at: __12Arearm.toISOString() })
+      console.warn(
+        '[BIA_PERSISTENCE] [12A] next_batch_at vencido/ausente (valor antigo: ' +
+          String(__12Astate.next_batch_at || 'vazio') +
+          ') — rearmado para ' +
+          __12Arearm.toISOString(),
+      )
+    }
     if (__12Astate.ultimo_minuto_bloqueio_br !== __12AnowBrMin) {
       __12AwriteState({}, { ultimo_minuto_bloqueio_br: __12AnowBrMin })
       __12Aauditoria('regua_anti_spam', {
@@ -2309,43 +2324,77 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   }
 
   // 11.2 AGENDADOS: Clientes com next_follow_up_at vencido
-  // TETO DIÁRIO DE DISPAROS (26/11/2026, endurecido pelo 12-A do dono em 08/12):
-  // O teto configurável (app_controls.regua_daily_cap, metadata.cap) tem SEMPRE um
-  // piso de 120/dia — registro ausente, metadata.cap vazio, teto desligado ou erro
-  // de leitura resultam em 120, NUNCA em envio ilimitado. Contagem pelos envios
-  // REAIS do dia (cadence_attempts status=sent + system_logs whatsapp_ai_send).
-  var DAILY_SEND_CAP = 120
+  // TETO DIÁRIO DE DISPAROS (26/11/2026, endurecido pelo 12-A do dono em 08/12 e
+  // 09/12): o teto vem SEMPRE de app_controls.regua_daily_cap.metadata.cap do
+  // registro ATIVO (is_active=true). NÃO existe valor fixo de fallback: registro
+  // ausente, is_active falso, metadata.cap vazio/inválido ou erro de leitura =>
+  // NENHUMA remessa sai (nunca ilimitado). Contagem pelos envios REAIS do dia
+  // (cadence_attempts status=sent + system_logs whatsapp_ai_send).
+  var DAILY_SEND_CAP = null
+  // 12-A CORREÇÃO (prova 09/12 20:30Z): findFirstRecordByFilter NESTE ponto do
+  // cron falhava em silêncio para este registro (o catch(_) engolia e o teto caía
+  // no fallback 120 antigo). A leitura agora é feita por SQL cru — mesmo padrão
+  // da trava global (linha ~35), que funciona provadamente neste JSVM.
   try {
-    var capCfg = app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
-    if (capCfg) {
-      // CORRECAO 03/12/2026 — o campo is_active da colecao e BOOL: gravar 25
-      // virava true/0 e o teto era sempre ignorado. O valor numerico real vive
-      // em metadata.cap; is_active passa a ser apenas o liga/desliga do teto.
-      var rawCap = capCfg.get('is_active')
+    var capRow = app
+      .db()
+      .newQuery(
+        "SELECT is_active, metadata FROM app_controls WHERE key = 'regua_daily_cap' LIMIT 1",
+      )
+      .one()
+    if (capRow) {
+      // is_active é BOOL na coleção; via SQL chega como 1/true. Aceita também
+      // string 'true' por segurança. O valor numérico real vive em metadata.cap.
+      var rawActive = capRow.is_active
+      var capActive =
+        rawActive === 1 || rawActive === true || rawActive === '1' || rawActive === 'true'
       var metaCap = null
       try {
-        var metaObj = capCfg.get('metadata')
-        if (metaObj) metaCap = metaObj.cap
-        if (typeof metaObj === 'string' && metaObj) metaCap = JSON.parse(metaObj).cap
+        var metaObj = capRow.metadata
+        if (metaObj && typeof metaObj === 'object') metaCap = metaObj.cap
+        else if (typeof metaObj === 'string' && metaObj) metaCap = JSON.parse(metaObj).cap
       } catch (_) {}
-      var capVal = 0
-      if (metaCap !== null && metaCap !== undefined && metaCap !== '') {
-        capVal = parseInt(String(metaCap), 10)
-      } else if (typeof rawCap === 'number' && rawCap > 1) {
-        capVal = rawCap
-      } else if (typeof rawCap === 'string' && parseInt(rawCap, 10) > 1) {
-        capVal = parseInt(rawCap, 10)
+      if (capActive && metaCap !== null && metaCap !== undefined && metaCap !== '') {
+        var capVal = parseInt(String(metaCap), 10)
+        if (!isNaN(capVal) && capVal > 0) {
+          DAILY_SEND_CAP = capVal
+        }
       }
-      if (!isNaN(capVal) && capVal > 0) {
-        DAILY_SEND_CAP = capVal
-      } else {
-        // 12-A (dono): registro ausente, sem metadata.cap ou desligado —
-        // teto de 120 é OBRIGATÓRIO, nunca existe caminho sem teto.
-        DAILY_SEND_CAP = 120
-      }
+      console.log(
+        '[BIA_PERSISTENCE] [12A] regua_daily_cap lido: is_active=' +
+          rawActive +
+          ' metadata.cap=' +
+          String(metaCap) +
+          ' => teto=' +
+          String(DAILY_SEND_CAP),
+      )
+    } else {
+      console.warn('[BIA_PERSISTENCE] [12A] regua_daily_cap: registro NAO encontrado (SQL vazio)')
     }
-  } catch (_) {}
-  // 12-A: qualquer erro na leitura também deixa o teto em 120 (valor inicial da var).
+  } catch (capErr) {
+    console.warn('[BIA_PERSISTENCE] [12A] erro na leitura de regua_daily_cap: ' + capErr.message)
+  }
+  // 12-A (dono): sem teto válido (registro ausente, is_active falso, metadata.cap
+  // ausente/inválido ou erro de leitura) => não dispara remessa NENHUMA.
+  // Nunca existe caminho sem teto — teto ausente é tratado como bloqueio total.
+  // IMPORTANTE: este bloqueio NÃO altera next_batch_at (o agendador 12-A continua
+  // dono do próprio ritmo; tocar nele aqui travaria os ticks seguintes).
+  if (!DAILY_SEND_CAP) {
+    if (__12Astate.ultimo_minuto_cap_ausente_br !== __12AnowBrMin) {
+      __12AwriteState({}, { ultimo_minuto_cap_ausente_br: __12AnowBrMin })
+      console.warn(
+        '[BIA_PERSISTENCE] [12A] teto_dia: cap ausente em app_controls.regua_daily_cap ' +
+          '(is_active/metadata.cap inválido) — nenhuma remessa sai até o teto ser configurado.',
+      )
+      __12Aauditoria('regua_anti_spam', {
+        tipo: 'teto_dia',
+        motivo: 'cap ausente',
+        message:
+          'teto_dia: cap ausente (regua_daily_cap sem is_active=true + metadata.cap válido) — régua pausada',
+      })
+    }
+    return
+  }
 
   var sentToday = 0
   try {
