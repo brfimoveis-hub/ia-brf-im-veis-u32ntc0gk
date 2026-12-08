@@ -88,6 +88,7 @@ routerAdd('GET', '/backend/v1/bia/entrada/diag', (e) => {
         timeout: 25,
       })
       out.subscribed_apps_status = r1.statusCode
+      out.subscribed_apps_cru = r1.json
       var arr = (r1.json && r1.json.data) || []
       out.apps_count = arr.length
       var campos = []
