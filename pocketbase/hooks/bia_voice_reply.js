@@ -296,8 +296,8 @@ onRecordAfterCreateSuccess((e) => {
     // -----------------------------------------------------------------
     // RESUMO FALADO: um humano numa nota de voz da um exemplo, nao le tabela.
     // -----------------------------------------------------------------
-    function resumoFalado(texto) {
-      var entrada = String(texto || '').replace(/\[[^\]]*\]/g, ' ')
+    function resumoFalado(textoEntrada) {
+      var entrada = String(textoEntrada || '').replace(/\[[^\]]*\]/g, ' ')
       var linhas = entrada.split(/\n+/)
 
       // cabecalho de bloco: titulo curto sem verbo ("Tipologias disponiveis:")
@@ -447,6 +447,14 @@ onRecordAfterCreateSuccess((e) => {
       t = t.replace(/\bn[º°]\.?\s*(\d)/gi, 'número $1')
       // hifen unicode (U+2011) nao e travessao: nao pode virar ponto
       t = t.replace(/[\u2010\u2011]/g, '-')
+
+      // PRONUNCIA DE NOMES PROPRIOS (so no audio; o texto do WhatsApp nao muda).
+      // "SKY" soletrado saia como "esse-ca-i" e denunciava a maquina na hora.
+      // O empreendimento se fala "skai". Acento para o sintetizador nao pausar
+      // dentro da palavra. (Regra de 05/12/2026, que eu havia perdido.)
+      t = t.replace(/\bSKY\b/g, 'Skái')
+      t = t.replace(/\bIlha das Cabras\b/g, 'Ilha das Cábras')
+      t = t.replace(/\bVilla dos Ac(?:o|ó)res\b/gi, 'Villa dos Açores')
 
       // --- 1. fora o que o TTS le como palavra ou pausa errada
       t = t.replace(/\[[^\]]*\]/g, ' ')

@@ -1,10 +1,14 @@
 // O QUE A VOZ VAI LER — mostra o texto do áudio, sem sintetizar
 //
 // GET /backend/v1/bia/voz/ler?k=brf-analista-2026&msg=...
-//   -> devolve o texto original (o que vai no WhatsApp) e o texto que a voz lê.
 //
-// Serve para o Mauro conferir a pronúncia de valores SEM gastar TTS e SEM
-// enviar áudio a cliente nenhum. Reproduz a preparação do bia_voice_reply.js.
+// Serve para o Mauro conferir a pronúncia SEM gastar TTS e SEM enviar áudio a
+// cliente nenhum.
+//
+// ⚠️ ESTA ROTA REPRODUZ O CÓDIGO DE bia_voice_reply.js. Se os dois divergirem,
+// a conferência MENTE — e já aconteceu em 07/12/2026: corrigi o hook e a rota
+// continuou respondendo com a versão antiga ("três reais 138 mil"). Ao mexer
+// em um, mexer no outro, e provar pela rota.
 routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
   try {
     var q = e.request.url.query()
@@ -13,47 +17,14 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
     }
     var msg = String(q.get('msg') || '').trim()
     if (!msg) {
-      // exemplo padrão: a resposta real de hoje sobre o AP317
       msg =
-        'Temos um apartamento de alto padrão em Coqueiros, Florianópolis, com 300 m², quatro suítes e duas vagas. O valor é R$ 4.700.000,00. Considerando entrada de 20% (cerca de R$ 940 mil) e financiamento do restante, a parcela ficaria em torno de R$ 30 mil (valor estimado). Você pretende usar FGTS ou já tem uma entrada definida? [STATUS: 3]'
+        'Temos um apartamento de alto padrão em Coqueiros, Florianópolis, com 300 m², quatro suítes e duas vagas. O valor é R$ 4.700.000,00.'
     }
 
-    function _vozChave(s) {
-      return String(s)
-        .toLowerCase()
-        .replace(/[^a-z0-9à-ÿ]+/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-    }
-
-    function _vozFrases(s) {
-      var fs = []
-      var atual = ''
-      for (var i = 0; i < s.length; i++) {
-        var ch = s.charAt(i)
-        atual += ch
-        if (ch === '.' || ch === '!' || ch === '?' || ch === '…') {
-          while (i + 1 < s.length) {
-            var nx = s.charAt(i + 1)
-            if (nx === ' ' || nx === '\n' || nx === '"' || nx === String.fromCharCode(8221)) {
-              i++
-              atual += nx
-            } else break
-          }
-          fs.push(atual)
-          atual = ''
-        }
-      }
-      if (atual.trim()) fs.push(atual)
-      return fs
-    }
-
-    function _vozPlural(v, singular) {
-      var n = parseInt(String(v).replace(/[^\d]/g, ''), 10)
-      return n === 1 ? ' ' + singular : ' ' + singular + 's'
-    }
-
-    var _vozU = [
+    // =====================================================================
+    // BLOCO IDÊNTICO AO DE bia_voice_reply.js (não alterar só aqui)
+    // =====================================================================
+    var U = [
       'zero',
       'um',
       'dois',
@@ -75,7 +46,29 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
       'dezoito',
       'dezenove',
     ]
-    var _vozD = [
+    var UF = [
+      'zero',
+      'uma',
+      'duas',
+      'três',
+      'quatro',
+      'cinco',
+      'seis',
+      'sete',
+      'oito',
+      'nove',
+      'dez',
+      'onze',
+      'doze',
+      'treze',
+      'quatorze',
+      'quinze',
+      'dezesseis',
+      'dezessete',
+      'dezoito',
+      'dezenove',
+    ]
+    var DZ = [
       '',
       '',
       'vinte',
@@ -87,7 +80,7 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
       'oitenta',
       'noventa',
     ]
-    var _vozC = [
+    var CE = [
       '',
       'cento',
       'duzentos',
@@ -100,184 +93,333 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
       'novecentos',
     ]
 
-    function _extensoAte999(n) {
+    var FEMININOS =
+      /^(vaga|vagas|su[ií]te|su[ií]tes|garagem|garagens|unidade|unidades|cota|cotas|parcela|parcelas|entrada|entradas|vista|vistas|sala|salas|torre|torres|piscina|piscinas)/i
+
+    function _ate999(n, fem) {
+      n = Math.floor(n)
+      if (n === 0) return ''
       if (n === 100) return 'cem'
-      if (n < 20) return _vozU[n]
+      var un = fem ? UF : U
+      var p = []
       var c = Math.floor(n / 100)
       var r = n % 100
-      var partes = []
-      if (c) partes.push(_vozC[c])
-      if (r) {
-        if (r < 20) partes.push(_vozU[r])
+      if (c > 0) p.push(fem ? CE[c].replace(/os$/, 'as') : CE[c])
+      if (r > 0) {
+        if (r < 20) p.push(un[r])
         else {
-          var dz = Math.floor(r / 10)
-          var un = r % 10
-          partes.push(un ? _vozD[dz] + ' e ' + _vozU[un] : _vozD[dz])
+          var d = Math.floor(r / 10)
+          var ult = r % 10
+          p.push(ult > 0 ? DZ[d] + ' e ' + un[ult] : DZ[d])
         }
       }
-      return partes.join(' e ')
+      return p.join(' e ')
     }
 
-    function numeroPorExtenso(n) {
-      n = Math.floor(n)
-      if (!isFinite(n) || n < 0) return ''
+    function cardinal(n, fem) {
+      n = Math.floor(Math.abs(Number(n) || 0))
       if (n === 0) return 'zero'
-      var bilhao = Math.floor(n / 1e9)
-      var milhao = Math.floor((n % 1e9) / 1e6)
-      var mil = Math.floor((n % 1e6) / 1e3)
-      var resto = n % 1e3
       var partes = []
-      if (bilhao) partes.push(_extensoAte999(bilhao) + (bilhao === 1 ? ' bilhão' : ' bilhões'))
-      if (milhao) partes.push(_extensoAte999(milhao) + (milhao === 1 ? ' milhão' : ' milhões'))
-      if (mil) partes.push(mil === 1 ? 'mil' : _extensoAte999(mil) + ' mil')
-      if (resto) partes.push(_extensoAte999(resto))
-      var saida = partes[0]
-      for (var i = 1; i < partes.length; i++) saida += ' e ' + partes[i]
-      return saida
+      var milhoes = Math.floor(n / 1000000)
+      var resto = n % 1000000
+      var mil = Math.floor(resto / 1000)
+      var ultimo = resto % 1000
+      if (milhoes > 0)
+        partes.push(milhoes === 1 ? 'um milhão' : _ate999(milhoes, false) + ' milhões')
+      if (mil > 0) partes.push(mil === 1 ? 'mil' : _ate999(mil, false) + ' mil')
+      if (ultimo > 0) partes.push(_ate999(ultimo, fem))
+      if (partes.length === 1) return partes[0]
+      return partes.slice(0, -1).join(' e ') + ' e ' + partes[partes.length - 1]
     }
 
-    function _dinheiroPorExtenso(reais, centavos) {
-      var partes = []
-      if (reais > 0) {
-        var ex = numeroPorExtenso(reais)
-        if (/milh(ã|a)o$|milh(õ|o)es$|bilh(ã|a)o$|bilh(õ|o)es$/i.test(ex)) ex += ' de'
-        partes.push(ex + (reais === 1 ? ' real' : ' reais'))
+    function parseNum(tok) {
+      var t = String(tok).replace(/[\s\u00a0]/g, '')
+      var cents = 0
+      var m = t.match(/^([\d.]+),(\d{1,2})$/)
+      if (m) {
+        cents = parseInt((m[2] + '00').substring(0, 2), 10)
+        t = m[1]
       }
-      if (centavos > 0) {
-        partes.push(numeroPorExtenso(centavos) + ' centavo' + (centavos === 1 ? '' : 's'))
+      t = t.replace(/\./g, '')
+      var inteiro = parseInt(t, 10)
+      if (isNaN(inteiro)) return null
+      return { inteiro: inteiro, cents: cents }
+    }
+
+    function valorFalado(tok) {
+      var p = parseNum(tok)
+      if (!p) return null
+      if (p.inteiro < 1000) {
+        var t = cardinal(p.inteiro) + ' reais'
+        if (p.cents > 0) t += ' e ' + cardinal(p.cents) + ' centavos'
+        return t
       }
-      if (!partes.length) return 'zero real'
-      if (partes.length === 2) return partes[0] + ' e ' + partes[1]
-      return partes.join(' ')
-    }
-
-    function _decimalFalado(dec) {
-      var s = ''
-      for (var i = 0; i < dec.length; i++) {
-        if (s) s += ' e '
-        s += _vozU[parseInt(dec.charAt(i), 10)]
+      if (p.inteiro >= 100000) {
+        return cardinal(Math.floor(p.inteiro / 1000) * 1000) + ' reais'
       }
-      return s
+      return cardinal(p.inteiro) + ' reais'
     }
 
-    function _numeroComDecimalFalado(intPart, decPart) {
-      var saida = numeroPorExtenso(parseInt(intPart, 10))
-      if (decPart) saida += ' vírgula ' + _decimalFalado(decPart)
-      return saida
-    }
+    function resumoFalado(texto) {
+      var entrada = String(texto || '').replace(/\[[^\]]*\]/g, ' ')
+      var linhas = entrada.split(/\n+/)
 
-    function _humanizarNumerosParaVoz(txt) {
-      var t = String(txt || '')
-      t = t.replace(
-        /R\$\s*(\d+),(\d+)\s*(mil|milhão|milhões|bilhão|bilhões)\b/gi,
-        function (m, ip, dp, esc) {
-          return _numeroComDecimalFalado(ip, dp) + ' ' + esc.toLowerCase()
-        },
-      )
-      t = t.replace(/R\$\s*(\d{1,3}(?:\.\d{3})*)\s*mil\b/gi, function (m, num) {
-        return _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10) * 1000, 0)
-      })
-      t = t.replace(
-        /R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:\s*,\s*(\d{1,2}))?(?!\s*[,.]?\s*(?:mil|milh|bilh)\w*)/gi,
-        function (m, intPart, decPart) {
-          var reais = parseInt(String(intPart).replace(/\./g, ''), 10)
-          var centavos = 0
-          if (decPart) {
-            centavos = parseInt(decPart, 10)
-            if (decPart.length === 1) centavos *= 10
-          }
-          var ex = _dinheiroPorExtenso(reais, centavos)
-          return ex || m
-        },
-      )
-      t = t.replace(/(\d{1,3}(?:\.\d{3})*)\s*mil\s+reais/gi, function (m, num) {
-        return _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10) * 1000, 0)
-      })
-      t = t.replace(/(\d[\d.]*)\s+reais(?![a-zà-ÿ])/gi, function (m, num) {
-        var ex = _dinheiroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10), 0)
-        return ex || m
-      })
-      t = t.replace(/(\d+)\s*(?:x|vezes)\b/gi, function (m, num) {
-        var n = parseInt(num, 10)
-        if (n === 1) return 'uma vez'
-        return numeroPorExtenso(n) + ' vezes'
-      })
-      t = t.replace(/(\d+)(?:,(\d+))?\s*%/g, function (m, intPart, decPart) {
-        return _numeroComDecimalFalado(intPart, decPart) + ' por cento'
-      })
-      t = t.replace(/(\d+)(?:,(\d+))?\s+metros quadrados/gi, function (m, intPart, decPart) {
-        return _numeroComDecimalFalado(intPart, decPart) + ' metros quadrados'
-      })
-      t = t.replace(/(^|[^0-9.$])(\d{1,3}(?:\.\d{3}){2,})(?![\d.])/g, function (m, pre, num) {
-        return pre + numeroPorExtenso(parseInt(String(num).replace(/\./g, ''), 10))
-      })
-      return t
+      var HE_CABECALHO =
+        /^(tipologias?|valores|pre[çc]os|localiza[çc][ãa]o|conceito|acabamento|lazer|diferenciais|caracter[íi]sticas|informa[çc][õo]es|resumo|detalhes|observa[çc][õo]es|pagamento|condi[çc][õo]es|unidades)\b/i
+
+      var frasesProsa = []
+      var itens = []
+      var titulos = []
+
+      for (var i = 0; i < linhas.length; i++) {
+        var l = String(linhas[i] || '').trim()
+        if (!l) continue
+        var limpo = l.replace(/[*_`]/g, ' ').replace(/\s+/g, ' ').trim()
+        if (!limpo) continue
+
+        var heItem =
+          /^[\u2022\u00b7\u25e6\u25aa\u25ab\u25cf\u25cb\u25a0\u25a1\u2013\u2014-]\s+/.test(l) ||
+          /^\d+[.)]\s+/.test(l) ||
+          (l.match(/\|/g) || []).length >= 2 ||
+          (l.match(/\u2014/g) || []).length >= 2
+
+        if (heItem) {
+          itens.push(
+            limpo
+              .replace(
+                /^[\u2022\u00b7\u25e6\u25aa\u25ab\u25cf\u25cb\u25a0\u25a1\u2013\u2014-]+\s+/,
+                '',
+              )
+              .replace(/^\d+[.)]\s+/, '')
+              .trim(),
+          )
+          continue
+        }
+
+        var semDoisPontos = limpo.replace(/\s*:$/, '')
+        if (HE_CABECALHO.test(semDoisPontos) && semDoisPontos.split(/\s+/).length <= 6) {
+          titulos.push(semDoisPontos)
+          continue
+        }
+        if (limpo.split(/\s+/).length <= 5 && !/[.!?]$/.test(limpo)) {
+          titulos.push(limpo)
+          continue
+        }
+
+        var partes = limpo.split(/(?<=[.!?])\s+/)
+        for (var q2 = 0; q2 < partes.length; q2++) {
+          var f = String(partes[q2] || '').trim()
+          if (f) frasesProsa.push(f)
+        }
+      }
+
+      var uteis = []
+      for (var k = 0; k < frasesProsa.length; k++) {
+        var f2 = frasesProsa[k]
+        f2 = f2.replace(/^[^.!?]*Bia da BRF[^.!?]*[.!?]\s*/i, '')
+        f2 = f2.replace(/\b(Pergunta|Resposta|Observa[çc][ãa]o|Importante)\s*:\s*/gi, ' ')
+        f2 = f2.trim()
+        if (f2) uteis.push(f2)
+      }
+
+      var nomeAchado = ''
+      for (var t0 = 0; t0 < titulos.length; t0++) {
+        var cand = String(titulos[t0] || '')
+          .replace(/\([^)]*\)/g, ' ')
+          .trim()
+        if (/^(pre[çc]os?|valores|e metragem|metragem|tipologias?|informa[çc])/i.test(cand))
+          continue
+        if (cand.length >= 3 && cand.length <= 42 && /[A-Za-zÀ-ÿ]/.test(cand)) {
+          nomeAchado = cand.replace(/\s*[\u2013\u2014-]\s*/g, ' ').trim()
+          break
+        }
+      }
+
+      var pergunta = ''
+      for (var q = uteis.length - 1; q >= 0; q--) {
+        if (/\?\s*$/.test(uteis[q]) && uteis[q].split(/\s+/).length >= 4) {
+          pergunta = uteis[q]
+          break
+        }
+      }
+
+      var escolhidas = []
+      var total = 0
+      for (var m = 0; m < uteis.length; m++) {
+        var f3 = uteis[m]
+        if (!f3 || f3 === pergunta) continue
+        if (HE_CABECALHO.test(f3)) continue
+        if ((f3.match(/R\$/g) || []).length >= 2) continue
+        if (f3.split(/\s+/).length < 5) continue
+        escolhidas.push(f3)
+        total += f3.length
+        if (total > 260 || escolhidas.length >= 2) break
+      }
+
+      var base = escolhidas.join(' ').trim()
+
+      if (!base && itens.length > 0) {
+        for (var it = 0; it < itens.length; it++) {
+          var item = String(itens[it] || '').trim()
+          if (!item) continue
+          item = item.replace(/R\$\s*[0-9][0-9\s\u00a0.,]*/g, ' ')
+          item = item.replace(/\b(faixa de custo|pre[çc]o por)\b[^.;]*/gi, ' ')
+          item = item.replace(/^[^:]{1,26}:\s*/, '')
+          item = item
+            .replace(/\s{2,}/g, ' ')
+            .replace(/^[\s,;]+/, '')
+            .replace(/[\s,;]+$/, '')
+            .trim()
+          if (item.split(/\s+/).length < 4) continue
+          base = (nomeAchado ? nomeAchado + '. ' : '') + item
+          break
+        }
+        if (base && !/[.!?]$/.test(base)) base += '.'
+      }
+
+      if (!base) base = pergunta
+      if (base && pergunta && base.indexOf(pergunta) === -1) base += ' ' + pergunta
+
+      base = base
+        .replace(/\s+([,.;:!?])/g, '$1')
+        .replace(/\s*\.\s*\.+/g, '.')
+        .replace(/,\s*,/g, ',')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+      if (base && !/[.!?]$/.test(base)) base += '.'
+      return base
     }
 
     function prepararTextoVoz(entrada) {
-      var t = String(entrada || '')
-      t = t.replace(/\[voz-enviada[^\]]*\]/gi, ' ')
-      t = t.replace(/\*+([^*\n]+)\*+/g, '$1')
-      t = t.replace(/__([^_\n]+)__/g, '$1')
-      t = t.replace(/`+([^`\n]+)`+/g, '$1')
-      t = t.replace(/^[ \t]*[-•*–—▪●○►»>]+[ \t]+/gm, '')
-      t = t.replace(/[ \t]*[-–—]{2,}[ \t]*/g, ' ')
-      t = t.replace(/m²|m2/gi, ' metros quadrados')
+      var t = resumoFalado(entrada)
 
-      // PRODUÇÃO: mesma substituição do hook real, para esta conferência não mentir
+      t = t.replace(/\bR\.\s/g, 'Rua ')
+      t = t.replace(/\bAv\.\s/gi, 'Avenida ')
+      t = t.replace(/\bAl\.\s/gi, 'Alameda ')
+      t = t.replace(/\bRod\.\s/gi, 'Rodovia ')
+      t = t.replace(/\bn[º°]\.?\s*(\d)/gi, 'número $1')
+      t = t.replace(/[\u2010\u2011]/g, '-')
+
+      // PRONÚNCIA DE NOMES PRÓPRIOS (só no áudio; o texto do WhatsApp não muda).
       t = t.replace(/\bSKY\b/g, 'Skái')
       t = t.replace(/\bIlha das Cabras\b/g, 'Ilha das Cábras')
       t = t.replace(/\bVilla dos Ac(?:o|ó)res\b/gi, 'Villa dos Açores')
 
-      t = t.replace(/\[\s*STATUS\s*:[^\]]*\]/gi, ' ')
-      t = t.replace(/\[[^\]\n]{1,60}\]/g, ' ')
-      var linhas = t.split('\n')
-      var prontas = []
-      for (var li = 0; li < linhas.length; li++) {
-        var ln = linhas[li].trim()
-        if (!ln) continue
-        var conv = ln
-        var m
-        if ((m = ln.match(/^(?:tipo|tipologia)\s*:\s*(.+)$/i))) conv = 'É um ' + m[1].trim()
-        else if ((m = ln.match(/^(dormit[oó]rios?|quartos?)\s*:\s*(.+)$/i))) {
-          var qv = m[2].trim()
-          var pq = /quarto/i.test(m[1]) ? 'quarto' : 'dormitório'
-          conv = 'Tem ' + qv + _vozPlural(qv, pq)
-        } else if ((m = ln.match(/^(?:pre[çc]o|valor)\s*:\s*(.+)$/i)))
-          conv = 'O valor é ' + m[1].trim()
-        else if ((m = ln.match(/^(?:vagas?)\s*:\s*(.+)$/i))) {
-          conv = 'Tem ' + m[1].trim() + _vozPlural(m[1].trim(), 'vaga')
-        }
-        prontas.push(conv)
-      }
-      t = prontas.join(' ')
-
-      // avaliação de código (EVAL): não usar — substituído por replace simples
-      t = t.replace(/(^|[\s(])([A-Za-zà-ÿ][A-Za-zà-ÿ]{1,20})\s*:(?!\s*\/)\s*/g, '$1$2 ')
-
-      // CORREÇÃO 04/12/2026: humanizar ANTES de dividir em frases
-      t = _humanizarNumerosParaVoz(t)
-
-      var vistasF = {}
-      var fs = _vozFrases(t)
-      var finais = []
-      for (var fi = 0; fi < fs.length; fi++) {
-        var chave = _vozChave(fs[fi])
-        if (!chave || vistasF[chave]) continue
-        vistasF[chave] = true
-        finais.push(fs[fi].trim())
-      }
-      t = finais.join(' ')
+      t = t.replace(/\[[^\]]*\]/g, ' ')
+      t = t.replace(/[*_`#]/g, ' ')
+      t = t.replace(/[>]/g, ' ')
+      t = t.replace(/[\u2022\u00b7\u25e6\u25aa\u25ab\u25cf\u25cb\u25a0\u25a1]/g, ' ')
+      t = t.replace(/\s*\|\s*/g, '. ')
+      t = t.replace(/\([^)]*\)/g, ' ')
+      t = t.replace(/\s*[\u2013\u2014]\s*(?=[A-ZÀ-Ý])/g, ', ')
+      t = t.replace(/\s*[\u2013\u2014]\s*/g, '. ')
+      t = t.replace(/\b([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]{1,28})\s*:\s*(?=[\dR$])/g, '$1 de ')
+      t = t.replace(/\s*:\s*/g, ' ')
+      t = t.replace(
+        /^\s*(Localiza[çc][ãa]o|Conceito|Acabamento|Lazer|Diferenciais|Valores|Pre[çc]os|Tipologias|Endere[çc]o|Observa[çc][ãa]o|Resumo|Detalhes)\b[\s.,]*/i,
+        '',
+      )
+      t = t.replace(/\.\s+(?:a|e|o|as|os|com|em|de|fica)\s+/g, '. ')
+      t = t.replace(/[≈~]/g, ' aproximadamente ')
+      t = t.replace(/\s*\.\s*\.+/g, '.')
       t = t.replace(/\s+/g, ' ').trim()
+
+      var contados = 0
+      t = t.replace(/R\$\s*([0-9][0-9\s\u00a0.,]*[0-9]|[0-9])/g, function (m, tok) {
+        var v = valorFalado(tok)
+        if (v === null) return m
+        contados++
+        if (contados > 2) return 'e mais opções de valor'
+        return v
+      })
+      t = t.replace(/R\$\s*/g, '')
+      t = t.replace(/reais\s*\/\s*m²/gi, 'reais o metro quadrado')
+
+      t = t.replace(/(\d+(?:[.,]\d+)?)\s*m²/g, function (m, n) {
+        var i = Math.floor(Number(String(n).replace(',', '.')) || 0)
+        return cardinal(i, false) + ' metros quadrados'
+      })
+      t = t.replace(/m²/gi, 'metro quadrado')
+      t = t.replace(/(\d+(?:[.,]\d+)?)\s*m\b(?!\w)/g, function (m, n) {
+        var i = Math.floor(Number(String(n).replace(',', '.')) || 0)
+        return cardinal(i, false) + ' metros'
+      })
+
+      t = t.replace(/(\d+(?:[.,]\d+)?)\s*%/g, function (m, n) {
+        var i = Math.floor(Number(String(n).replace(',', '.')) || 0)
+        return cardinal(i, false) + ' por cento'
+      })
+
+      t = t.replace(
+        /\b(\d{1,2})\b(?![.,]\d)(?!\s*(?:mil|metros|vezes))/g,
+        function (m, n, pos, tudo) {
+          var v = parseInt(n, 10)
+          if (isNaN(v) || v > 99) return m
+          var seguinte = String(tudo).substring(pos + m.length, pos + m.length + 24)
+          var fem = FEMININOS.test(seguinte.replace(/^\s+/, ''))
+          return cardinal(v, fem)
+        },
+      )
+
+      t = t.replace(/(\d+)\s*x\b/gi, function (m, n) {
+        return cardinal(Number(n), false) + ' vezes'
+      })
+
+      var vistas = {}
+      var finais = []
+      var partes2 = t.split(/(?<=[.!?])\s+/)
+      for (var k2 = 0; k2 < partes2.length; k2++) {
+        var p2 = String(partes2[k2] || '').trim()
+        if (!p2) continue
+        var chave = p2
+          .toLowerCase()
+          .replace(/[^a-z0-9à-ÿ]+/gi, ' ')
+          .trim()
+        if (!chave || vistas[chave]) continue
+        vistas[chave] = true
+        finais.push(p2)
+      }
+      t = finais.join(' ').replace(/\s+/g, ' ').trim()
+      t = t.replace(/^[\s.,;]+/, '')
+
+      var LIMITE = 550
+      if (t.length > LIMITE) {
+        var corte = t.substring(0, LIMITE)
+        var ultimo = Math.max(
+          corte.lastIndexOf('.'),
+          corte.lastIndexOf('!'),
+          corte.lastIndexOf('?'),
+        )
+        if (ultimo > LIMITE * 0.4) corte = corte.substring(0, ultimo + 1)
+        t = corte.trim()
+      }
+
+      t = t.replace(/\s*:\s*/g, '. ')
+
+      t = t.replace(/[\u00a0]/g, ' ')
+      t = t.replace(/\s+([,.;:!?])/g, '$1')
+      t = t.replace(/([,.;:!?])([A-Za-zÀ-ÿ])/g, '$1 $2')
+      t = t.replace(/\s*\.\s*\.+/g, '.')
+      t = t.replace(/,\s*,/g, ',')
+      t = t.replace(/^[\s.,;!?]+/, '')
+      t = t.replace(/[\s,;]+$/, '')
+      t = t.replace(/\s{2,}/g, ' ').trim()
+      if (t && !/[.!?]$/.test(t)) t += '.'
+      t = t.replace(/(^|[.!?]\s+)([a-zà-ÿ])/g, function (m, pre, letra) {
+        return pre + letra.toUpperCase()
+      })
+
       return t
     }
+
+    var vozFinal = prepararTextoVoz(msg)
 
     return e.json(200, {
       ok: true,
       original: msg,
       original_chars: msg.length,
-      voz: prepararTextoVoz(msg),
-      voz_chars: prepararTextoVoz(msg).length,
+      voz: vozFinal,
+      voz_chars: vozFinal.length,
     })
   } catch (fatal) {
     return e.json(200, { ok: false, erro: 'fatal: ' + String(fatal).substring(0, 200) })
