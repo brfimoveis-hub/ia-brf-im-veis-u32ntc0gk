@@ -755,10 +755,54 @@ onRecordAfterCreateSuccess(function (e) {
       return res
     }
 
-    // Parâmetro opcional de proof das URLs da Graph (mantido como no-op: as versões
-    // v21/v22 da Cloud API não exigem proof nas chamadas /messages e /media).
+    // appsecret_proof OBRIGATÓRIO (Meta passou a recusar com code=100 em 08/12/2026):
+    // proof = HMAC-SHA256(access_token, app_secret) em hex minúsculo.
+    // Cadeia de fallback consagrada: users.meta_app_secret → meta_instagram_app_secret → env META_APP_SECRET.
+    // As URLs aqui NÃO têm query (?), então o retorno começa com '?' — nunca '&'
+    // (armadilha já documentada em bia_lm343_link.js:731).
     function metaWhatsappProofParam(token) {
-      return ''
+      try {
+        var tok = String(token || '')
+        if (!tok) return ''
+        var appSecret = ''
+        try {
+          var u1 = $app.findRecordsByFilter('users', "meta_app_secret != ''", '-updated', 1, 0)
+          if (u1 && u1.length > 0) {
+            appSecret = String(u1[0].getString('meta_app_secret') || '').trim()
+          }
+        } catch (_) {}
+        if (!appSecret) {
+          try {
+            var u2 = $app.findRecordsByFilter(
+              'users',
+              "meta_instagram_app_secret != ''",
+              '-updated',
+              1,
+              0,
+            )
+            if (u2 && u2.length > 0) {
+              appSecret = String(u2[0].getString('meta_instagram_app_secret') || '').trim()
+            }
+          } catch (_) {}
+        }
+        if (!appSecret) {
+          try {
+            appSecret = String($os.getenv('META_APP_SECRET') || '').trim()
+          } catch (_) {}
+        }
+        if (!appSecret) {
+          console.error(
+            '[AI_REPLY] ERRO FATAL: app_secret vazio (users.meta_app_secret / meta_instagram_app_secret / env META_APP_SECRET) — appsecret_proof não gerado. Chamada à Graph ABORTADA (Meta recusaria com code=100).',
+          )
+          return ''
+        }
+        var proof = String($security.hs256(tok, appSecret))
+        if (!proof) return ''
+        return '?appsecret_proof=' + proof
+      } catch (proofErr) {
+        console.error('[AI_REPLY] Falha ao gerar appsecret_proof: ' + String(proofErr))
+        return ''
+      }
     }
 
     let acquiredLock = false
