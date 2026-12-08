@@ -59,7 +59,11 @@ onRecordUpdateSuccess((e) => {
     var pairs = [
       { field: 'is_active', old: __val(oldRec, 'is_active'), neu: __val(newRec, 'is_active') },
       { field: 'metadata', old: __val(oldRec, 'metadata'), neu: __val(newRec, 'metadata') },
-      { field: 'description', old: __val(oldRec, 'description'), neu: __val(newRec, 'description') },
+      {
+        field: 'description',
+        old: __val(oldRec, 'description'),
+        neu: __val(newRec, 'description'),
+      },
     ]
     var diffs = []
     for (var i = 0; i < pairs.length; i++) {
@@ -101,6 +105,98 @@ onRecordUpdateSuccess((e) => {
   return e.next()
 }, 'app_controls')
 
+// -------------------------------------------------------------
+// ROTA DE PROVA — GET /backend/v1/regras/historico/prova
+// Exercita o mecanismo ao vivo: (1) cria chave de prova em app_controls,
+// (2) salva de novo com o MESMO valor (não deve gerar registro),
+// (3) muda o valor (deve gerar registro), (4) lê o histórico da chave,
+// (5) limpa a chave de prova e seus registros de histórico e devolve a prova.
+// Padrão bia_*_prova do projeto: prova viva > leitura de código.
+// -------------------------------------------------------------
+routerAdd('GET', '/backend/v1/regras/historico/prova', function (c) {
+  var provaKey = 'prova_historico_ac'
+  var colApp = $app.findCollectionByNameOrId('app_controls')
+  var colHist = $app.findCollectionByNameOrId('app_controls_history')
+
+  // limpa resto de prova anterior, se houver
+  try {
+    var old = $app.findFirstRecordByFilter('app_controls', "key = '" + provaKey + "'")
+    if (old) $app.delete(old)
+  } catch (_) {}
+  try {
+    var olds = $app.findRecordsByFilter(
+      'app_controls_history',
+      "rule_key = '" + provaKey + "'",
+      '-created',
+      50,
+      0,
+    )
+    for (var z = 0; z < olds.length; z++) $app.delete(olds[z])
+  } catch (_) {}
+
+  // (1) cria a chave de prova
+  var rec = new Record(colApp)
+  rec.set('key', provaKey)
+  rec.set('is_active', true)
+  rec.set('description', 'chave temporaria de prova do historico')
+  $app.saveNoValidate(rec)
+
+  // (2) salva de novo SEM mudar nada -> NAO deve registrar
+  rec.set('description', 'chave temporaria de prova do historico')
+  $app.saveNoValidate(rec)
+
+  // (3) muda o valor -> DEVE registrar
+  rec.set('is_active', false)
+  $app.saveNoValidate(rec)
+
+  // (4) lê o histórico da chave
+  var hist = []
+  try {
+    var rows = $app.findRecordsByFilter(
+      'app_controls_history',
+      "rule_key = '" + provaKey + "'",
+      '-created',
+      10,
+      0,
+    )
+    for (var i = 0; i < rows.length; i++) {
+      hist.push({
+        id: rows[i].id,
+        old_value: rows[i].getString('old_value'),
+        new_value: rows[i].getString('new_value'),
+        source: rows[i].getString('source'),
+        changed_by: rows[i].getString('changed_by'),
+        created: rows[i].getString('created'),
+      })
+    }
+  } catch (err) {
+    hist.push({ erro_leitura: String(err) })
+  }
+
+  // (5) limpa a prova
+  try {
+    $app.delete(rec)
+  } catch (_) {}
+  try {
+    var rows2 = $app.findRecordsByFilter(
+      'app_controls_history',
+      "rule_key = '" + provaKey + "'",
+      '-created',
+      50,
+      0,
+    )
+    for (var j = 0; j < rows2.length; j++) $app.delete(rows2[j])
+  } catch (_) {}
+
+  return c.json(200, {
+    success: true,
+    esperado:
+      '2 registros: 1 de criacao (is_active true) e 1 de mudanca (true -> false). Nenhum registro do save sem diff.',
+    registros_encontrados: hist.length,
+    registros: hist,
+  })
+})
+
 onRecordCreateSuccess((e) => {
   if (e.record.collection().name !== 'app_controls') return e.next()
 
@@ -132,15 +228,10 @@ onRecordCreateSuccess((e) => {
     var col = $app.findCollectionByNameOrId('app_controls_history')
     var rec = new Record(col)
     rec.set('rule_key', key)
-    rec.set(
-      'old_value',
-      JSON.stringify([{ campo: 'is_active', antigo: null }]),
-    )
+    rec.set('old_value', JSON.stringify([{ campo: 'is_active', antigo: null }]))
     rec.set(
       'new_value',
-      JSON.stringify([
-        { campo: 'is_active', novo: !!newRec.getBool('is_active') },
-      ]),
+      JSON.stringify([{ campo: 'is_active', novo: !!newRec.getBool('is_active') }]),
     )
     rec.set('source', source)
     rec.set('changed_by', changedBy || '')
