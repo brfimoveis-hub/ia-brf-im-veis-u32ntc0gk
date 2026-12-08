@@ -708,18 +708,26 @@ onRecordAfterCreateSuccess(function (e) {
 
         // 5. Número isolado explícito de imóvel no texto (ex: "343", "o 343", "e o 343", "informações do 343")
         // Ignora anos correntes ou valores arredondados genéricos
-        const bareNumMatch = cleaned.match(/\b(\d{3,4})\b/)
-        if (
-          bareNumMatch &&
-          bareNumMatch[1] &&
-          bareNumMatch[1] !== '2024' &&
-          bareNumMatch[1] !== '2025' &&
-          bareNumMatch[1] !== '2026' &&
-          bareNumMatch[1] !== '500' &&
-          bareNumMatch[1] !== '100' &&
-          bareNumMatch[1] !== '200'
-        ) {
-          return { fullCode: bareNumMatch[1], numOnly: bareNumMatch[1] }
+        // 08/12/2026 — CORREÇÃO MEDIDA: número seguido de unidade de medida NÃO
+        // é código de imóvel. Caso real: "formar um de 360 metros" virou o
+        // código CS360, a ficha do SKY foi suprimida e a Bia respondeu sobre
+        // outra casa. O Mauro leu como "foge da conversa" — era o extrator.
+        const temMedidaDepois = (num, texto) => {
+          const idx = texto.indexOf(num)
+          if (idx === -1) return false
+          const cauda = texto.substring(idx + num.length, idx + num.length + 18)
+          return /^\s*(?:m²|m2|metros?|mts?|mil|reais|r\$|%|por cento|su[ií]tes?|dormit[oó]rios?|vagas?|andares?|x\b)/i.test(
+            cauda,
+          )
+        }
+        const bareNums = cleaned.match(/\b(\d{3,4})\b/g) || []
+        for (let bn = 0; bn < bareNums.length; bn++) {
+          const numBn = bareNums[bn]
+          if (!numBn) continue
+          if (numBn === '2024' || numBn === '2025' || numBn === '2026') continue
+          if (numBn === '500' || numBn === '100' || numBn === '200') continue
+          if (temMedidaDepois(numBn, cleaned)) continue
+          return { fullCode: numBn, numOnly: numBn }
         }
 
         return null
