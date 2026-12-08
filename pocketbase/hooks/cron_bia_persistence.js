@@ -6,13 +6,15 @@
  * PONTO ÚNICO DE ENVIO DE RETOMADAS/MARKETING — migrar para a API de Mensagens de Marketing (MM) da Meta até 13/10/2027;
  * descontinuação do envio de marketing via Cloud API nessa data.
  *
- * Periodicidade: 'STAR/15 STAR STAR STAR STAR' (A cada 15 min, o dia todo — a JANELA 08h-18h
- * de Brasília é garantida pelo gate isBrasiliaBusinessHours() em UTC explícito, imune ao fuso
- * do servidor. O cron não pode depender do fuso da máquina: antes, '8-17' no fuso do servidor
- * fazia a régua parar de processar no meio da tarde (~13:45 de Brasília).
+ * Periodicidade (12-A, dono 08/12/2026): '* * * * *' (acorda todo minuto) — o gate
+ * ANTI-SPAM 12-A decide o que fazer: remessa só na janela next_batch_at SORTEADA
+ * (15-50 min após a anterior), nunca no mesmo minuto da anterior, com SEGUNDO
+ * sorteado (1-59) e tamanho de remessa sorteado (1-12, nunca igual ao anterior).
+ * A JANELA 08h-18h de Brasília é garantida pelo gate isBrasiliaBusinessHours() em
+ * UTC explícito, imune ao fuso do servidor.
  */
 
-cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
+cronAdd('bia_persistence_followup', '* * * * *', function () {
   var app = $app
 
   // ============================================================================
@@ -846,6 +848,163 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
     )
     return
   }
+
+  // ============================================================================
+  // 3.1 ANTI-SPAM DA RÉGUA (v20-canonica 12-A, dono 08/12/2026):
+  // agendador aleatório + remessa variável + intervalo 15-50 min. O cron acorda
+  // TODO MINUTO ('* * * * *'), mas só prossige quando next_batch_at (sorteada na
+  // remessa anterior) chegou. Estado em app_controls key 'regua_anti_spam_state'
+  // (metadata, NADA novo em users, NADA de coleção nova). Idempotente por
+  // natureza: cada remessa sorteia a PRÓXIMA janela — no mesmo minuto nunca há
+  // duas remessas, e um re-disparo do cron encontra next_batch_at no futuro.
+  // ============================================================================
+  function __12AreadState() {
+    try {
+      var rec = app.findFirstRecordByFilter('app_controls', "key = 'regua_anti_spam_state'")
+      if (rec) {
+        var meta = rec.get('metadata')
+        var obj = null
+        if (meta && typeof meta === 'object') obj = meta
+        else {
+          try {
+            obj = JSON.parse(rec.getString('metadata') || '')
+          } catch (_) {}
+        }
+        if (obj && typeof obj === 'object') return obj
+      }
+    } catch (_) {}
+    return {}
+  }
+
+  function __12AwriteState(obj) {
+    try {
+      var rec = app.findFirstRecordByFilter('app_controls', "key = 'regua_anti_spam_state'")
+      var col = null
+      try {
+        col = app.findCollectionByNameOrId('app_controls')
+      } catch (_) {}
+      if (!rec) {
+        rec = new Record(col)
+        rec.set('key', 'regua_anti_spam_state')
+        rec.set('is_active', true)
+        rec.set(
+          'description',
+          'Estado interno do anti-spam 12-A da régua (next_batch_at, ultimo_tamanho, ultimo_segundo). Alterar manualmente NÃO é recomendado.',
+        )
+      }
+      rec.set('metadata', obj)
+      app.saveNoValidate(rec)
+      return true
+    } catch (stErr) {
+      console.warn('[BIA_PERSISTENCE] [12A] Falha ao gravar estado anti-spam: ' + stErr.message)
+      return false
+    }
+  }
+
+  function __12Aauditoria(tipo, detalhes) {
+    try {
+      var colLogs = app.findCollectionByNameOrId('system_logs')
+      var logRec = new Record(colLogs)
+      logRec.set('user_id', activeUserRecord ? activeUserRecord.id : '')
+      logRec.set('type', tipo)
+      logRec.set('message', detalhes.message || '')
+      logRec.set('payload', JSON.stringify(detalhes))
+      app.saveNoValidate(logRec)
+    } catch (lgErr) {
+      console.warn(
+        '[BIA_PERSISTENCE] [12A] Falha ao gravar auditoria em system_logs: ' + lgErr.message,
+      )
+    }
+  }
+
+  var __12Astate = __12AreadState()
+  var __12AnowMs = Date.now()
+  var __12AnowBrMin = new Date(__12AnowMs - 3 * 3600000).toISOString().substring(0, 16) // minuto BRT corrente
+
+  // NUNCA no mesmo minuto da remessa anterior
+  if (__12Astate.ultimo_minuto_br === __12AnowBrMin) {
+    return
+  }
+
+  var __12AnextMs = __12Astate.next_batch_at ? new Date(__12Astate.next_batch_at).getTime() : 0
+  if (__12AnextMs && __12AnowMs < __12AnextMs) {
+    // fora da janela sorteada — acorda de novo no próximo minuto
+    return
+  }
+
+  // Prossiga: sorteia o SEGUNDO alvo (1-59) e espera por ele (máx 59s, dentro do callback)
+  var __12AalvoSeg = Math.floor(Math.random() * 59) + 1
+  var __12Aagora = new Date(__12AnowMs - 3 * 3600000)
+  var __12AsegAtual = __12Aagora.getUTCSeconds()
+  var __12AesperaMs = 0
+  if (__12AsegAtual < __12AalvoSeg) {
+    __12AesperaMs = (__12AalvoSeg - __12AsegAtual) * 1000
+  } else if (__12AsegAtual > __12AalvoSeg) {
+    __12AesperaMs = (60 - __12AsegAtual + __12AalvoSeg) * 1000
+  }
+  if (__12AesperaMs > 0) {
+    var __12Astart = Date.now()
+    while (Date.now() - __12Astart < __12AesperaMs) {}
+  }
+  __12AnowMs = Date.now()
+  nowIso = new Date(__12AnowMs).toISOString()
+  nowMsGlobal = __12AnowMs
+
+  // Revalida pausa manual e janela após a espera (podem ter mudado)
+  if (!isReguaActiveNow() || !isCampaignWindowOpenNow()) {
+    return
+  }
+
+  // Tamanho da remessa: 1-12, nunca igual ao da remessa anterior
+  var __12Atamanho = Math.floor(Math.random() * 12) + 1
+  if (__12Astate.ultimo_tamanho && __12Atamanho === __12Astate.ultimo_tamanho) {
+    __12Atamanho = Math.floor(Math.random() * 12) + 1
+  }
+  var __12AintervaloMin = Math.floor(Math.random() * 36) + 15 // 15-50
+
+  // next_batch_at: agora + intervalo, SEMPRE no interior da janela 8h-18h BRT.
+  // Se cair fora (fim de janela/domingo), é carregado para a abertura do próximo dia útil.
+  var __12AbrNext = new Date(__12AnowMs + __12AintervaloMin * 60000 - 3 * 3600000)
+  var __12AbrNextDay = __12AbrNext.getUTCDay()
+  var __12AbrNextHour = __12AbrNext.getUTCHours()
+  if (
+    __12AbrNextDay === 0 ||
+    __12AbrNextHour < __campaignWindowCfg().startHour ||
+    __12AbrNextHour >= __campaignWindowCfg().endHour
+  ) {
+    __12AbrNext.setUTCDate(__12AbrNext.getUTCDate() + 1)
+    if (__12AbrNext.getUTCDay() === 0) {
+      __12AbrNext.setUTCDate(__12AbrNext.getUTCDate() + 1)
+    }
+    __12AbrNext.setUTCHours(__campaignWindowCfg().startHour, 30, 0, 0)
+  }
+  var __12AnextIso = new Date(__12AbrNext.getTime() + 3 * 3600000).toISOString()
+
+  __12AwriteState({
+    next_batch_at: __12AnextIso,
+    ultimo_tamanho: __12Atamanho,
+    ultimo_segundo: __12AalvoSeg,
+    ultimo_minuto_br: __12AnowBrMin,
+  })
+
+  __12Aauditoria('regua_anti_spam', {
+    tipo: 'remessa_sortada',
+    segundo_sorteado: __12AalvoSeg,
+    tamanho_sorteado: __12Atamanho,
+    intervalo_sorteado_min: __12AintervaloMin,
+    next_batch_at: __12AnextIso,
+    ultimo_minuto_br: __12AnowBrMin,
+  })
+  console.log(
+    '[BIA_PERSISTENCE] [12A] Remessa sorteada: segundo=' +
+      __12AalvoSeg +
+      ' tamanho=' +
+      __12Atamanho +
+      ' intervalo=' +
+      __12AintervaloMin +
+      'min next_batch_at=' +
+      __12AnextIso,
+  )
 
   // ============================================================================
   // 4. CARREGAR INSTRUÇÃO DA BIA — FONTE ÚNICA (dono, 08/12/2026)
@@ -2001,8 +2160,11 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   // 11. EXECUÇÃO DAS RETOMADAS COM GUARDAS COMPLETAS E ANTI-FLOOD
   // ============================================================================
   var executedCount = 0
-  var nowIso = new Date().toISOString()
-  var nowMsGlobal = Date.now()
+  // 12-A: nowIso/nowMsGlobal JÁ foram deslocados para o segundo sorteado no gate
+  // anti-spam (seção 3.1) — var hoisting faria o inicializador abaixo sobrescrever
+  // esse deslocamento, então aqui só preenche quando o gate não rodou.
+  if (!nowMsGlobal) nowMsGlobal = Date.now()
+  if (!nowIso) nowIso = new Date(nowMsGlobal).toISOString()
   var oneDayMs = 24 * 60 * 60 * 1000
   var sevenDaysMs = 7 * 24 * 60 * 60 * 1000
 
@@ -2155,16 +2317,11 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   }
 
   // 11.2 AGENDADOS: Clientes com next_follow_up_at vencido
-  // Processa em lote seguro por execução (máx 15 por ciclo de 15 min), respeitando anti-flood
-  // REGRA DO MAURO: Leads da campanha Vistage só rodam se a campanha estiver aprovada/ativa.
-  // Leads da base geral rodam a régua normal de remarketing da base.
-  // Base geral (sem tags de campanha) NUNCA entra na campanha Vistage.
-  // TETO DIÁRIO DE DISPAROS (26/11/2026):
-  // A régua processa 15 contatos por ciclo de 15 min: até ~60 ciclos numa janela
-  // de 10h úteis, ou seja ~600 mensagens/dia. Foi esse volume de mensagens quase
-  // idênticas que colocou a qualidade do número em risco. Aqui entra um teto
-  // configurável (padrão 120/dia), contado pelos envios REAIS do dia. Nada é
-  // desligado — o excedente apenas aguarda o dia seguinte.
+  // TETO DIÁRIO DE DISPAROS (26/11/2026, endurecido pelo 12-A do dono em 08/12):
+  // O teto configurável (app_controls.regua_daily_cap, metadata.cap) tem SEMPRE um
+  // piso de 120/dia — registro ausente, metadata.cap vazio, teto desligado ou erro
+  // de leitura resultam em 120, NUNCA em envio ilimitado. Contagem pelos envios
+  // REAIS do dia (cadence_attempts status=sent + system_logs whatsapp_ai_send).
   var DAILY_SEND_CAP = 120
   try {
     var capCfg = app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
@@ -2189,12 +2346,14 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
       }
       if (!isNaN(capVal) && capVal > 0) {
         DAILY_SEND_CAP = capVal
-      } else if (rawCap === false || rawCap === 0) {
-        // registro presente mas desligado: usa o padrao
+      } else {
+        // 12-A (dono): registro ausente, sem metadata.cap ou desligado —
+        // teto de 120 é OBRIGATÓRIO, nunca existe caminho sem teto.
         DAILY_SEND_CAP = 120
       }
     }
   } catch (_) {}
+  // 12-A: qualquer erro na leitura também deixa o teto em 120 (valor inicial da var).
 
   var sentToday = 0
   try {
@@ -2236,7 +2395,8 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   }
 
   try {
-    var scheduledBatchLimit = 15
+    // 12-A: tamanho de remessa SORTEADO (1-12), nunca igual ao da remessa anterior
+    var scheduledBatchLimit = __12Atamanho
     var scheduledCustomers = app.findRecordsByFilter(
       'customers',
       "next_follow_up_at != '' && next_follow_up_at <= '" +
@@ -2263,6 +2423,18 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
           '[BIA_PERSISTENCE] Limite de lote seguro por execução alcançado (' +
             scheduledBatchLimit +
             '). Fila continua na próxima execução.',
+        )
+        break
+      }
+      // 12-A (dono): teto diário é OBRIGATÓRIO também DENTRO do lote —
+      // nada de estourar o cap por até 11 envios no meio da remessa.
+      if (sentToday + executedCount >= DAILY_SEND_CAP) {
+        console.log(
+          '[BIA_PERSISTENCE] [12A] Teto diário alcançado DURANTE o lote (' +
+            (sentToday + executedCount) +
+            '/' +
+            DAILY_SEND_CAP +
+            '). Interrompendo remessa.',
         )
         break
       }
@@ -2672,7 +2844,9 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   // REGRA DO MAURO: Clientes da base geral (sem tags/source de campanha) entram APENAS na régua de remarketing geral.
   // Leads da campanha (landing_vistage / lead_campanha) são EXCLUÍDOS daqui e só rodam se a campanha for expressamente ativada.
   try {
-    var idleBatchLimit = 15
+    // 12-A: remessa única por ciclo — se os agendados não consumiram o sorteio,
+    // o resto é usado pelos novos entrantes (nunca além do tamanho sorteado).
+    var idleBatchLimit = Math.max(0, __12Atamanho - executedCount)
     var idleCustomers = app.findRecordsByFilter(
       'customers',
       "tags !~ 'opt_out' && tags !~ 'telefone_invalido' && tags !~ 'erro_numero_whatsapp' && tags !~ 'lead_campanha' && tags !~ 'landing_vistage' && tags !~ 'campanha_vistage' && source != 'landing_vistage' && source != 'campanha_vistage' && (persistence_status = 'ativo' || persistence_status = '' || persistence_status = null) && is_blocked = false && (next_follow_up_at = '' || next_follow_up_at = null) && (follow_up_step = '' || follow_up_step = null)",
@@ -2689,6 +2863,10 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
         break
       }
       if (executedCount >= idleBatchLimit) {
+        break
+      }
+      // 12-A (dono): teto diário obrigatório também no bloco de novos entrantes.
+      if (sentToday + executedCount >= DAILY_SEND_CAP) {
         break
       }
 
@@ -2903,4 +3081,46 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   console.log(
     '[BIA_PERSISTENCE] Execução concluída. Total de retomadas disparadas: ' + executedCount,
   )
+
+  // ===========================================================================
+  // 12-A (E): AUDITORIA DA REMESSA — tamanho sorteado, intervalo sorteado,
+  // quantos foram enviados de fato, autorização (is_active) e teto vigente.
+  // ===========================================================================
+  try {
+    var colLogsFim = app.findCollectionByNameOrId('system_logs')
+    var logFim = new Record(colLogsFim)
+    logFim.set('user_id', activeUserRecord ? activeUserRecord.id : '')
+    logFim.set('type', 'regua_anti_spam')
+    logFim.set(
+      'message',
+      'remessa_executada: sorteado=' +
+        __12Atamanho +
+        ' enviado=' +
+        executedCount +
+        ' intervalo=' +
+        __12AintervaloMin +
+        'min teto=' +
+        DAILY_SEND_CAP +
+        ' enviados_hoje=' +
+        sentToday,
+    )
+    logFim.set(
+      'payload',
+      JSON.stringify({
+        tipo: 'remessa_executada',
+        autorizado_por: isReguaActiveNow() ? 'regua_automations_active.is_active' : 'n/a',
+        tamanho_sorteado: __12Atamanho,
+        tamanho_enviado: executedCount,
+        intervalo_sorteado_min: __12AintervaloMin,
+        next_batch_at: __12AnextIso,
+        segundo_sorteado: __12AalvoSeg,
+        teto_diario: DAILY_SEND_CAP,
+        enviados_hoje: sentToday,
+        janela_brt: '8h-18h seg-sáb',
+      }),
+    )
+    app.saveNoValidate(logFim)
+  } catch (fimErr) {
+    console.warn('[BIA_PERSISTENCE] [12A] Falha ao gravar auditoria de remessa: ' + fimErr.message)
+  }
 })
