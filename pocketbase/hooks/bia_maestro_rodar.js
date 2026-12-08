@@ -32,21 +32,30 @@ routerAdd('GET', '/backend/v1/bia/maestro/rodar', (e) => {
     var out = { ok: true, dry: dry, janela_desde: sinceIso, metrics: {} }
 
     // ---- métricas da janela (prova que a leitura funciona)
+    // 08/12/2026 — `countRecords` com `$dbx.exp` volta vazio aqui (o valor nao
+    // chega na expressao), e o Maestro lia 0 mensagens mesmo tendo conversa.
+    // Uso a mesma leitura que funciona no resto do projeto: filtro + length.
     try {
-      out.metrics.mensagens_clientes = $app.countRecords(
+      var cliJanela = $app.findRecordsByFilter(
         'conversations',
-        $dbx.exp("created >= {:since} && (sender = 'customer' || sender = 'user')", {
-          since: sinceIso,
-        }),
+        "created >= '" + sinceIso + "' && (sender = 'customer' || sender = 'user')",
+        '-created',
+        500,
+        0,
       )
+      out.metrics.mensagens_clientes = cliJanela ? cliJanela.length : 0
     } catch (ex1) {
       out.erro_clientes = String(ex1).substring(0, 150)
     }
     try {
-      out.metrics.respostas_bia = $app.countRecords(
+      var biaJanela = $app.findRecordsByFilter(
         'conversations',
-        $dbx.exp("created >= {:since} && sender = 'ai'", { since: sinceIso }),
+        "created >= '" + sinceIso + "' && sender = 'ai'",
+        '-created',
+        500,
+        0,
       )
+      out.metrics.respostas_bia = biaJanela ? biaJanela.length : 0
     } catch (ex2) {
       out.erro_bia = String(ex2).substring(0, 150)
     }
