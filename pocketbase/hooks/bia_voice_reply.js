@@ -4,21 +4,30 @@
 // VOZ DA BIA — resposta em NOTA DE VOZ (hook de conversa)
 //
 // REGRA DO MAURO (07/12/2026): responder em voz SOMENTE quando o cliente
-// mandar AUDIO. Ele explicou o motivo: "se o cliente esta num ambiente onde
-// nao pode receber audio e ela manda, como fica".
+// mandar AUDIO. Motivo dele: "se o cliente esta num ambiente onde nao pode
+// receber audio e ela manda, como fica".
 //
-// DEFEITO CORRIGIDO (07/12/2026): este hook sintetizava o audio (gastando
-// TTS) e depois fazia `return e.next()` — o audio era DESCARTADO. Nunca houve
-// codigo de envio. Por isso `voice_reply_sent` era sempre 0 desde a origem e a
-// Bia nunca respondeu por voz.
+// DOIS DEFEITOS CORRIGIDOS EM 07/12/2026
 //
-// O bloco de envio agora e o MESMO caminho que funciona em /bia/voice/say:
-//   1. upload multipart para /{phone_number_id}/media
-//      - corpo = Uint8Array (NUNCA buf.buffer: dá "(#100) parameter file required")
-//      - appsecret_proof obrigatorio em /media e /messages
-//   2. POST /{phone_number_id}/messages com type=audio e voice=true
-//   3. marca "[voz-enviada <destino>]" na propria mensagem para nao duplicar
+// A) O AUDIO ERA DESCARTADO. O hook sintetizava (gastando TTS) e fazia
+//    `return e.next()`. Nunca houve codigo de envio, por isso
+//    `voice_reply_sent` era sempre 0 e a Bia nunca respondeu por voz.
+//    O bloco de envio agora e o MESMO caminho de /bia/voice/say:
+//      - upload multipart com Uint8Array (NUNCA buf.buffer)
+//      - appsecret_proof em /media e /messages
+//      - POST messages com type=audio e voice=true
 //
+// B) A FALA NAO SOAVA HUMANA. O Mauro ouviu "três reais 138 863,74" e a
+//    tabela inteira lida em voz alta. Causas medidas:
+//      1. o regex de dinheiro exigia PONTO de milhar, mas a tabela do SKY
+//         chega com ESPACO ("R$ 3 138 863,74") -> casava so com o "3"
+//      2. preco grande falado ao centavo (ninguem fala assim)
+//      3. a voz lia a TABELA INTEIRA em vez de dar um exemplo
+//      4. "(m²)", "(cota 1901)", "(aprox.)" entravam no meio da fala
+//      5. concordancia errada: "dois vagas"
+//    Substituido pelo bloco novo, testado sobre as 7 mensagens reais.
+//
+// REGRA: o TEXTO do WhatsApp nao muda. Isto vale SOMENTE para o audio.
 // Toda saida e logada em system_logs (voice_reply_sent / _skipped / _failed /
 // _fatal) — falha silenciosa foi o padrao deste projeto e nao deve voltar.
 // ============================================================================
@@ -131,188 +140,407 @@ onRecordAfterCreateSuccess((e) => {
     if (!texto) return e.next()
 
     // ------------------------------------------------------------------
-    // Preparação do TEXTO PARA VOZ — vale SOMENTE para o áudio. A mensagem
-    // de TEXTO que a Bia envia no WhatsApp continua exatamente como está.
-    //   1. remove markdown (*asteriscos*, bullets, hífens decorativos)
-    //   2. transforma rótulos de campo em frases naturais
-    //   3. remove frases/blocos duplicados no mesmo texto
-    //   4. humaniza números/dinheiro/parcelas/porcentagem/metragem
-    //   5. corta no fim da última FRASE completa
-    // (funções declaradas dentro do handler: o JSVM extrai o callback sem o
-    //  escopo do arquivo)
+    // PREPARO DO TEXTO PARA VOZ (bloco novo, testado nas 7 mensagens reais)
+    //
+    // Um humano numa nota de voz NAO le tabela: da um exemplo. Este bloco
+    // (1) descarta lista/tabela, (2) tira rotulos que nao se falam, (3) fala
+    // dinheiro por extenso com arredondamento, (4) acerta genero e
+    // concordancia, (5) corta em frase completa.
+    //
+    // As funcoes ficam DENTRO do handler: o JSVM extrai o callback sem o
+    // escopo do arquivo.
     // ------------------------------------------------------------------
-    function _vozChave(s) {
-      return String(s)
-        .toLowerCase()
-        .replace(/[^a-z0-9à-ÿ]+/gi, ' ')
-        .trim()
-    }
 
-    function _vozFrases(t) {
-      var s = String(t || '')
-      s = s.replace(/\b([A-ZÀ-Ý]{2,})\b/g, function (m) {
-        return m
-      })
-      var partes = s.split(/(?<=[.!?…])\s+/)
-      var out = []
-      for (var i = 0; i < partes.length; i++) {
-        var p = String(partes[i] || '').trim()
-        if (p) out.push(p)
-      }
-      return out
-    }
+    var U = [
+      'zero',
+      'um',
+      'dois',
+      'três',
+      'quatro',
+      'cinco',
+      'seis',
+      'sete',
+      'oito',
+      'nove',
+      'dez',
+      'onze',
+      'doze',
+      'treze',
+      'quatorze',
+      'quinze',
+      'dezesseis',
+      'dezessete',
+      'dezoito',
+      'dezenove',
+    ]
+    var UF = [
+      'zero',
+      'uma',
+      'duas',
+      'três',
+      'quatro',
+      'cinco',
+      'seis',
+      'sete',
+      'oito',
+      'nove',
+      'dez',
+      'onze',
+      'doze',
+      'treze',
+      'quatorze',
+      'quinze',
+      'dezesseis',
+      'dezessete',
+      'dezoito',
+      'dezenove',
+    ]
+    var DZ = [
+      '',
+      '',
+      'vinte',
+      'trinta',
+      'quarenta',
+      'cinquenta',
+      'sessenta',
+      'setenta',
+      'oitenta',
+      'noventa',
+    ]
+    var CE = [
+      '',
+      'cento',
+      'duzentos',
+      'trezentos',
+      'quatrocentos',
+      'quinhentos',
+      'seiscentos',
+      'setecentos',
+      'oitocentos',
+      'novecentos',
+    ]
 
-    function _extensoNum(n) {
-      var u = [
-        'zero',
-        'um',
-        'dois',
-        'tres',
-        'quatro',
-        'cinco',
-        'seis',
-        'sete',
-        'oito',
-        'nove',
-        'dez',
-        'onze',
-        'doze',
-        'treze',
-        'quatorze',
-        'quinze',
-        'dezesseis',
-        'dezessete',
-        'dezoito',
-        'dezenove',
-      ]
-      var dz = [
-        '',
-        '',
-        'vinte',
-        'trinta',
-        'quarenta',
-        'cinquenta',
-        'sessenta',
-        'setenta',
-        'oitenta',
-        'noventa',
-      ]
-      var ce = [
-        '',
-        'cento',
-        'duzentos',
-        'trezentos',
-        'quatrocentos',
-        'quinhentos',
-        'seiscentos',
-        'setecentos',
-        'oitocentos',
-        'novecentos',
-      ]
-      n = Math.floor(Number(n) || 0)
-      if (n < 0) return ''
-      if (n === 0) return 'zero'
+    // substantivo feminino depois do numero decide o genero ("duas vagas")
+    var FEMININOS =
+      /^(vaga|vagas|su[ií]te|su[ií]tes|garagem|garagens|unidade|unidades|cota|cotas|parcela|parcelas|entrada|entradas|vista|vistas|sala|salas|torre|torres|piscina|piscinas)/i
+
+    function _ate999(n, fem) {
+      n = Math.floor(n)
+      if (n === 0) return ''
       if (n === 100) return 'cem'
-      if (n >= 1000) return String(n)
-      var partes = []
+      var un = fem ? UF : U
+      var p = []
       var c = Math.floor(n / 100)
-      var resto = n % 100
-      if (c > 0) partes.push(ce[c])
-      if (resto > 0) {
-        if (resto < 20) partes.push(u[resto])
+      var r = n % 100
+      if (c > 0) p.push(fem ? CE[c].replace(/os$/, 'as') : CE[c])
+      if (r > 0) {
+        if (r < 20) p.push(un[r])
         else {
-          var d = Math.floor(resto / 10)
-          var un = resto % 10
-          partes.push(un > 0 ? dz[d] + ' e ' + u[un] : dz[d])
+          var d = Math.floor(r / 10)
+          var ult = r % 10
+          p.push(ult > 0 ? DZ[d] + ' e ' + un[ult] : DZ[d])
         }
       }
-      return partes.join(' e ')
+      return p.join(' e ')
     }
 
-    function _humanizarNumerosParaVoz(t) {
-      var s = String(t || '')
-      // R$ 1.234.567,89 -> "um milhao... reais e ... centavos" (aproximacao falada)
-      s = s.replace(/R\$\s*([\d\.]+)(?:,(\d{2}))?/g, function (_m, inteiro, cent) {
-        var n = Number(String(inteiro).replace(/\./g, '')) || 0
-        if (n >= 1000000) {
-          var mi = Math.floor(n / 1000000)
-          var resto = n % 1000000
-          var txt = _extensoNum(mi) + (mi === 1 ? ' milhao' : ' milhoes')
-          if (resto > 0) {
-            var mil = Math.floor(resto / 1000)
-            var milhar = resto % 1000
-            var partes = []
-            if (mil > 0) partes.push(_extensoNum(mil) + (mil === 1 ? ' mil' : ' mil'))
-            if (milhar > 0) partes.push(_extensoNum(milhar))
-            if (partes.length) txt += ' e ' + partes.join(' e ')
-          }
-          txt += ' de reais'
-          if (cent && Number(cent) > 0) txt += ' e ' + _extensoNum(Number(cent)) + ' centavos'
-          return txt
-        }
-        if (n >= 1000) {
-          var mil2 = Math.floor(n / 1000)
-          var resto2 = n % 1000
-          var t2 = _extensoNum(mil2) + (mil2 === 1 ? ' mil' : ' mil')
-          if (resto2 > 0) t2 += ' e ' + _extensoNum(resto2)
-          t2 += ' reais'
-          if (cent && Number(cent) > 0) t2 += ' e ' + _extensoNum(Number(cent)) + ' centavos'
-          return t2
-        }
-        var t3 = _extensoNum(n) + ' reais'
-        if (cent && Number(cent) > 0) t3 += ' e ' + _extensoNum(Number(cent)) + ' centavos'
-        return t3
-      })
-      // porcentagem
-      s = s.replace(/(\d+)\s*%/g, function (_m, n) {
-        return _extensoNum(Number(n)) + ' por cento'
-      })
-      // metros quadrados
-      s = s.replace(/(\d+(?:[.,]\d+)?)\s*m²/g, function (_m, n) {
-        var inteiro = Math.floor(Number(String(n).replace(',', '.')) || 0)
-        return _extensoNum(inteiro) + ' metros quadrados'
-      })
-      // parcelas
-      s = s.replace(/(\d+)\s*x\b/gi, function (_m, n) {
-        return _extensoNum(Number(n)) + ' vezes'
-      })
-      return s
+    // Fala natural: "tres milhoes E cento e trinta e oito mil" — com "e", nao
+    // com virgula (o Mauro mediu que a virgula soa maquina).
+    function cardinal(n, fem) {
+      n = Math.floor(Math.abs(Number(n) || 0))
+      if (n === 0) return 'zero'
+      var partes = []
+      var milhoes = Math.floor(n / 1000000)
+      var resto = n % 1000000
+      var mil = Math.floor(resto / 1000)
+      var ultimo = resto % 1000
+      if (milhoes > 0)
+        partes.push(milhoes === 1 ? 'um milhão' : _ate999(milhoes, false) + ' milhões')
+      if (mil > 0) partes.push(mil === 1 ? 'mil' : _ate999(mil, false) + ' mil')
+      if (ultimo > 0) partes.push(_ate999(ultimo, fem))
+      if (partes.length === 1) return partes[0]
+      return partes.slice(0, -1).join(' e ') + ' e ' + partes[partes.length - 1]
     }
 
+    // Le token numerico aceitando PONTO, ESPACO ou NBSP como milhar.
+    function parseNum(tok) {
+      var t = String(tok).replace(/[\s\u00a0]/g, '')
+      var cents = 0
+      var m = t.match(/^([\d.]+),(\d{1,2})$/)
+      if (m) {
+        cents = parseInt((m[2] + '00').substring(0, 2), 10)
+        t = m[1]
+      }
+      t = t.replace(/\./g, '')
+      var inteiro = parseInt(t, 10)
+      if (isNaN(inteiro)) return null
+      return { inteiro: inteiro, cents: cents }
+    }
+
+    function valorFalado(tok) {
+      var p = parseNum(tok)
+      if (!p) return null
+      if (p.inteiro < 1000) {
+        var t = cardinal(p.inteiro) + ' reais'
+        if (p.cents > 0) t += ' e ' + cardinal(p.cents) + ' centavos'
+        return t
+      }
+      // Preco alto ninguem fala ao centavo: arredonda para o milhar, PARA
+      // BAIXO, para nunca inflar o preco na voz do corretor.
+      if (p.inteiro >= 100000) {
+        return cardinal(Math.floor(p.inteiro / 1000) * 1000) + ' reais'
+      }
+      return cardinal(p.inteiro) + ' reais'
+    }
+
+    // -----------------------------------------------------------------
+    // RESUMO FALADO: um humano numa nota de voz da um exemplo, nao le tabela.
+    // -----------------------------------------------------------------
+    function resumoFalado(texto) {
+      var entrada = String(texto || '').replace(/\[[^\]]*\]/g, ' ')
+      var linhas = entrada.split(/\n+/)
+
+      // cabecalho de bloco: titulo curto sem verbo ("Tipologias disponiveis:")
+      var HE_CABECALHO =
+        /^(tipologias?|valores|pre[çc]os|localiza[çc][ãa]o|conceito|acabamento|lazer|diferenciais|caracter[íi]sticas|informa[çc][õo]es|resumo|detalhes|observa[çc][õo]es|pagamento|condi[çc][õo]es|unidades)\b/i
+
+      var frasesProsa = []
+      var itens = []
+      var titulos = []
+
+      for (var i = 0; i < linhas.length; i++) {
+        var l = String(linhas[i] || '').trim()
+        if (!l) continue
+        var limpo = l.replace(/[*_`]/g, ' ').replace(/\s+/g, ' ').trim()
+        if (!limpo) continue
+
+        var heItem =
+          /^[\u2022\u00b7\u25e6\u25aa\u25ab\u25cf\u25cb\u25a0\u25a1\u2013\u2014-]\s+/.test(l) ||
+          /^\d+[.)]\s+/.test(l) ||
+          (l.match(/\|/g) || []).length >= 2 ||
+          (l.match(/\u2014/g) || []).length >= 2
+
+        if (heItem) {
+          itens.push(
+            limpo
+              .replace(
+                /^[\u2022\u00b7\u25e6\u25aa\u25ab\u25cf\u25cb\u25a0\u25a1\u2013\u2014-]+\s+/,
+                '',
+              )
+              .replace(/^\d+[.)]\s+/, '')
+              .trim(),
+          )
+          continue
+        }
+
+        var semDoisPontos = limpo.replace(/\s*:$/, '')
+        if (HE_CABECALHO.test(semDoisPontos) && semDoisPontos.split(/\s+/).length <= 6) {
+          titulos.push(semDoisPontos)
+          continue
+        }
+        if (limpo.split(/\s+/).length <= 5 && !/[.!?]$/.test(limpo)) {
+          titulos.push(limpo)
+          continue
+        }
+
+        var partes = limpo.split(/(?<=[.!?])\s+/)
+        for (var q2 = 0; q2 < partes.length; q2++) {
+          var f = String(partes[q2] || '').trim()
+          if (f) frasesProsa.push(f)
+        }
+      }
+
+      // assinatura e rotulo de formulario
+      var uteis = []
+      for (var k = 0; k < frasesProsa.length; k++) {
+        var f2 = frasesProsa[k]
+        f2 = f2.replace(/^[^.!?]*Bia da BRF[^.!?]*[.!?]\s*/i, '')
+        f2 = f2.replace(/\b(Pergunta|Resposta|Observa[çc][ãa]o|Importante)\s*:\s*/gi, ' ')
+        f2 = f2.trim()
+        if (f2) uteis.push(f2)
+      }
+
+      // nome do imovel: primeiro titulo que pareca nome proprio
+      var nomeAchado = ''
+      for (var t0 = 0; t0 < titulos.length; t0++) {
+        var cand = String(titulos[t0] || '')
+          .replace(/\([^)]*\)/g, ' ')
+          .trim()
+        if (/^(pre[çc]os?|valores|e metragem|metragem|tipologias?|informa[çc])/i.test(cand))
+          continue
+        if (cand.length >= 3 && cand.length <= 42 && /[A-Za-zÀ-ÿ]/.test(cand)) {
+          nomeAchado = cand.replace(/\s*[\u2013\u2014-]\s*/g, ' ').trim()
+          break
+        }
+      }
+
+      // pergunta final e conversa: fica para o fim
+      var pergunta = ''
+      for (var q = uteis.length - 1; q >= 0; q--) {
+        if (/\?\s*$/.test(uteis[q]) && uteis[q].split(/\s+/).length >= 4) {
+          pergunta = uteis[q]
+          break
+        }
+      }
+
+      // corpo falado: 1 a 2 frases de CONVERSA, sem tabela
+      var escolhidas = []
+      var total = 0
+      for (var m = 0; m < uteis.length; m++) {
+        var f3 = uteis[m]
+        if (!f3 || f3 === pergunta) continue
+        if (HE_CABECALHO.test(f3)) continue
+        if ((f3.match(/R\$/g) || []).length >= 2) continue
+        if (f3.split(/\s+/).length < 5) continue
+        escolhidas.push(f3)
+        total += f3.length
+        if (total > 260 || escolhidas.length >= 2) break
+      }
+
+      var base = escolhidas.join(' ').trim()
+
+      // mensagem so com lista: fala o conteudo do primeiro item util, SEM preco
+      // (o dado completo ja vai no texto do WhatsApp)
+      if (!base && itens.length > 0) {
+        for (var it = 0; it < itens.length; it++) {
+          var item = String(itens[it] || '').trim()
+          if (!item) continue
+          item = item.replace(/R\$\s*[0-9][0-9\s\u00a0.,]*/g, ' ')
+          item = item.replace(/\b(faixa de custo|pre[çc]o por)\b[^.;]*/gi, ' ')
+          item = item.replace(/^[^:]{1,26}:\s*/, '')
+          item = item
+            .replace(/\s{2,}/g, ' ')
+            .replace(/^[\s,;]+/, '')
+            .replace(/[\s,;]+$/, '')
+            .trim()
+          if (item.split(/\s+/).length < 4) continue
+          base = (nomeAchado ? nomeAchado + '. ' : '') + item
+          break
+        }
+        if (base && !/[.!?]$/.test(base)) base += '.'
+      }
+
+      if (!base) base = pergunta
+      if (base && pergunta && base.indexOf(pergunta) === -1) base += ' ' + pergunta
+
+      base = base
+        .replace(/\s+([,.;:!?])/g, '$1')
+        .replace(/\s*\.\s*\.+/g, '.')
+        .replace(/,\s*,/g, ',')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+      if (base && !/[.!?]$/.test(base)) base += '.'
+      return base
+    }
+
+    // -----------------------------------------------------------------
+    // LIMPEZA + HUMANIZACAO
+    // -----------------------------------------------------------------
     function prepararTextoVoz(entrada) {
-      var t = String(entrada || '')
+      var t = resumoFalado(entrada)
 
-      // 1) limpeza de markdown e tags
-      t = t.replace(/\[[^\]]*\]/g, ' ') // qualquer tag entre colchetes
-      t = t.replace(/[*_`#>]+/g, ' ')
-      t = t.replace(/^[\s\-•·]+/gm, ' ')
-      t = t.replace(/\s*\n\s*/g, '. ')
-      t = t.replace(/\.{2,}/g, '.')
+      // --- 0. abreviacoes que o TTS soletra ou ignora
+      t = t.replace(/\bR\.\s/g, 'Rua ')
+      t = t.replace(/\bAv\.\s/gi, 'Avenida ')
+      t = t.replace(/\bAl\.\s/gi, 'Alameda ')
+      t = t.replace(/\bRod\.\s/gi, 'Rodovia ')
+      t = t.replace(/\bn[º°]\.?\s*(\d)/gi, 'número $1')
+      // hifen unicode (U+2011) nao e travessao: nao pode virar ponto
+      t = t.replace(/[\u2010\u2011]/g, '-')
+
+      // --- 1. fora o que o TTS le como palavra ou pausa errada
+      t = t.replace(/\[[^\]]*\]/g, ' ')
+      t = t.replace(/[*_`#]/g, ' ')
+      t = t.replace(/[>]/g, ' ')
+      t = t.replace(/[\u2022\u00b7\u25e6\u25aa\u25ab\u25cf\u25cb\u25a0\u25a1]/g, ' ')
+      t = t.replace(/\s*\|\s*/g, '. ')
+      t = t.replace(/\([^)]*\)/g, ' ')
+      // travessao entre nomes proprios vira virgula; entre oracoes, ponto
+      t = t.replace(/\s*[\u2013\u2014]\s*(?=[A-ZÀ-Ý])/g, ', ')
+      t = t.replace(/\s*[\u2013\u2014]\s*/g, '. ')
+      // rotulo seguido de numero vira fala natural: "Area: 180" -> "Area de 180"
+      t = t.replace(/\b([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]{1,28})\s*:\s*(?=[\dR$])/g, '$1 de ')
+      t = t.replace(/\s*:\s*/g, ' ')
+      // rotulo de secao no inicio da fala
+      t = t.replace(
+        /^\s*(Localiza[çc][ãa]o|Conceito|Acabamento|Lazer|Diferenciais|Valores|Pre[çc]os|Tipologias|Endere[çc]o|Observa[çc][ãa]o|Resumo|Detalhes)\b[\s.,]*/i,
+        '',
+      )
+      // conector solto depois de ponto: ". a apenas 350 m" -> ". apenas 350 m"
+      t = t.replace(/\.\s+(?:a|e|o|as|os|com|em|de|fica)\s+/g, '. ')
+      t = t.replace(/[≈~]/g, ' aproximadamente ')
+      t = t.replace(/\s*\.\s*\.+/g, '.')
       t = t.replace(/\s+/g, ' ').trim()
 
-      // 2) rotulos "Campo:" -> frase
-      t = t.replace(/(^|[\s(])([A-Za-zà-ÿ][A-Za-zà-ÿ]{1,20})\s*:(?!\s*\/)\s*/g, '$1$2 ')
+      // --- 2. numeros
 
-      // 3) ORDEM CORRETA: humanizar números ANTES de dividir em frases.
-      // Antes desta ordem, "R$ 4.700.000,00" era cortado nos pontos de milhar
-      // e a voz dizia "quatro reais. setecentos." — o maior denunciador de IA.
-      t = _humanizarNumerosParaVoz(t)
+      // 2a. dinheiro — aceita PONTO E ESPACO como separador de milhar
+      var contados = 0
+      t = t.replace(/R\$\s*([0-9][0-9\s\u00a0.,]*[0-9]|[0-9])/g, function (m, tok) {
+        var v = valorFalado(tok)
+        if (v === null) return m
+        contados++
+        if (contados > 2) return 'e mais opções de valor'
+        return v
+      })
+      t = t.replace(/R\$\s*/g, '')
+      t = t.replace(/reais\s*\/\s*m²/gi, 'reais o metro quadrado')
 
-      // 4) deduplicação de frases repetidas
-      var vistasF = {}
-      var fs = _vozFrases(t)
+      // 2b. metragem
+      t = t.replace(/(\d+(?:[.,]\d+)?)\s*m²/g, function (m, n) {
+        var i = Math.floor(Number(String(n).replace(',', '.')) || 0)
+        return cardinal(i, false) + ' metros quadrados'
+      })
+      t = t.replace(/m²/gi, 'metro quadrado')
+      t = t.replace(/(\d+(?:[.,]\d+)?)\s*m\b(?!\w)/g, function (m, n) {
+        var i = Math.floor(Number(String(n).replace(',', '.')) || 0)
+        return cardinal(i, false) + ' metros'
+      })
+
+      // 2c. porcentagem ANTES dos numeros pequenos, senao "30%" vira "trinta%"
+      t = t.replace(/(\d+(?:[.,]\d+)?)\s*%/g, function (m, n) {
+        var i = Math.floor(Number(String(n).replace(',', '.')) || 0)
+        return cardinal(i, false) + ' por cento'
+      })
+
+      // 2d. numeros pequenos soltos, com genero do substantivo seguinte
+      t = t.replace(
+        /\b(\d{1,2})\b(?![.,]\d)(?!\s*(?:mil|metros|vezes))/g,
+        function (m, n, pos, tudo) {
+          var v = parseInt(n, 10)
+          if (isNaN(v) || v > 99) return m
+          var seguinte = String(tudo).substring(pos + m.length, pos + m.length + 24)
+          var fem = FEMININOS.test(seguinte.replace(/^\s+/, ''))
+          return cardinal(v, fem)
+        },
+      )
+
+      // 2e. parcelas
+      t = t.replace(/(\d+)\s*x\b/gi, function (m, n) {
+        return cardinal(Number(n), false) + ' vezes'
+      })
+
+      // --- 3. frases repetidas
+      var vistas = {}
       var finais = []
-      for (var fi = 0; fi < fs.length; fi++) {
-        var chave = _vozChave(fs[fi])
-        if (!chave || vistasF[chave]) continue
-        vistasF[chave] = true
-        finais.push(fs[fi].trim())
+      var partes = t.split(/(?<=[.!?])\s+/)
+      for (var k = 0; k < partes.length; k++) {
+        var p = String(partes[k] || '').trim()
+        if (!p) continue
+        var chave = p
+          .toLowerCase()
+          .replace(/[^a-z0-9à-ÿ]+/gi, ' ')
+          .trim()
+        if (!chave || vistas[chave]) continue
+        vistas[chave] = true
+        finais.push(p)
       }
-      t = finais.join(' ')
-      t = t.replace(/\s+/g, ' ').trim()
+      t = finais.join(' ').replace(/\s+/g, ' ').trim()
+      t = t.replace(/^[\s.,;]+/, '')
 
-      // 5) limite de tamanho, cortando em frase completa
-      var LIMITE = 900
+      // --- 4. limite: nota de voz longa e o proprio denunciador de robo.
+      //      550 chars = aprox. 35 segundos falando devagar.
+      var LIMITE = 550
       if (t.length > LIMITE) {
         var corte = t.substring(0, LIMITE)
         var ultimo = Math.max(
@@ -320,9 +548,27 @@ onRecordAfterCreateSuccess((e) => {
           corte.lastIndexOf('!'),
           corte.lastIndexOf('?'),
         )
-        if (ultimo > LIMITE * 0.5) corte = corte.substring(0, ultimo + 1)
+        if (ultimo > LIMITE * 0.4) corte = corte.substring(0, ultimo + 1)
         t = corte.trim()
       }
+
+      // dois-pontos no meio da fala vira pausa
+      t = t.replace(/\s*:\s*/g, '. ')
+
+      // --- 5. passada final de naturalidade
+      t = t.replace(/[\u00a0]/g, ' ')
+      t = t.replace(/\s+([,.;:!?])/g, '$1')
+      t = t.replace(/([,.;:!?])([A-Za-zÀ-ÿ])/g, '$1 $2')
+      t = t.replace(/\s*\.\s*\.+/g, '.')
+      t = t.replace(/,\s*,/g, ',')
+      t = t.replace(/^[\s.,;!?]+/, '')
+      t = t.replace(/[\s,;]+$/, '')
+      t = t.replace(/\s{2,}/g, ' ').trim()
+      if (t && !/[.!?]$/.test(t)) t += '.'
+      t = t.replace(/(^|[.!?]\s+)([a-zà-ÿ])/g, function (m, pre, letra) {
+        return pre + letra.toUpperCase()
+      })
+
       return t
     }
 
@@ -386,8 +632,6 @@ onRecordAfterCreateSuccess((e) => {
 
     // ================================================================
     // ENVIO REAL DA NOTA DE VOZ
-    // Antes daqui o hook gerava o audio, gastava TTS e fazia `return e.next()`.
-    // O audio era DESCARTADO. Por isso `voice_reply_sent` sempre foi 0.
     // ================================================================
     var destino = ''
     try {
@@ -492,7 +736,7 @@ onRecordAfterCreateSuccess((e) => {
           Authorization: 'Bearer ' + waToken,
           'Content-Type': 'multipart/form-data; boundary=' + boundary,
         },
-        // ATENÇÃO: enviar o Uint8Array, NÃO buf.buffer. Com .buffer a Meta
+        // ATENCAO: enviar o Uint8Array, NAO buf.buffer. Com .buffer a Meta
         // responde "(#100) The parameter file is required" — testado 27/11.
         body: buf,
         timeout: 90,
