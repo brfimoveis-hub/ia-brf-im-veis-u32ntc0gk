@@ -878,7 +878,18 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
 
   function __12AwriteState(obj) {
     try {
-      var rec = app.findFirstRecordByFilter('app_controls', "key = 'regua_anti_spam_state'")
+      // CORREÇÃO (prova 08/12 19:11Z): findFirstRecordByFilter LANÇA
+      // 'sql: no rows in result set' quando o estado ainda não existe — e o
+      // throw caía no catch externo, tornando o branch de CRIAÇÃO inalcançável.
+      // Resultado provado nos logs: 3 remessas sortadas em minutos seguidos
+      // (19:09, 19:10, 19:11) porque next_batch_at nunca gravava. O lookup
+      // agora tem try próprio: sem registro => cria novo.
+      var rec = null
+      try {
+        rec = app.findFirstRecordByFilter('app_controls', "key = 'regua_anti_spam_state'")
+      } catch (noRowsErr) {
+        rec = null
+      }
       var col = null
       try {
         col = app.findCollectionByNameOrId('app_controls')
