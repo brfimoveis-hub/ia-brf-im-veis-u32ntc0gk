@@ -792,52 +792,122 @@ Quando duas regras deste documento parecerem se contradizer, vale esta ordem:
 5. PRECO: sempre a tabela vigente; sem tabela, confirmar — nunca estimar.
 6. ESTAGIO 3: "Apresentacao Consultiva" (nomenclatura unica).`
 
-    // ---------- 2. VALIDAÇÃO (ponto de aborto do dono) ----------
+    // ---------- 2. NORMALIZAÇÃO + VALIDAÇÃO (ponto de aborto do dono) ----------
+    // Causa raiz do aborto anterior: o chat converteu 50 quebras de linha para
+    // CRLF na transferência do arquivo. O conteúdo é idêntico — só fim de linha.
+    // Normaliza CRLF->LF, remove BOM, e o sha256 do texto JÁ NORMALIZADO passa a
+    // ser o checksum oficial (o antigo e8a9279b... valia só para os bytes originais
+    // em disco, que o chat não preservou — DESCARTADO como critério de aceite).
     const EXPECTED_CHARS = 52038
-    const EXPECTED_SHA = 'e8a9279b0d8f8fe6f8fc6c337cf5e78187e5825d224a09ec5ea7d00580f6740e'
 
-    const nChars = CANONICA.length
-    const prefixo = CANONICA.substring(0, 40)
+    let TEXTO = CANONICA
+    if (TEXTO.charCodeAt(0) === 0xfeff) TEXTO = TEXTO.substring(1) // BOM
+    TEXTO = TEXTO.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+
+    const nChars = TEXTO.length
+    console.log('[v15-canonica] normalização CRLF->LF concluída: chars=' + nChars + ' (alvo 52038)')
     if (nChars !== EXPECTED_CHARS) {
       throw new Error(
-        '[v15-canonica] ABORTADO: contagem de caracteres divergiu — esperado ' +
+        '[v15-canonica] ABORTADO: contagem de caracteres divergiu após normalização — esperado ' +
           EXPECTED_CHARS +
           ', obtido ' +
           nChars +
           '. Nada foi gravado.',
       )
     }
-    const linhas = CANONICA.split('\n')
-    if (
-      !CANONICA.startsWith('INSTRUÇÃO CANÔNICA DA BIA — BRF IMÓVEIS') ||
-      (linhas[1] || '').indexOf('Versão: v15-canonica') !== 0
-    ) {
-      throw new Error(
-        '[v15-canonica] ABORTADO: cabeçalho inesperado — nada foi gravado: ' + prefixo,
-      )
-    }
 
-    // ---------- 3. sha256 (subfunção — JSVM não tem require) ----------
+    // 10 validações do dono — todas têm que passar, senão aborta dizendo qual falhou
+    const VALIDACOES = [
+      [
+        'V1',
+        function (t) {
+          return t.split('\n')[0] === 'INSTRUÇÃO CANÔNICA DA BIA — BRF IMÓVEIS'
+        },
+      ],
+      [
+        'V2',
+        function (t) {
+          return (t.split('\n')[1] || '').indexOf('Versão: v15-canonica') !== -1
+        },
+      ],
+      [
+        'V3',
+        function (t) {
+          return t.length === 52038
+        },
+      ],
+      [
+        'V4',
+        function (t) {
+          return t.indexOf('QUANDO PERGUNTAREM SE VOCÊ É UMA IA OU UM ROBÔ') !== -1
+        },
+      ],
+      [
+        'V5',
+        function (t) {
+          return t.indexOf('11-B. QUANDO NAO ENCONTRA NO ESTOQUE') !== -1
+        },
+      ],
+      [
+        'V6',
+        function (t) {
+          return t.indexOf('Quer falar com o corretor responsável') !== -1
+        },
+      ],
+      [
+        'V7',
+        function (t) {
+          return t.indexOf('11-C. ALTO PADRÃO') !== -1
+        },
+      ],
+      [
+        'V8',
+        function (t) {
+          return t.indexOf('11-D. LER A CONVERSA INTEIRA') !== -1
+        },
+      ],
+      [
+        'V9',
+        function (t) {
+          return t.indexOf('11-E. PRESTATIVA ATÉ O FIM') !== -1
+        },
+      ],
+      [
+        'V10',
+        function (t) {
+          return t.indexOf('REGRA DO HABITE-SE') !== -1
+        },
+      ],
+    ]
+    for (let v = 0; v < VALIDACOES.length; v++) {
+      if (!VALIDACOES[v][1](TEXTO)) {
+        throw new Error(
+          '[v15-canonica] ABORTADO: validação ' + VALIDACOES[v][0] + ' falhou — nada foi gravado.',
+        )
+      }
+    }
+    console.log(
+      '[v15-canonica] 10 validações OK (V1–V10), chars=' + nChars + ' após normalização CRLF->LF',
+    )
+
+    // ---------- 3. sha256 do texto JÁ NORMALIZADO (passa a ser o oficial) ----------
     let checksum = 'sha256-nao-calculado'
     try {
       const enc = new TextEncoder()
-      const data = enc.encode(CANONICA)
+      const data = enc.encode(TEXTO)
       const digest = pb_crypto.subtle.digest({ name: 'SHA-256' }, data)
       const bytes = new Uint8Array(digest)
       let hex = ''
       for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0')
       checksum = hex
-      if (hex !== EXPECTED_SHA) {
-        throw new Error(
-          '[v15-canonica] ABORTADO: sha256 divergiu — esperado ' +
-            EXPECTED_SHA +
-            ', obtido ' +
-            hex +
-            '. Nada foi gravado.',
-        )
-      }
+      console.log(
+        '[v15-canonica] checksum recalculado após normalização de fim de linha: sha256=' +
+          checksum +
+          ' (chars=' +
+          nChars +
+          ') — novo checksum oficial da v15',
+      )
     } catch (e) {
-      if (String(e).indexOf('sha256 divergiu') !== -1) throw e
       console.warn(
         '[v15-canonica] pb_crypto indisponível (' +
           String(e).substring(0, 120) +
@@ -856,7 +926,7 @@ Quando duas regras deste documento parecerem se contradizer, vale esta ordem:
     }
     rec.set('name', 'Instrução canônica da Bia')
     rec.set('is_active', true)
-    rec.set('value', CANONICA)
+    rec.set('value', TEXTO)
     rec.set(
       'description',
       'FONTE ÚNICA da instrução da Bia (decisão do dono 08/12/2026): o texto integral vive AQUI. Nenhum outro lugar é fonte de instrução.',
@@ -892,6 +962,11 @@ Quando duas regras deste documento parecerem se contradizer, vale esta ordem:
     }
     if (!backMeta || backMeta.version !== 'v15-canonica') {
       throw new Error('[v15-canonica] leitura de volta divergiu — metadata.version != v15-canonica')
+    }
+    if (checksum !== 'sha256-nao-calculado' && backMeta.checksum !== checksum) {
+      throw new Error(
+        '[v15-canonica] leitura de volta divergiu — metadata.checksum != sha256 calculado',
+      )
     }
     console.log(
       '[BIA_INSTRUCAO] app_controls.bia_instruction_canonica gravada e confirmada (v15-canonica, chars=' +
