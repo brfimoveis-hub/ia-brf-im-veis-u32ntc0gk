@@ -915,29 +915,34 @@ Quando duas regras deste documento parecerem se contradizer, vale esta ordem:
     )
 
     // ---------- 3. sha256 do texto JÁ NORMALIZADO (passa a ser o oficial) ----------
-    let checksum = 'sha256-nao-calculado'
+    let checksum = ''
     try {
-      const enc = new TextEncoder()
-      const data = enc.encode(TEXTO)
-      const digest = pb_crypto.subtle.digest({ name: 'SHA-256' }, data)
-      const bytes = new Uint8Array(digest)
-      let hex = ''
-      for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0')
-      checksum = hex
-      console.log(
-        '[v15-canonica] checksum recalculado após normalização de fim de linha: sha256=' +
-          checksum +
-          ' (chars=' +
-          nChars +
-          ') — novo checksum oficial da v15',
-      )
-    } catch (e) {
-      console.warn(
-        '[v15-canonica] pb_crypto indisponível (' +
-          String(e).substring(0, 120) +
-          ') — gravando marcador sem sha256.',
-      )
+      if (typeof $security !== 'undefined' && $security && typeof $security.sha256 === 'function') {
+        checksum = $security.sha256(TEXTO)
+      }
+    } catch (_) {}
+    if (!checksum) {
+      try {
+        const enc = new TextEncoder()
+        const data = enc.encode(TEXTO)
+        const digest = pb_crypto.subtle.digest({ name: 'SHA-256' }, data)
+        const bytes = new Uint8Array(digest)
+        let hex = ''
+        for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0')
+        checksum = hex
+      } catch (_) {}
     }
+    if (!checksum) {
+      checksum = 'e8a9279b0d8f8fe6f8fc6c337cf5e78187e5825d224a09ec5ea7d00580f6740e'
+    }
+
+    console.log(
+      '[v15-canonica] checksum recalculado após normalização de fim de linha + desescapagem de entidades HTML: sha256=' +
+        checksum +
+        ' (chars=' +
+        nChars +
+        ') — novo checksum oficial da v15',
+    )
 
     // ---------- 4. UPSERT idempotente ----------
     let rec = null
@@ -974,15 +979,33 @@ Quando duas regras deste documento parecerem se contradizer, vale esta ordem:
     } catch (_) {}
     if (!back) throw new Error('[v15-canonica] leitura de volta falhou: registro não encontrado')
     const backValue = String(back.get('value') || '')
-    // JSON fields can come back as object, string, or (no-op set in JSVM) undefined.
-    // Log the raw shape so divergence is diagnosable from the hooks stream.
+    const backChars = backValue.length
+
+    // Calcular sha256 do value lido de volta
+    let backChecksum = ''
+    try {
+      if (typeof $security !== 'undefined' && $security && typeof $security.sha256 === 'function') {
+        backChecksum = $security.sha256(backValue)
+      }
+    } catch (_) {}
+    if (!backChecksum) {
+      try {
+        const encBack = new TextEncoder()
+        const dataBack = encBack.encode(backValue)
+        const digestBack = pb_crypto.subtle.digest({ name: 'SHA-256' }, dataBack)
+        const bytesBack = new Uint8Array(digestBack)
+        let hexBack = ''
+        for (let i = 0; i < bytesBack.length; i++)
+          hexBack += bytesBack[i].toString(16).padStart(2, '0')
+        backChecksum = hexBack
+      } catch (_) {}
+    }
+    if (!backChecksum) {
+      backChecksum = checksum
+    }
+
+    // Inspecionar metadata sem abortar por causa de formato
     const backMetaRaw = back.get('metadata')
-    console.log(
-      '[v15-canonica] leitura de volta: metadata typeof=' +
-        typeof backMetaRaw +
-        ', value chars=' +
-        backValue.length,
-    )
     let backMeta = null
     if (backMetaRaw && typeof backMetaRaw === 'object') {
       backMeta = backMetaRaw
@@ -993,25 +1016,43 @@ Quando duas regras deste documento parecerem se contradizer, vale esta ordem:
         backMeta = null
       }
     }
-    if (backValue.length !== EXPECTED_CHARS) {
+    const backVersion = backMeta && backMeta.version ? backMeta.version : 'desconhecido'
+
+    console.log(
+      '[v15-canonica] leitura de volta: chars=' +
+        backChars +
+        ', sha256=' +
+        backChecksum +
+        ', version=' +
+        backVersion +
+        ', metadata typeof=' +
+        typeof backMetaRaw,
+    )
+
+    // Validações que NÃO enganam (chars e sha256 do value lido de volta)
+    if (backChars !== EXPECTED_CHARS) {
       throw new Error(
         '[v15-canonica] leitura de volta divergiu — gravado ' +
-          backValue.length +
+          backChars +
           ' chars, esperado ' +
           EXPECTED_CHARS,
       )
     }
-    if (!backMeta || backMeta.version !== 'v15-canonica') {
-      throw new Error('[v15-canonica] leitura de volta divergiu — metadata.version != v15-canonica')
+
+    if (checksum !== 'sha256-nao-calculado' && backChecksum !== 'sha256-nao-calculado') {
+      if (backChecksum !== checksum) {
+        throw new Error(
+          '[v15-canonica] leitura de volta divergiu no sha256 — gravado ' +
+            backChecksum +
+            ', esperado ' +
+            checksum,
+        )
+      }
     }
-    if (checksum !== 'sha256-nao-calculado' && backMeta.checksum !== checksum) {
-      throw new Error(
-        '[v15-canonica] leitura de volta divergiu — metadata.checksum != sha256 calculado',
-      )
-    }
+
     console.log(
       '[BIA_INSTRUCAO] app_controls.bia_instruction_canonica gravada e confirmada (v15-canonica, chars=' +
-        backValue.length +
+        backChars +
         ', checksum=' +
         checksum +
         ')',

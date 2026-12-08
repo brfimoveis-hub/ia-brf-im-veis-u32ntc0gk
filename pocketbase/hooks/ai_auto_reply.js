@@ -1247,6 +1247,32 @@ onRecordAfterCreateSuccess(function (e) {
           `[BIA_INSTRUCAO] ALERTA: instrução da Bia vinda de FALLBACK (version=${canonicalInstruction.version}). Fonte única app_controls.bia_instruction_canonica vazia/inativa — corrigir no painel.`,
         )
       }
+      // Clean persona, mother and cadence instructions from canned loop phrase with unicode / hyphen tolerance
+      const cleanInstructionText = (txt) => {
+        if (!txt) return ''
+        return (
+          txt
+            .replace(/3\.\s*Gestão de Interrupções:.*?\(Retorno à Cadência 2\)\.?/gi, '')
+            .replace(
+              /1\.\s*GESTÃO DE INTERRUPÇÕES\s*[\u2010-\u2015\-—].*?sem confrontar o cliente\.?/gi,
+              '',
+            )
+            .replace(
+              /responda\s+(?:EXATAMENTE\s*:\s*)?["'“«]Com certeza,\s*vou te passar os valores agora mesmo.*?["'”»]/gi,
+              () => {
+                if (/n[aã]o\s+(?:mande|enviar|envie)\s+(?:o\s+)?link/i.test(txt)) return ''
+                return 'apresente o imóvel em conversa consultiva, com o valor do catálogo e sem despejar link.'
+              },
+            )
+            .replace(
+              /Com certeza,\s*vou te passar os valores agora mesmo[.\s]*Apenas para eu te enviar a unidade com o melhor custo[\u2010-\u2015\-]benefício para o seu perfil,?\s*o que é mais importante para você além do valor\??/gi,
+              () => {
+                if (/n[aã]o\s+(?:mande|enviar|envie)\s+(?:o\s+)?link/i.test(txt)) return ''
+              },
+            )
+        )
+      }
+
       const biaInstructions = canonicalInstruction.text
       const personaInstructions = cleanInstructionText(
         canonicalInstruction.source === 'canonical'
@@ -1398,6 +1424,131 @@ onRecordAfterCreateSuccess(function (e) {
               selectedLessons.join('\n') +
               `\n`
             console.log(
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+        try {
+          const logsCol = $app.findCollectionByNameOrId('system_logs')
+          const learnErrLog = new Record(logsCol)
+          learnErrLog.set('user_id', userId || '')
+          learnErrLog.set('type', 'bia_learnings_lookup_error')
+          learnErrLog.set('message', 'Erro não-fatal ao carregar bia_learnings')
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+      } catch (learningsErr) {
+        console.warn(`[AI_REPLY] Error loading bia_learnings (non-fatal): ${String(learningsErr)}`)
+        try {
+          const logsCol = $app.findCollectionByNameOrId('system_logs')
+          const learnErrLog = new Record(logsCol)
+          learnErrLog.set('user_id', userId || '')
+          learnErrLog.set('type', 'bia_learnings_lookup_error')
+          learnErrLog.set('message', 'Erro não-fatal ao carregar bia_learnings')
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+        try {
+          const logsCol = $app.findCollectionByNameOrId('system_logs')
+          const learnErrLog = new Record(logsCol)
+          learnErrLog.set('user_id', userId || '')
+          learnErrLog.set('type', 'bia_learnings_lookup_error')
+          learnErrLog.set('message', 'Erro não-fatal ao carregar bia_learnings')
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
               `[BIA_LEARNING_LOOP] Injetadas ${selectedLessons.length} Lições Vivas (${currentChars} caracteres, limite 1.500).`,
             )
           }
@@ -1415,35 +1566,126 @@ onRecordAfterCreateSuccess(function (e) {
         } catch (_) {}
       }
 
-      // Clean persona, mother and cadence instructions from canned loop phrase with unicode / hyphen tolerance
-      const cleanInstructionText = (txt) => {
-        if (!txt) return ''
-        return (
-          txt
-            .replace(/3\.\s*Gestão de Interrupções:.*?\(Retorno à Cadência 2\)\.?/gi, '')
-            .replace(
-              /1\.\s*GESTÃO DE INTERRUPÇÕES\s*[\u2010-\u2015\-—].*?sem confrontar o cliente\.?/gi,
-              '',
-            )
-            // CORREÇÃO 01/12/2026 — negação preservada:
-            // antes, a instrução que pedia "não mande link de cara" era REESCRITA
-            // para "apresente ... com os links oficiais" (o motor invertia a
-            // orientação do proprietário). Agora a substituição respeita a negação.
-            .replace(
-              /responda\s+(?:EXATAMENTE\s*:\s*)?["'“«]Com certeza,\s*vou te passar os valores agora mesmo.*?["'”»]/gi,
-              (trecho) => {
-                if (/n[aã]o\s+(?:mande|enviar|envie)\s+(?:o\s+)?link/i.test(txt)) return ''
-                return 'apresente o imóvel em conversa consultiva, com o valor do catálogo e sem despejar link.'
-              },
-            )
-            .replace(
-              /Com certeza,\s*vou te passar os valores agora mesmo[.\s]*Apenas para eu te enviar a unidade com o melhor custo[\u2010-\u2015\-]benefício para o seu perfil,?\s*o que é mais importante para você além do valor\??/gi,
-              (trecho) => {
-                if (/n[aã]o\s+(?:mande|enviar|envie)\s+(?:o\s+)?link/i.test(txt)) return ''
-              },
-            )
-        )
-        /*
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+        try {
+          const logsCol = $app.findCollectionByNameOrId('system_logs')
+          const learnErrLog = new Record(logsCol)
+          learnErrLog.set('user_id', userId || '')
+          learnErrLog.set('type', 'bia_learnings_lookup_error')
+          learnErrLog.set('message', 'Erro não-fatal ao carregar bia_learnings')
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+      } catch (learningsErr) {
+        console.warn(`[AI_REPLY] Error loading bia_learnings (non-fatal): ${String(learningsErr)}`)
+        try {
+          const logsCol = $app.findCollectionByNameOrId('system_logs')
+          const learnErrLog = new Record(logsCol)
+          learnErrLog.set('user_id', userId || '')
+          learnErrLog.set('type', 'bia_learnings_lookup_error')
+          learnErrLog.set('message', 'Erro não-fatal ao carregar bia_learnings')
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+        try {
+          const logsCol = $app.findCollectionByNameOrId('system_logs')
+          const learnErrLog = new Record(logsCol)
+          learnErrLog.set('user_id', userId || '')
+          learnErrLog.set('type', 'bia_learnings_lookup_error')
+          learnErrLog.set('message', 'Erro não-fatal ao carregar bia_learnings')
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+      const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
+=======
+      }
+
+          */
+      }
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+          learnErrLog.set('details', String(learningsErr))
+          $app.saveNoValidate(learnErrLog)
+        } catch (_) {}
+      }
+
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
+=======
+      const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
 =======
       }
 

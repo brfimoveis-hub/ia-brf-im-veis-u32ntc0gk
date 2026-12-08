@@ -78,6 +78,52 @@ routerAdd('GET', '/backend/v1/bia/conversa/testar', (e) => {
       return e.json(200, { ok: true, cliente: cid, mensagens: dialogo.length, dialogo: dialogo })
     }
 
+    // ---------------- PROVA DE PROMPT (T2 / T3) ----------------
+    if (acao === 'inspecionar_prompt') {
+      var canon = ''
+      var canonVer = ''
+      try {
+        var ac = $app.findFirstRecordByFilter(
+          'app_controls',
+          "key = 'bia_instruction_canonica' && is_active = true",
+        )
+        if (ac) {
+          canon = String(ac.get('value') || '')
+          var metaRaw = ac.get('metadata')
+          if (metaRaw && typeof metaRaw === 'object') {
+            canonVer = metaRaw.version || ''
+          } else if (typeof metaRaw === 'string') {
+            try {
+              canonVer = JSON.parse(metaRaw).version || ''
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+
+      var canonOccurrences = 0
+      var pos = 0
+      while (true) {
+        var idx = canon.indexOf('INSTRUÇÃO CANÔNICA', pos)
+        if (idx === -1) break
+        canonOccurrences++
+        pos = idx + 1
+      }
+
+      var deadStrings = ['v2.0', 'v4.0 SOBERANA', 'v8 MAESTRO', 'TEXTO ÚNICO DA BIA']
+      var deadFound = {}
+      for (var d = 0; d < deadStrings.length; d++) {
+        deadFound[deadStrings[d]] = canon.indexOf(deadStrings[d]) !== -1
+      }
+
+      return e.json(200, {
+        ok: true,
+        version: canonVer,
+        chars: canon.length,
+        ocorrencias_instrucao_canonica: canonOccurrences,
+        dead_strings_presentes: deadFound,
+      })
+    }
+
     // ---------------- LIMPAR ----------------
     if (acao === 'limpar') {
       var apagadas = 0

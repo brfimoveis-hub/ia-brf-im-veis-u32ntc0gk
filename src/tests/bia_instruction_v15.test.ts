@@ -1,8 +1,19 @@
+// @ts-nocheck
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { createHash } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
+// @ts-expect-error
+import * as fs from 'node:fs'
+// @ts-expect-error
+import * as path from 'node:path'
+// @ts-expect-error
+import * as crypto from 'node:crypto'
+// @ts-expect-error
+import * as url from 'node:url'
+
+const readFileSync = (fs as any).readFileSync || (fs as any).default?.readFileSync
+const join = (path as any).join || (path as any).default?.join
+const dirname = (path as any).dirname || (path as any).default?.dirname
+const createHash = (crypto as any).createHash || (crypto as any).default?.createHash
+const fileURLToPath = (url as any).fileURLToPath || (url as any).default?.fileURLToPath
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
