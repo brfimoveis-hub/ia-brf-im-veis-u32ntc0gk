@@ -932,6 +932,14 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
     return
   }
 
+  // 12-A CORREÇÃO (prova de execução 08/12, erro crú em crons: "ReferenceError:
+  // nowIso is not defined at pb.js:674"): o JSVM executa o callback em strict mode
+  // — atribuir a nowIso/nowMsGlobal sem declaração lança ReferenceError TODO MINUTO,
+  // e é por isso que NENHUM log [12A] nunca existiu. São declaradas aqui, no topo
+  // do callback, e deslocadas para o segundo sorteado adiante.
+  var nowIso = new Date(__12AnowMs).toISOString()
+  var nowMsGlobal = __12AnowMs
+
   // Prossiga: sorteia o SEGUNDO alvo (1-59) e espera por ele (máx 59s, dentro do callback)
   var __12AalvoSeg = Math.floor(Math.random() * 59) + 1
   var __12Aagora = new Date(__12AnowMs - 3 * 3600000)
@@ -2160,11 +2168,8 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   // 11. EXECUÇÃO DAS RETOMADAS COM GUARDAS COMPLETAS E ANTI-FLOOD
   // ============================================================================
   var executedCount = 0
-  // 12-A: nowIso/nowMsGlobal JÁ foram deslocados para o segundo sorteado no gate
-  // anti-spam (seção 3.1) — var hoisting faria o inicializador abaixo sobrescrever
-  // esse deslocamento, então aqui só preenche quando o gate não rodou.
-  if (!nowMsGlobal) nowMsGlobal = Date.now()
-  if (!nowIso) nowIso = new Date(nowMsGlobal).toISOString()
+  // 12-A: nowIso/nowMsGlobal são declaradas no topo do callback (seção 3.1) e JÁ
+  // foram deslocadas para o segundo sorteado — nada a redeclarar aqui.
   var oneDayMs = 24 * 60 * 60 * 1000
   var sevenDaysMs = 7 * 24 * 60 * 60 * 1000
 
