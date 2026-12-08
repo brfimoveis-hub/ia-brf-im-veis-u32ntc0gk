@@ -870,7 +870,25 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
             obj = JSON.parse(rec.getString('metadata') || '')
           } catch (_) {}
         }
-        if (obj && typeof obj === 'object') return obj
+        // PROVA 09/12 20:39Z (crons/20:39:00.019): mesmo após o rearm, o tick das
+        // 20:39 voltou a "next_batch_at vencido/ausente (valor antigo: vazio)" —
+        // neste JSVM o json lido POR RECORD também chega como ARRAY DE BYTES
+        // ([123,34,...] = '{"...":...}'), e o branch object/string acima engolia
+        // os dois => estado SEMPRE {}. Decodifica bytes antes de decidir.
+        if (
+          (!obj || typeof obj !== 'object' || Array.isArray(obj)) &&
+          meta &&
+          typeof meta.length === 'number'
+        ) {
+          try {
+            var __stStr = ''
+            for (var __si = 0; __si < meta.length; __si++) {
+              __stStr += String.fromCharCode(meta[__si] & 0xff)
+            }
+            obj = JSON.parse(__stStr)
+          } catch (_) {}
+        }
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj
       }
     } catch (_) {}
     return {}
@@ -908,8 +926,21 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
       var __12Afinal = {}
       try {
         var metaAtual = rec.get('metadata')
-        if (metaAtual && typeof metaAtual === 'object') __12Afinal = metaAtual
-        else if (typeof metaAtual === 'string' && metaAtual) __12Afinal = JSON.parse(metaAtual)
+        if (metaAtual && typeof metaAtual === 'object' && typeof metaAtual.length === 'number') {
+          // json por record também chega como ARRAY DE BYTES neste JSVM (prova
+          // 09/12 20:39Z) — decodifica antes do merge, senão o merge descarta
+          // next_batch_at/ultimo_tamanho já gravados.
+          var __mStr = ''
+          for (var __mi = 0; __mi < metaAtual.length; __mi++) {
+            __mStr += String.fromCharCode(metaAtual[__mi] & 0xff)
+          }
+          metaAtual = __mStr
+        }
+        if (metaAtual && typeof metaAtual === 'object' && !Array.isArray(metaAtual)) {
+          __12Afinal = metaAtual
+        } else if (typeof metaAtual === 'string' && metaAtual) {
+          __12Afinal = JSON.parse(metaAtual)
+        }
       } catch (_) {}
       if (!__12Afinal || typeof __12Afinal !== 'object' || Array.isArray(__12Afinal)) {
         __12Afinal = {}
@@ -941,9 +972,83 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
     }
   }
 
+  // 12-A (dono) — leitura do TETO DIÁRIO: SEMPRE de app_controls.regua_daily_cap
+  // (is_active=true + metadata.cap). PROVA 09/12 20:32Z (log crú no stream hooks):
+  // neste JSVM o SQL devolve metadata (json) como ARRAY DE BYTES —
+  // [123,34,99,97,112,34,...] é '{"cap":...'. typeof [] === 'object', então ler
+  // .cap direto do array dava undefined => "cap ausente" FALSO com o registro
+  // correto no banco. Decodifica bytes => string JSON antes de parsear.
+  function __12AreadCap() {
+    try {
+      var capRow = app
+        .db()
+        .newQuery(
+          "SELECT is_active, metadata FROM app_controls WHERE key = 'regua_daily_cap' LIMIT 1",
+        )
+        .one()
+      if (!capRow) return { cap: 0, motivo: 'registro ausente' }
+      var rawActive = capRow.is_active
+      var capActive =
+        rawActive === 1 || rawActive === true || rawActive === '1' || rawActive === 'true'
+      var metaCap = null
+      try {
+        var metaObj = capRow.metadata
+        if (metaObj && typeof metaObj.length === 'number') {
+          var __capBytes = metaObj
+          var __capStr = ''
+          for (var __ci = 0; __ci < __capBytes.length; __ci++) {
+            __capStr += String.fromCharCode(__capBytes[__ci] & 0xff)
+          }
+          metaObj = __capStr
+        }
+        if (metaObj && typeof metaObj === 'object') metaCap = metaObj.cap
+        else if (typeof metaObj === 'string' && metaObj) metaCap = JSON.parse(metaObj).cap
+      } catch (_) {}
+      console.log(
+        '[BIA_PERSISTENCE] [12A] regua_daily_cap lido: is_active=' +
+          rawActive +
+          ' metadata.cap=' +
+          String(metaCap),
+      )
+      if (!capActive) return { cap: 0, motivo: 'is_active != true' }
+      if (metaCap === null || metaCap === undefined || metaCap === '') {
+        return { cap: 0, motivo: 'metadata.cap ausente' }
+      }
+      var capVal = parseInt(String(metaCap), 10)
+      if (isNaN(capVal) || capVal <= 0) return { cap: 0, motivo: 'metadata.cap inválido' }
+      return { cap: capVal, motivo: '' }
+    } catch (capErr) {
+      console.warn('[BIA_PERSISTENCE] [12A] erro na leitura de regua_daily_cap: ' + capErr.message)
+      return { cap: 0, motivo: 'erro de leitura: ' + capErr.message }
+    }
+  }
+
   var __12Astate = __12AreadState()
   var __12AnowMs = Date.now()
   var __12AnowBrMin = new Date(__12AnowMs - 3 * 3600000).toISOString().substring(0, 16) // minuto BRT corrente
+  // 12-A CORREÇÃO 09/12: dedupe do log 'cap ausente' em MEMÓRIA DE TICK (o estado
+  // no banco NÃO pode ser tocado a cada tick — era isso que fazia o updated de
+  // regua_daily_cap/regua_anti_spam_state mudar a cada minuto e alimentar o
+  // histórico de regras com toques automáticos).
+  var __12AcapAusenteMinLogado = null
+  var __12AbloqueioMinLogado = null
+
+  // 12-A PROVA (09/12): o teto é lido ANTES da guarda de entrada e auditado 1x
+  // por HORA (dedupe no estado: 1 write/hora, nunca 1 por tick) — assim o
+  // system_logs regua_anti_spam/teto_dia mostra o valor REAL vindo do banco
+  // (hoje 250) mesmo nos ticks em que a guarda ainda bloqueia a remessa.
+  var __12AcfgCap = __12AreadCap()
+  if (__12Astate.ultimo_hora_teto_logada !== __12AnowBrMin.substring(0, 13)) {
+    __12AwriteState({}, { ultimo_hora_teto_logada: __12AnowBrMin.substring(0, 13) })
+    if (__12AcfgCap.cap > 0) {
+      __12Aauditoria('regua_anti_spam', {
+        tipo: 'teto_dia',
+        teto: __12AcfgCap.cap,
+        origem: 'app_controls.regua_daily_cap.metadata.cap',
+        message: 'teto_dia: teto=' + __12AcfgCap.cap + ' lido do banco — régua ativa',
+      })
+    }
+  }
 
   // ===========================================================================
   // 12-A (dono) GUARDA DE ENTRADA — DEFINITIVA.
@@ -952,32 +1057,57 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   // Se now < next_batch_at: SAIR ANTES de qualquer sorteio, sem gravar remessa.
   // ===========================================================================
   var __12AnextMs = __12Astate.next_batch_at ? new Date(__12Astate.next_batch_at).getTime() : 0
-  // CORREÇÃO 09/12 (prova 20:31Z): meu branch "cap ausente" gravou next_batch_at
-  // para amanhã durante o diagnóstico, travando os ticks seguintes. Se ESTE tick
-  // tem next_batch_at já vencido OU inexistente (nunca sorteado), o agendador é
-  // rearmado para DENTRO do minuto corrente — a fila volta a andar e o dono vê
-  // a régua retomar sem intervenção manual no painel.
-  if (!__12AnextMs || __12AnowMs >= __12AnextMs) {
-    if (!__12AnextMs || __12AnextMs < __12AnowMs - 25 * 3600000) {
-      var __12Arearm = new Date(__12AnowMs + 15 * 1000)
-      __12AwriteState({}, { next_batch_at: __12Arearm.toISOString() })
-      console.warn(
-        '[BIA_PERSISTENCE] [12A] next_batch_at vencido/ausente (valor antigo: ' +
-          String(__12Astate.next_batch_at || 'vazio') +
-          ') — rearmado para ' +
-          __12Arearm.toISOString(),
-      )
-    }
-    if (__12Astate.ultimo_minuto_bloqueio_br !== __12AnowBrMin) {
-      __12AwriteState({}, { ultimo_minuto_bloqueio_br: __12AnowBrMin })
+  var __12AnextValido = !isNaN(__12AnextMs) && __12AnextMs > 0
+  // CORREÇÃO 09/12 (prova 20:31Z + logs 20:09-20:15): a guarda estava INVERTIDA —
+  // executava a remessa COM next_batch_at no FUTURO (gaps de 0,3-1,4 min medidos
+  // pelo dono) e só bloqueava quando ele VENCIA. Ordem correta:
+  //   (a) sem next_batch_at (isNaN/0) => agenda agora (now + intervalo sorteado
+  //       15-50 min) e SAIR sem executar, com log 'sem_agendamento' (sem número
+  //       absurdo de faltam_seg);
+  //   (b) next_batch_at no FUTURO => bloquear (aguardando_next_batch, faltam_seg
+  //       = (nextMs - nowMs)/1000, sempre >= 0);
+  //   (c) next_batch_at vencido => EXECUTAR (seguir o fluxo adiante).
+  if (!__12AnextValido) {
+    var __12AintAgenda = Math.floor(Math.random() * 36) + 15 // 15-50 min
+    var __12Arearm = new Date(__12AnowMs + __12AintAgenda * 60000)
+    __12AwriteState({}, { next_batch_at: __12Arearm.toISOString() })
+    console.warn(
+      '[BIA_PERSISTENCE] [12A] sem_agendamento (next_batch_at ausente/inválido) — agendado para ' +
+        __12Arearm.toISOString() +
+        ' (+' +
+        __12AintAgenda +
+        'min)',
+    )
+    __12Aauditoria('regua_anti_spam', {
+      tipo: 'agendamento_criado',
+      motivo: 'sem_agendamento',
+      next_batch_at_novo: __12Arearm.toISOString(),
+      intervalo_sorteado_min: __12AintAgenda,
+      message:
+        'agendamento_criado: sem_agendamento — próxima remessa em +' +
+        __12AintAgenda +
+        'min (' +
+        __12Arearm.toISOString() +
+        ')',
+    })
+    return
+  }
+  if (__12AnowMs < __12AnextMs) {
+    // 12-A CORREÇÃO 09/12: dedupe do log de bloqueio em MEMÓRIA DE TICK — gravar
+    // ultimo_minuto_bloqueio_br no estado tocava o registro regua_anti_spam_state
+    // TODO TICK (o "updated muda a cada minuto" do dono). O registro de estado
+    // só é gravado quando muda next_batch_at de verdade (12-A(E)).
+    if (__12AbloqueioMinLogado !== __12AnowBrMin) {
+      var __12Afaltam = Math.max(0, Math.ceil((__12AnextMs - __12AnowMs) / 1000))
+      __12AbloqueioMinLogado = __12AnowBrMin
       __12Aauditoria('regua_anti_spam', {
         tipo: 'remessa_bloqueada',
         motivo: 'aguardando_next_batch',
         next_batch_at: __12Astate.next_batch_at,
-        faltam_seg: Math.ceil((__12AnextMs - __12AnowMs) / 1000),
+        faltam_seg: __12Afaltam,
         message:
           'remessa_bloqueada: aguardando_next_batch — faltam ' +
-          Math.ceil((__12AnextMs - __12AnowMs) / 1000) +
+          __12Afaltam +
           's (next_batch_at ' +
           __12Astate.next_batch_at +
           ')',
@@ -985,6 +1115,7 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
     }
     return
   }
+  // next_batch_at vencido: remessa liberada — segue o fluxo.
 
   // 12-A CORREÇÃO (prova de execução 08/12, erro crú em crons: "ReferenceError:
   // nowIso is not defined at pb.js:674"): o JSVM executa o callback em strict mode
@@ -2330,58 +2461,22 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   // ausente, is_active falso, metadata.cap vazio/inválido ou erro de leitura =>
   // NENHUMA remessa sai (nunca ilimitado). Contagem pelos envios REAIS do dia
   // (cadence_attempts status=sent + system_logs whatsapp_ai_send).
-  var DAILY_SEND_CAP = null
-  // 12-A CORREÇÃO (prova 09/12 20:30Z): findFirstRecordByFilter NESTE ponto do
-  // cron falhava em silêncio para este registro (o catch(_) engolia e o teto caía
-  // no fallback 120 antigo). A leitura agora é feita por SQL cru — mesmo padrão
-  // da trava global (linha ~35), que funciona provadamente neste JSVM.
-  try {
-    var capRow = app
-      .db()
-      .newQuery(
-        "SELECT is_active, metadata FROM app_controls WHERE key = 'regua_daily_cap' LIMIT 1",
-      )
-      .one()
-    if (capRow) {
-      // is_active é BOOL na coleção; via SQL chega como 1/true. Aceita também
-      // string 'true' por segurança. O valor numérico real vive em metadata.cap.
-      var rawActive = capRow.is_active
-      var capActive =
-        rawActive === 1 || rawActive === true || rawActive === '1' || rawActive === 'true'
-      var metaCap = null
-      try {
-        var metaObj = capRow.metadata
-        if (metaObj && typeof metaObj === 'object') metaCap = metaObj.cap
-        else if (typeof metaObj === 'string' && metaObj) metaCap = JSON.parse(metaObj).cap
-      } catch (_) {}
-      if (capActive && metaCap !== null && metaCap !== undefined && metaCap !== '') {
-        var capVal = parseInt(String(metaCap), 10)
-        if (!isNaN(capVal) && capVal > 0) {
-          DAILY_SEND_CAP = capVal
-        }
-      }
-      console.log(
-        '[BIA_PERSISTENCE] [12A] regua_daily_cap lido: is_active=' +
-          rawActive +
-          ' metadata.cap=' +
-          String(metaCap) +
-          ' => teto=' +
-          String(DAILY_SEND_CAP),
-      )
-    } else {
-      console.warn('[BIA_PERSISTENCE] [12A] regua_daily_cap: registro NAO encontrado (SQL vazio)')
-    }
-  } catch (capErr) {
-    console.warn('[BIA_PERSISTENCE] [12A] erro na leitura de regua_daily_cap: ' + capErr.message)
-  }
+  // 12-A: teto diário lido UMA vez no topo do callback (__12AreadCap, antes da
+  // guarda de entrada) — aqui só consome o resultado. Sem valor válido => régua
+  // pausada (nunca ilimitado). Sem fallback fixo (nenhum 120/constante).
+  var DAILY_SEND_CAP = __12AcfgCap.cap
   // 12-A (dono): sem teto válido (registro ausente, is_active falso, metadata.cap
   // ausente/inválido ou erro de leitura) => não dispara remessa NENHUMA.
   // Nunca existe caminho sem teto — teto ausente é tratado como bloqueio total.
   // IMPORTANTE: este bloqueio NÃO altera next_batch_at (o agendador 12-A continua
   // dono do próprio ritmo; tocar nele aqui travaria os ticks seguintes).
   if (!DAILY_SEND_CAP) {
-    if (__12Astate.ultimo_minuto_cap_ausente_br !== __12AnowBrMin) {
-      __12AwriteState({}, { ultimo_minuto_cap_ausente_br: __12AnowBrMin })
+    // 12-A CORREÇÃO 09/12: NUNCA tocar no estado do agendador aqui (nem gravar
+    // ultimo_minuto_cap_ausente_br) — writeState regravava o registro de estado
+    // todo minuto e o app_controls_history registrava o toque. O dedupe de 1 log
+    // por minuto fica em memória de tick (este IF só roda 1x por tick).
+    if (__12AcapAusenteMinLogado !== __12AnowBrMin) {
+      __12AcapAusenteMinLogado = __12AnowBrMin
       console.warn(
         '[BIA_PERSISTENCE] [12A] teto_dia: cap ausente em app_controls.regua_daily_cap ' +
           '(is_active/metadata.cap inválido) — nenhuma remessa sai até o teto ser configurado.',
@@ -2389,8 +2484,11 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
       __12Aauditoria('regua_anti_spam', {
         tipo: 'teto_dia',
         motivo: 'cap ausente',
+        motivo_detalhe: __12AcfgCap.motivo,
         message:
-          'teto_dia: cap ausente (regua_daily_cap sem is_active=true + metadata.cap válido) — régua pausada',
+          'teto_dia: cap ausente (' +
+          __12AcfgCap.motivo +
+          ') — régua pausada (teto vem só de regua_daily_cap)',
       })
     }
     return
