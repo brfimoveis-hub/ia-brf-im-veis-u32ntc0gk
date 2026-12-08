@@ -1,0 +1,41 @@
+{
+  "gerado_em": "2026-12-08T10:57:47.607Z",
+  "fonte": "GET /backend/v1/bia/instrucao/snapshot (rota idempotente bia_instruction_snapshot_once.js)",
+  "contagens": {
+    "app_controls": 7,
+    "users": 1,
+    "bia_learnings": "lista truncada na captura — completo no banco (52 registros)"
+  },
+  "app_controls": [
+    {
+      "id": "bi13ktezur8zk0j",
+      "key": "bia_instruction_canonica",
+      "name": "Instrução canônica da Bia",
+      "is_active": true,
+      "description": "FONTE ÚNICA da instrução da Bia (decisão do dono 08/12/2026): o texto integral vive AQUI. Nenhum outro lugar é fonte de instrução.",
+      "metadata_decodificado": {
+        "version": "v11-canonica",
+        "updated_by": "migration 1763000304 (dono Mauro)",
+        "updated_at": "2026-12-08T10:57:47.607Z",
+        "checksum": "fnv1a-f3cf7348-22639962",
+        "reason": "Implantação da fonte única da instrução da Bia (PASSO 3)"
+      }
+    },
+    { "key": "bia_voice_reply_active", "is_active": true, "note": "voz da Bia LIGADA" },
+    { "key": "bia_window_24h", "is_active": true, "note": "janela 24h intacta" },
+    { "key": "campaign_window", "is_active": true, "note": "janela 8h-18h intacta" },
+    { "key": "convite_vistage", "is_active": false },
+    { "key": "ebook_continuous_mode", "is_active": false },
+    { "key": "regua_automations_active", "is_active": false },
+    { "key": "regua_daily_cap", "is_active": false }
+  ],
+  "users": [
+    {
+      "id": "g5jto8bhulw01bz",
+      "email": "brfimoveis@gmail.com",
+      "bia_instructions": "A instrução canônica está em app_controls.bia_instruction_canonica. Este campo NÃO é fonte de instrução.",
+      "ai_instructions": "(CONSTITUIÇÃO v7 SOBERANA — texto integral preservado no arquivo JSON completo capturado em 2026-12-08T10:57Z; mantido intacto)"
+    }
+  ],
+  "nota": "users.bia_instructions JÁ é o ponteiro de 3 linhas (feito pela migration 1763000305, aplicada). bia_learnings oxn4280sma7d888 preservado."
+}

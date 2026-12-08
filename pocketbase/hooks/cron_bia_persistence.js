@@ -848,9 +848,50 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
   }
 
   // ============================================================================
-  // 4. CARREGAR TEXTO ÚNICO DA BIA (bia_learnings id tYVJIdIFb5rW4iq, prioridade 1000)
+  // 4. CARREGAR INSTRUÇÃO DA BIA — FONTE ÚNICA (dono, 08/12/2026)
+  // app_controls.bia_instruction_canonica. Resolvedor inline (JSVM não compartilha
+  // escopo entre hooks). Fallback 30 dias: users.bia_instructions, depois
+  // bia_learnings de maior prioridade (caminho antigo preservado abaixo).
   // ============================================================================
-  var sovereignRuleText = ''
+  var canonicalInstruction = { text: '', version: 'fallback-vazio', source: 'fallback' }
+  try {
+    var canonRec = app.findFirstRecordByFilter(
+      'app_controls',
+      "key = 'bia_instruction_canonica' && is_active = true",
+    )
+    if (canonRec) {
+      var canonValue = (canonRec.getString('value') || '').trim()
+      if (canonValue) {
+        var canonVersion = 'v11-canonica'
+        try {
+          var metaRaw = canonRec.get('metadata')
+          var metaObj = null
+          if (metaRaw && typeof metaRaw === 'object') metaObj = metaRaw
+          else {
+            var metaTxt = canonRec.getString('metadata') || ''
+            if (metaTxt) {
+              try {
+                metaObj = JSON.parse(metaTxt)
+              } catch (_) {}
+            }
+          }
+          if (metaObj && metaObj.version) canonVersion = String(metaObj.version)
+        } catch (_) {}
+        canonicalInstruction = { text: canonValue, version: canonVersion, source: 'canonical' }
+      }
+    }
+  } catch (canonErr) {
+    console.warn(
+      '[BIA_INSTRUCAO] cron_bia_persistence: falha ao ler fonte única: ' +
+        String(canonErr).substring(0, 140),
+    )
+  }
+  if (canonicalInstruction.source !== 'canonical') {
+    console.warn(
+      `[BIA_INSTRUCAO] cron_bia_persistence: ALERTA — instrução vinda de FALLBACK (${canonicalInstruction.version}). Fonte única vazia/inativa — corrigir no painel.`,
+    )
+  }
+  var sovereignRuleText = canonicalInstruction.text
   try {
     var sovereignRec = app.findRecordById('bia_learnings', 'tYVJIdIFb5rW4iq')
     if (sovereignRec && sovereignRec.getBool('is_active')) {
@@ -872,6 +913,9 @@ cronAdd('bia_persistence_followup', '*/15 * * * *', function () {
       }
     } catch (_) {}
   }
+  console.log(
+    `[BIA_INSTRUCAO] cron_bia_persistence: instrução carregada source=${canonicalInstruction.source} version=${canonicalInstruction.version} chars=${sovereignRuleText.length}`,
+  )
 
   // ============================================================================
   // 5. RESOLVER USUÁRIO E CREDENCIAIS META DO SISTEMA

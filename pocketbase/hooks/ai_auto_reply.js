@@ -1201,8 +1201,58 @@ onRecordAfterCreateSuccess(function (e) {
       }
 
       const aiName = userRecord ? userRecord.getString('ai_name') || 'Bia' : 'Bia'
-      const biaInstructions = userRecord ? userRecord.getString('bia_instructions') : ''
       const motherAiInstructions = userRecord ? userRecord.getString('ai_instructions') : ''
+
+      // FONTE ÚNICA DA INSTRUÇÃO (decisão do dono 08/12/2026): a instrução da Bia
+      // vive em app_controls.bia_instruction_canonica. Resolvedor inline (JSVM não
+      // compartilha escopo entre hooks — padrão bia_rules_registry.js). Sem cache:
+      // cada mensagem relê o banco, então mudar o texto no painel muda a resposta
+      // seguinte sem deploy. Fallback 30 dias: users.bia_instructions, depois
+      // bia_learnings de maior prioridade. Sem cache de 'error' — se o registro
+      // canônico estiver vazio, source='fallback' e o motor segue com o caminho antigo.
+      let canonicalInstruction = { text: '', version: 'fallback-vazio', source: 'fallback' }
+      try {
+        const canonRec = $app.findFirstRecordByFilter(
+          'app_controls',
+          "key = 'bia_instruction_canonica' && is_active = true",
+        )
+        if (canonRec) {
+          const canonValue = (canonRec.getString('value') || '').trim()
+          if (canonValue) {
+            let canonVersion = 'v11-canonica'
+            try {
+              const metaRaw = canonRec.get('metadata')
+              let metaObj = null
+              if (metaRaw && typeof metaRaw === 'object') metaObj = metaRaw
+              else {
+                const metaTxt = canonRec.getString('metadata') || ''
+                if (metaTxt) {
+                  try {
+                    metaObj = JSON.parse(metaTxt)
+                  } catch (_) {}
+                }
+              }
+              if (metaObj && metaObj.version) canonVersion = String(metaObj.version)
+            } catch (_) {}
+            canonicalInstruction = { text: canonValue, version: canonVersion, source: 'canonical' }
+          }
+        }
+      } catch (canonErr) {
+        console.warn(
+          `[BIA_INSTRUCAO] falha ao ler fonte única (segue fallback): ${String(canonErr).substring(0, 140)}`,
+        )
+      }
+      if (canonicalInstruction.source !== 'canonical') {
+        console.warn(
+          `[BIA_INSTRUCAO] ALERTA: instrução da Bia vinda de FALLBACK (version=${canonicalInstruction.version}). Fonte única app_controls.bia_instruction_canonica vazia/inativa — corrigir no painel.`,
+        )
+      }
+      const biaInstructions = canonicalInstruction.text
+      const personaInstructions = cleanInstructionText(
+        canonicalInstruction.source === 'canonical'
+          ? `Você é a ${aiName}, consultora de vendas da BRF Imóveis. Sua conduta é regida EXCLUSIVAMENTE pela instrução canônica a seguir (${canonicalInstruction.version}):`
+          : '',
+      )
 
       // Carregar Caderno de Aprendizados da Bia (Constituição v4.0 Soberana + Lições Vivas Aprovadas/Erros)
       let biaLearningsText = ''
@@ -1306,7 +1356,7 @@ onRecordAfterCreateSuccess(function (e) {
             // Se contradisser a Constituição, marca para revisão e pula
             if (checkConflictWithConstitution(fullLessonContent)) {
               console.warn(
-                `[BIA_LEARNING_LOOP] Lição "${lTitle}" [${lesson.id}] contradiz a Constituição v4.0! Bloqueada do contexto e marcada para revisão.`,
+                `[BIA_LEARNING_LOOP] Lição "${lTitle}" [${lesson.id}] contradiz a Constituição! Bloqueada do contexto e marcada para revisão.`,
               )
               try {
                 if (
@@ -1314,7 +1364,7 @@ onRecordAfterCreateSuccess(function (e) {
                   !lesson.getString('conflict_flag')
                 ) {
                   lesson.set('status', 'em_revisao')
-                  lesson.set('conflict_flag', 'Contradição detectada com a Constituição v4.0')
+                  lesson.set('conflict_flag', 'Contradição detectada com a Constituição')
                   $app.saveNoValidate(lesson)
                 }
               } catch (_) {}
@@ -1400,11 +1450,7 @@ onRecordAfterCreateSuccess(function (e) {
           */
       }
       const defaultBiaPersonaFallback = `Você é a Bia, consultora da BRF Imóveis (www.brfimoveis.com.br).
-Sua missão e conduta são regidas EXCLUSIVAMENTE pelo TEXTO ÚNICO DA BIA — v3.0 gravado no Caderno de Aprendizados (bia_learnings prioridade máxima).`
-
-      const personaInstructions = cleanInstructionText(
-        biaInstructions.trim() ? biaInstructions : defaultBiaPersonaFallback,
-      )
+Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, source=${canonicalInstruction.source}).`
       const cleanMotherAiInstructions = cleanInstructionText(motherAiInstructions)
 
       if (!customerMessage) {
@@ -5360,26 +5406,28 @@ DIRETRIZ OBRIGATÓRIA: Responda informando o valor "a partir de ${matchedTargetP
 A progressão de estágios é rigorosamente ÚNICA e idêntica para todo e qualquer lead (lançamentos na planta ou imóveis de terceiros).
 Emita sempre as tags canônicas de estágio [STATUS: 1. Acolhimento .. 10. Pós-venda e Indicação] conforme a evolução do contato, sem bifurcar ou criar trilhas alternativas de funil.`
 
-      // ESCOPO COMERCIAL (revisão 26/11/2026 — diretriz do proprietário Mauro):
-      // A BRF Imóveis atua EXCLUSIVAMENTE com VENDA: lançamentos na planta (LM) e
-      // imóveis de terceiros/prontos (AP, CS, CA, SO, TR, ARU). NÃO trabalha com
-      // locação/aluguel. A Bia nunca deve prometer buscar imóvel para alugar, nunca
-      // dizer "vou verificar disponibilidade de aluguel" e nunca inventar opção de
-      // locação: responde com cordialidade o foco em venda e mantém a porta aberta
-      // para compra ou investimento.
+      // ESCOPO COMERCIAL (revisão 08/12/2026 — fonte única da instrução, v11):
+      // A proibição ABSOLUTA de telefone ("NUNCA forneça número em nenhuma hipótese")
+      // está REVOGADA pelo BLOCO 7 do texto canônico (transbordo: (48) 99972-8050 nas
+      // 4 situações). Locação fica pela regra v7 (consultar estoque, não afirmar que
+      // nunca trabalha). As janelas/regulamentos de envio NÃO vivem aqui — vivem em
+      // app_controls (bia_window_24h, campaign_window), intocadas.
       const commercialScopeInstruction = `[ESCOPO COMERCIAL — DIRETRIZ PERMANENTE DO PROPRIETÁRIO]:
-A BRF Imóveis trabalha EXCLUSIVAMENTE COM VENDA: lançamentos imobiliários (prefixo LM, na planta) e imóveis de terceiros/prontos (prefixos AP, CS, CA, SO, TR, ARU).
-A BRF Imóveis NÃO TRABALHA COM LOCAÇÃO OU ALUGUEL. Quando o cliente pedir aluguel/locação, NUNCA prometa consultar estoque de aluguel, NUNCA diga que vai verificar disponibilidade de locação e NUNCA invente imóvel para alugar. Responda com cordialidade que o foco da imobiliária é venda e investimento, e ofereça ajuda para comprar ou investir.
-Exceção única: se o estoque ativo do CRM comprovadamente tiver imóvel de locação cadastrado, ele pode ser apresentado; na ausência de dado confirmado, aplique a regra acima.
-NUNCA forneça número de telefone ou WhatsApp em nenhuma hipótese. Transbordo humano é sempre "o corretor responsável", que responde pelo próprio chat.`
+A BRF Imóveis atua na venda de lançamentos (prefixo LM, na planta) e imóveis de terceiros/prontos (prefixos AP, CS, CA, SO, TR, ARU).
+LOCAÇÃO: quando o cliente pedir aluguel/locação, consulte o estoque do CRM — se houver imóvel de locação cadastrado e confirmado, apresente; na ausência de dado confirmado, NÃO afirme que a BRF nunca trabalha com locação: diga que hoje o foco ativo é venda e investimento e mantenha a porta aberta.
+TRANSBORDO: na conversa comum, fale de "o corretor responsável"; o contato do Mauro (48) 99972-8050 é passado nas 4 situações do BLOCO 7 da instrução canônica, com naturalidade e uma vez só na conversa.`
 
       // O comportamento da Bia é regido EXCLUSIVAMENTE pela diretriz soberana ativa (TEXTO ÚNICO DA BIA - v3.0/v3.1)
       // Mantém no systemPrompt apenas: dados dos imóveis (propertyContext), resumo de dados coletados (collectedDataSummary),
       // índices de mercado/memos (indicesContextText) e a persona soberana ativa (biaLearningsText).
+      // FONTE ÚNICA (08/12/2026): a instrução entra UMA ÚNICA VEZ —
+      // canonicalInstruction.text (via biaInstructions). biaLearningsText não leva
+      // mais a constituição (oxn4280sma7d888 desativado na migration 1763000305),
+      // então o texto não se duplica no prompt.
       const systemPrompt = `Você é ${aiName}, da BRF Imóveis (www.brfimoveis.com.br).
 
-DIRETRIZ MESTRA E SOBERANA DE ATENDIMENTO:
-${biaLearningsText}
+DIRETRIZ MESTRA E SOBERANA DE ATENDIMENTO (fonte única: app_controls.bia_instruction_canonica ${canonicalInstruction.version}):
+${biaInstructions}
 ${liveLessonsText ? `${liveLessonsText}\n` : ''}${personaInstructions}
 
 ${commercialScopeInstruction}
@@ -5481,9 +5529,8 @@ ${safeCombinedContextText || '(Nenhum contexto adicional na base)'}`
           console.warn('[AI_REPLY] Gateway 413 detectado! Tentando retry com payload mínimo...')
           try {
             const minimalSystemPrompt = `Você é ${aiName}, da BRF Imóveis.
-DIRETRIZ SOBERANA:
-${biaLearningsText}
-${liveLessonsText ? `${liveLessonsText}\n` : ''}
+DIRETRIZ SOBERANA (fonte única: app_controls.bia_instruction_canonica ${canonicalInstruction.version}):
+${biaInstructions}
 ${safePropertyContext}`
 
             const minimalMessages = [

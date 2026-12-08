@@ -53,6 +53,13 @@ onRecordUpdateSuccess((e) => {
         }
         return String(v)
       }
+      if (field === 'value') {
+        // FONTE ÚNICA DA INSTRUÇÃO (08/12/2026): o texto canônico muda o
+        // comportamento da Bia — tem que aparecer no histórico. Registro
+        // resumido (início + contagem de chars) para não inflar o histórico.
+        var s = String(v)
+        return '(chars=' + s.length + ') ' + s.substring(0, 400)
+      }
       return !!v
     }
 
@@ -64,6 +71,7 @@ onRecordUpdateSuccess((e) => {
         old: __val(oldRec, 'description'),
         neu: __val(newRec, 'description'),
       },
+      { field: 'value', old: __val(oldRec, 'value'), neu: __val(newRec, 'value') },
     ]
     var diffs = []
     for (var i = 0; i < pairs.length; i++) {
@@ -229,10 +237,16 @@ onRecordCreateSuccess((e) => {
     var rec = new Record(col)
     rec.set('rule_key', key)
     rec.set('old_value', JSON.stringify([{ campo: 'is_active', antigo: null }]))
-    rec.set(
-      'new_value',
-      JSON.stringify([{ campo: 'is_active', novo: !!newRec.getBool('is_active') }]),
-    )
+    // criação inclui o texto inicial resumido quando há (fonte única da instrução)
+    var createdValue = String(newRec.get('value') || '')
+    var newValueArr = [{ campo: 'is_active', novo: !!newRec.getBool('is_active') }]
+    if (createdValue) {
+      newValueArr.push({
+        campo: 'value',
+        novo: '(chars=' + createdValue.length + ') ' + createdValue.substring(0, 400),
+      })
+    }
+    rec.set('new_value', JSON.stringify(newValueArr))
     rec.set('source', source)
     rec.set('changed_by', changedBy || '')
     $app.saveNoValidate(rec)
