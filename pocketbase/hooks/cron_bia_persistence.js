@@ -876,7 +876,7 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
     return {}
   }
 
-  function __12AwriteState(obj) {
+  function __12AwriteState(obj, mergeExtra) {
     try {
       // CORREÇÃO (prova 08/12 19:11Z): findFirstRecordByFilter LANÇA
       // 'sql: no rows in result set' quando o estado ainda não existe — e o
@@ -903,7 +903,20 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
           'Estado interno do anti-spam 12-A da régua (next_batch_at, ultimo_tamanho, ultimo_segundo). Alterar manualmente NÃO é recomendado.',
         )
       }
-      rec.set('metadata', obj)
+      // 12-A: merge SEMPRE sobre o estado JÁ gravado — marcadores transitórios
+      // (ex. ultimo_minuto_bloqueio_br) não podem apagar next_batch_at.
+      var __12Afinal = {}
+      try {
+        var metaAtual = rec.get('metadata')
+        if (metaAtual && typeof metaAtual === 'object') __12Afinal = metaAtual
+        else if (typeof metaAtual === 'string' && metaAtual) __12Afinal = JSON.parse(metaAtual)
+      } catch (_) {}
+      if (!__12Afinal || typeof __12Afinal !== 'object' || Array.isArray(__12Afinal)) {
+        __12Afinal = {}
+      }
+      for (var mk1 in obj) __12Afinal[mk1] = obj[mk1]
+      if (mergeExtra) for (var mk2 in mergeExtra) __12Afinal[mk2] = mergeExtra[mk2]
+      rec.set('metadata', __12Afinal)
       app.saveNoValidate(rec)
       return true
     } catch (stErr) {
@@ -932,14 +945,29 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   var __12AnowMs = Date.now()
   var __12AnowBrMin = new Date(__12AnowMs - 3 * 3600000).toISOString().substring(0, 16) // minuto BRT corrente
 
-  // NUNCA no mesmo minuto da remessa anterior
-  if (__12Astate.ultimo_minuto_br === __12AnowBrMin) {
-    return
-  }
-
+  // ===========================================================================
+  // 12-A (dono) GUARDA DE ENTRADA — DEFINITIVA.
+  // O estado vem DO BANCO (app_controls.regua_anti_spam_state), nunca de
+  // variável em memória/top-level: cada tick do cron é um escopo novo no JSVM.
+  // Se now < next_batch_at: SAIR ANTES de qualquer sorteio, sem gravar remessa.
+  // ===========================================================================
   var __12AnextMs = __12Astate.next_batch_at ? new Date(__12Astate.next_batch_at).getTime() : 0
   if (__12AnextMs && __12AnowMs < __12AnextMs) {
-    // fora da janela sorteada — acorda de novo no próximo minuto
+    if (__12Astate.ultimo_minuto_bloqueio_br !== __12AnowBrMin) {
+      __12AwriteState({}, { ultimo_minuto_bloqueio_br: __12AnowBrMin })
+      __12Aauditoria('regua_anti_spam', {
+        tipo: 'remessa_bloqueada',
+        motivo: 'aguardando_next_batch',
+        next_batch_at: __12Astate.next_batch_at,
+        faltam_seg: Math.ceil((__12AnextMs - __12AnowMs) / 1000),
+        message:
+          'remessa_bloqueada: aguardando_next_batch — faltam ' +
+          Math.ceil((__12AnextMs - __12AnowMs) / 1000) +
+          's (next_batch_at ' +
+          __12Astate.next_batch_at +
+          ')',
+      })
+    }
     return
   }
 
@@ -951,25 +979,14 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   var nowIso = new Date(__12AnowMs).toISOString()
   var nowMsGlobal = __12AnowMs
 
-  // Prossiga: sorteia o SEGUNDO alvo (1-59) e espera por ele (máx 59s, dentro do callback)
-  var __12AalvoSeg = Math.floor(Math.random() * 59) + 1
-  var __12Aagora = new Date(__12AnowMs - 3 * 3600000)
-  var __12AsegAtual = __12Aagora.getUTCSeconds()
-  var __12AesperaMs = 0
-  if (__12AsegAtual < __12AalvoSeg) {
-    __12AesperaMs = (__12AalvoSeg - __12AsegAtual) * 1000
-  } else if (__12AsegAtual > __12AalvoSeg) {
-    __12AesperaMs = (60 - __12AsegAtual + __12AalvoSeg) * 1000
-  }
-  if (__12AesperaMs > 0) {
-    var __12Astart = Date.now()
-    while (Date.now() - __12Astart < __12AesperaMs) {}
-  }
-  __12AnowMs = Date.now()
+  // 12-A (dono) — SÓ AGORA, quando a remessa VAI SAIR, sorteia segundo e tamanho.
+  // Sem espera ocupada e SEM gravar next_batch_at aqui: o intervalo (15-50) e o
+  // next_batch_at só são gerados DEPOIS da execução (bloco 12-A(E), fim do callback).
+  var __12AsegReal = Math.floor(Math.random() * 59) + 1
   nowIso = new Date(__12AnowMs).toISOString()
   nowMsGlobal = __12AnowMs
 
-  // Revalida pausa manual e janela após a espera (podem ter mudado)
+  // Revalida pausa manual e janela comercial antes de executar a remessa
   if (!isReguaActiveNow() || !isCampaignWindowOpenNow()) {
     return
   }
@@ -977,53 +994,8 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   // Tamanho da remessa: 1-12, nunca igual ao da remessa anterior
   var __12Atamanho = Math.floor(Math.random() * 12) + 1
   if (__12Astate.ultimo_tamanho && __12Atamanho === __12Astate.ultimo_tamanho) {
-    __12Atamanho = Math.floor(Math.random() * 12) + 1
+    __12Atamanho = __12Atamanho === 12 ? 1 : __12Atamanho + 1
   }
-  var __12AintervaloMin = Math.floor(Math.random() * 36) + 15 // 15-50
-
-  // next_batch_at: agora + intervalo, SEMPRE no interior da janela 8h-18h BRT.
-  // Se cair fora (fim de janela/domingo), é carregado para a abertura do próximo dia útil.
-  var __12AbrNext = new Date(__12AnowMs + __12AintervaloMin * 60000 - 3 * 3600000)
-  var __12AbrNextDay = __12AbrNext.getUTCDay()
-  var __12AbrNextHour = __12AbrNext.getUTCHours()
-  if (
-    __12AbrNextDay === 0 ||
-    __12AbrNextHour < __campaignWindowCfg().startHour ||
-    __12AbrNextHour >= __campaignWindowCfg().endHour
-  ) {
-    __12AbrNext.setUTCDate(__12AbrNext.getUTCDate() + 1)
-    if (__12AbrNext.getUTCDay() === 0) {
-      __12AbrNext.setUTCDate(__12AbrNext.getUTCDate() + 1)
-    }
-    __12AbrNext.setUTCHours(__campaignWindowCfg().startHour, 30, 0, 0)
-  }
-  var __12AnextIso = new Date(__12AbrNext.getTime() + 3 * 3600000).toISOString()
-
-  __12AwriteState({
-    next_batch_at: __12AnextIso,
-    ultimo_tamanho: __12Atamanho,
-    ultimo_segundo: __12AalvoSeg,
-    ultimo_minuto_br: __12AnowBrMin,
-  })
-
-  __12Aauditoria('regua_anti_spam', {
-    tipo: 'remessa_sortada',
-    segundo_sorteado: __12AalvoSeg,
-    tamanho_sorteado: __12Atamanho,
-    intervalo_sorteado_min: __12AintervaloMin,
-    next_batch_at: __12AnextIso,
-    ultimo_minuto_br: __12AnowBrMin,
-  })
-  console.log(
-    '[BIA_PERSISTENCE] [12A] Remessa sorteada: segundo=' +
-      __12AalvoSeg +
-      ' tamanho=' +
-      __12Atamanho +
-      ' intervalo=' +
-      __12AintervaloMin +
-      'min next_batch_at=' +
-      __12AnextIso,
-  )
 
   // ============================================================================
   // 4. CARREGAR INSTRUÇÃO DA BIA — FONTE ÚNICA (dono, 08/12/2026)
@@ -2179,6 +2151,9 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   // 11. EXECUÇÃO DAS RETOMADAS COM GUARDAS COMPLETAS E ANTI-FLOOD
   // ============================================================================
   var executedCount = 0
+  var __12Afalhos = 0
+  var __12AintervaloMin = 0 // 12-A: só recebe valor APÓS a execução (bloco 12-A(E))
+  var __12AnextIso = ''
   // 12-A: nowIso/nowMsGlobal são declaradas no topo do callback (seção 3.1) e JÁ
   // foram deslocadas para o segundo sorteado — nada a redeclarar aqui.
   var oneDayMs = 24 * 60 * 60 * 1000
@@ -2283,6 +2258,7 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
           executedCount++
           console.log('[BIA_PERSISTENCE] Promessa cumprida para cliente ' + pCustId)
         } else {
+          __12Afalhos++
           var promCurAttempt = promAttemptInfo.attemptNumber
           var promMaxLimit = promAttemptInfo.maxAttempts || 3
           var promErrReason = (promOutcome && promOutcome.error) || 'FALHA_ENVIO_META'
@@ -2407,6 +2383,24 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
         DAILY_SEND_CAP +
         '). Régua pausa até amanhã — proteção da qualidade do número.',
     )
+    // 12-A (dono): auditoria do teto do dia (payload lido por guarda_envio.py).
+    __12Aauditoria('regua_anti_spam', {
+      tipo: 'teto_dia',
+      enviados_hoje: sentToday,
+      teto: DAILY_SEND_CAP,
+      message: 'teto_dia: ' + sentToday + '/' + DAILY_SEND_CAP + ' — régua pausa até amanhã',
+    })
+    // Empurra o agendador para a abertura da janela de amanhã (evita teto_dia
+    // repetido a cada minuto com a guarda já vencida).
+    try {
+      var brTomorrow = new Date(Date.now() - 3 * 3600000 + 24 * 3600000)
+      brTomorrow.setUTCHours(__campaignWindowCfg().startHour, 30, 0, 0)
+      if (brTomorrow.getUTCDay() === 0) brTomorrow.setUTCDate(brTomorrow.getUTCDate() + 1)
+      __12AwriteState(
+        {},
+        { next_batch_at: new Date(brTomorrow.getTime() + 3 * 3600000).toISOString() },
+      )
+    } catch (_) {}
     return
   }
 
@@ -2744,6 +2738,7 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
               ') agendado com sucesso.',
           )
         } else {
+          __12Afalhos++
           // (b) FALHA: O DEGRAU NÃO AVANÇA!
           // A MESMA tentativa do degrau é reagendada automaticamente para o próximo
           // horário válido dentro da janela 8h-18h (regra de ouro do Mauro).
@@ -3053,6 +3048,7 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
                 idleErrReason,
             )
           } else {
+            __12Afalhos++
             var idleRetryDelay = isIdleDedupError ? 4 : idleCurAttempt === 1 ? 2 : 4
             var idleRetryIso = computeNextBusinessWindowIso(idleRetryDelay)
             iCust.set('follow_up_step', entryStep)
@@ -3099,43 +3095,74 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
   )
 
   // ===========================================================================
-  // 12-A (E): AUDITORIA DA REMESSA — tamanho sorteado, intervalo sorteado,
-  // quantos foram enviados de fato, autorização (is_active) e teto vigente.
+  // 12-A (E): APÓS EXECUTAR — só agora sorteia o intervalo (15-50) e grava
+  // next_batch_at. O valor gravado vira a GUARDA de entrada do próximo tick e
+  // só é sobrescrito quando a remessa correspondente for executada.
   // ===========================================================================
   try {
-    var colLogsFim = app.findCollectionByNameOrId('system_logs')
-    var logFim = new Record(colLogsFim)
-    logFim.set('user_id', activeUserRecord ? activeUserRecord.id : '')
-    logFim.set('type', 'regua_anti_spam')
-    logFim.set(
-      'message',
-      'remessa_executada: sorteado=' +
-        __12Atamanho +
-        ' enviado=' +
-        executedCount +
-        ' intervalo=' +
-        __12AintervaloMin +
-        'min teto=' +
-        DAILY_SEND_CAP +
-        ' enviados_hoje=' +
-        sentToday,
-    )
-    logFim.set(
-      'payload',
-      JSON.stringify({
+    __12AintervaloMin = Math.floor(Math.random() * 36) + 15 // 15-50
+    var __12AbrNext = new Date(Date.now() + __12AintervaloMin * 60000 - 3 * 3600000)
+    var __12AbrNextDay = __12AbrNext.getUTCDay()
+    var __12AbrNextHour = __12AbrNext.getUTCHours()
+    if (
+      __12AbrNextDay === 0 ||
+      __12AbrNextHour < __campaignWindowCfg().startHour ||
+      __12AbrNextHour >= __campaignWindowCfg().endHour
+    ) {
+      __12AbrNext.setUTCDate(__12AbrNext.getUTCDate() + 1)
+      if (__12AbrNext.getUTCDay() === 0) {
+        __12AbrNext.setUTCDate(__12AbrNext.getUTCDate() + 1)
+      }
+      __12AbrNext.setUTCHours(__campaignWindowCfg().startHour, 30, 0, 0)
+    }
+    __12AnextIso = new Date(__12AbrNext.getTime() + 3 * 3600000).toISOString()
+
+    __12AwriteState({
+      next_batch_at: __12AnextIso,
+      ultimo_tamanho: __12Atamanho,
+      ultimo_segundo: __12AsegReal,
+      ultimo_minuto_br: new Date(Date.now() - 3 * 3600000).toISOString().substring(0, 16),
+    })
+
+    // Payloads canônicos consumidos por scripts/guarda_envio.py — nomes EXATOS.
+    if (executedCount > 0) {
+      __12Aauditoria('regua_anti_spam', {
         tipo: 'remessa_executada',
-        autorizado_por: isReguaActiveNow() ? 'regua_automations_active.is_active' : 'n/a',
-        tamanho_sorteado: __12Atamanho,
-        tamanho_enviado: executedCount,
+        segundo_real: __12AsegReal,
+        tamanho: __12Atamanho,
         intervalo_sorteado_min: __12AintervaloMin,
-        next_batch_at: __12AnextIso,
-        segundo_sorteado: __12AalvoSeg,
-        teto_diario: DAILY_SEND_CAP,
+        next_batch_at_anterior: __12Astate.next_batch_at || '',
+        next_batch_at_novo: __12AnextIso,
+        contatos_enviados: executedCount,
+        contatos_falhos: __12Afalhos,
         enviados_hoje: sentToday,
-        janela_brt: '8h-18h seg-sáb',
-      }),
+        teto: DAILY_SEND_CAP,
+        message:
+          'remessa_executada: enviados=' +
+          executedCount +
+          '/' +
+          __12Atamanho +
+          ' intervalo=' +
+          __12AintervaloMin +
+          'min next_batch_at=' +
+          __12AnextIso,
+      })
+    } else {
+      __12Aauditoria('regua_anti_spam', {
+        tipo: 'remessa_vazia',
+        motivo: 'sem_cliente_elegivel',
+        next_batch_at_novo: __12AnextIso,
+        message: 'remessa_vazia: sem cliente elegível; próximo agendamento ' + __12AnextIso,
+      })
+    }
+    console.log(
+      '[BIA_PERSISTENCE] [12A] Remessa concluída: enviados=' +
+        executedCount +
+        ' falhos=' +
+        __12Afalhos +
+        ' próximo agendamento=' +
+        __12AnextIso,
     )
-    app.saveNoValidate(logFim)
   } catch (fimErr) {
     console.warn('[BIA_PERSISTENCE] [12A] Falha ao gravar auditoria de remessa: ' + fimErr.message)
   }
