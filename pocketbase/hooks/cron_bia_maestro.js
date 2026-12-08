@@ -364,7 +364,17 @@ cronAdd('bia_maestro_daily', '0 3 * * *', function () {
     }
 
     // 2. MÉTRICAS DO DIA
-    var sinceIso = ciclo + ' 03:00:00.000Z'
+    // 08/12/2026 — BUG CORRIGIDO: `sinceIso` era o INICIO do dia (03:00) calculado a
+    // partir do momento da execucao. Como o cron roda exatamente as 03:00 o tempo
+    // real (16h BRT), o recorte pegava poucos minutos e o Maestro respondia
+    // "Sem trabalho registrado no periodo" TODO DIA — foi o que ele gravou de
+    // 03/12 a 07/12, 5 ciclos seguidos. Agora a janela e de 24h completas.
+    // Formato igual ao do motor (espaco, nao 'T'): o filtro do PocketBase e
+    // comparacao de texto e o 'T' quebra a comparacao com o campo `created`.
+    var sinceIso = new Date(Date.now() - 24 * 3600000)
+      .toISOString()
+      .replace('T', ' ')
+      .substring(0, 19)
     var metrics = {
       mensagens_clientes: 0,
       respostas_bia: 0,
@@ -1032,7 +1042,11 @@ routerAdd(
         return e.json(200, { success: true, outcome: outcome })
       }
 
-      var sinceIso = ciclo + ' 03:00:00.000Z'
+      // 08/12/2026 — mesma correcao do cron: janela de 24h, nao de minutos.
+      var sinceIso = new Date(Date.now() - 24 * 3600000)
+        .toISOString()
+        .replace('T', ' ')
+        .substring(0, 19)
       var metrics = {
         mensagens_clientes: 0,
         respostas_bia: 0,
