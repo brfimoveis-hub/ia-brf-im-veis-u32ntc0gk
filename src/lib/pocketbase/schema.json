@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T15:04:28.864Z",
+  "generatedAt": "2026-12-08T15:33:49.389Z",
   "collections": [
     {
       "name": "users",
@@ -7,7 +7,7 @@
       "apiRules": {
         "list": "id = @request.auth.id",
         "view": "id = @request.auth.id",
-        "create": "",
+        "create": null,
         "update": "id = @request.auth.id",
         "delete": "id = @request.auth.id"
       },
@@ -2851,9 +2851,9 @@
       "apiRules": {
         "list": "",
         "view": "",
-        "create": "@request.auth.id != \"\"",
-        "update": "@request.auth.id != \"\"",
-        "delete": "@request.auth.id != \"\""
+        "create": null,
+        "update": "@request.auth.id = 'g5jto8bhulw01bz'",
+        "delete": "@request.auth.id = 'g5jto8bhulw01bz'"
       },
       "fields": [
         {

@@ -124,6 +124,54 @@ routerAdd('GET', '/backend/v1/bia/conversa/testar', (e) => {
       })
     }
 
+    // ---------------- ESPERAR A RESPOSTA DA BIA (poll curto) ----------------
+    // Acao=poll: dado o id da conversa do cliente, espera ate 20s a mensagem
+    // sender='ai' posterior a ela e devolve a resposta crua. Serve para provar
+    // T4/T5 numa unica chamada (a resposta da Bia e' assincrona ~5-15s).
+    if (acao === 'poll') {
+      var convId = String(q.get('conversa') || '').trim()
+      if (!convId)
+        return e.json(400, { ok: false, erro: 'informe &conversa=<id da msg do cliente>' })
+      var baseCv = null
+      try {
+        baseCv = $app.findRecordById('conversations', convId)
+      } catch (_) {}
+      if (!baseCv) return e.json(404, { ok: false, erro: 'conversa nao encontrada' })
+      var cid2 = baseCv.getString('customer_id')
+      var criadaEm = String(baseCv.getString('created') || '')
+      var resposta = null
+      for (var tent = 0; tent < 10; tent++) {
+        var rsP = $app.findRecordsByFilter(
+          'conversations',
+          'customer_id = {:c} && sender = {:s}',
+          '-created',
+          5,
+          0,
+          {
+            c: cid2,
+            s: 'ai',
+          },
+        )
+        for (var j = 0; j < (rsP ? rsP.length : 0); j++) {
+          if (String(rsP[j].getString('created') || '') > criadaEm) {
+            resposta = String(rsP[j].getString('content') || '')
+            break
+          }
+        }
+        if (resposta) break
+        // espera ~1.6s entre tentativas (10 x 1.6s ≈ 16s de teto)
+        var t0 = Date.now()
+        while (Date.now() - t0 < 1600) {}
+      }
+      return e.json(200, {
+        ok: !!resposta,
+        cliente: cid2,
+        perguntado: String(baseCv.getString('content') || ''),
+        resposta_crua: resposta,
+        tentativas: tent + 1,
+      })
+    }
+
     // ---------------- LIMPAR ----------------
     if (acao === 'limpar') {
       var apagadas = 0
