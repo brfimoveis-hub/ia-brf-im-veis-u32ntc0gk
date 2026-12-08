@@ -7,8 +7,8 @@
 //
 // ⚠️ ESTA ROTA REPRODUZ O CÓDIGO DE bia_voice_reply.js. Se os dois divergirem,
 // a conferência MENTE — e já aconteceu em 07/12/2026: corrigi o hook e a rota
-// continuou respondendo com a versão antiga ("três reais 138 mil"). Ao mexer
-// em um, mexer no outro, e provar pela rota.
+// continuou com a versão antiga ("três reais 138 mil"). Ao mexer em um, mexer
+// no outro, e provar pela rota.
 routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
   try {
     var q = e.request.url.query()
@@ -160,8 +160,8 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
       return cardinal(p.inteiro) + ' reais'
     }
 
-    function resumoFalado(texto) {
-      var entrada = String(texto || '').replace(/\[[^\]]*\]/g, ' ')
+    function resumoFalado(textoEntrada) {
+      var entrada = String(textoEntrada || '').replace(/\[[^\]]*\]/g, ' ')
       var linhas = entrada.split(/\n+/)
 
       var HE_CABECALHO =
@@ -254,6 +254,24 @@ routerAdd('GET', '/backend/v1/bia/voz/ler', (e) => {
         escolhidas.push(f3)
         total += f3.length
         if (total > 260 || escolhidas.length >= 2) break
+      }
+
+      // O PRECO e o que o cliente pediu: se nenhuma frase escolhida tem valor,
+      // troca a ultima por uma que tenha. Audio respondendo "quanto custa" sem
+      // falar preco nao serve.
+      var temValor = false
+      for (var vv = 0; vv < escolhidas.length; vv++) {
+        if (escolhidas[vv].indexOf('R$') !== -1) temValor = true
+      }
+      if (!temValor && escolhidas.length > 0) {
+        for (var vc = 0; vc < uteis.length; vc++) {
+          var candV = uteis[vc]
+          if (!candV || candV === pergunta) continue
+          if (candV.indexOf('R$') === -1) continue
+          if ((candV.match(/R\$/g) || []).length >= 3) continue
+          escolhidas[escolhidas.length - 1] = candV
+          break
+        }
       }
 
       var base = escolhidas.join(' ').trim()

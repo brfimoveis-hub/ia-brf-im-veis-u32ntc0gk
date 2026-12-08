@@ -25,9 +25,13 @@
 //      3. a voz lia a TABELA INTEIRA em vez de dar um exemplo
 //      4. "(m²)", "(cota 1901)", "(aprox.)" entravam no meio da fala
 //      5. concordancia errada: "dois vagas"
+//      6. "SKY" soletrado ("esse-ca-i") — a regra de 05/12 se perdeu na
+//         reescrita; recuperada como "Skái"
 //    Substituido pelo bloco novo, testado sobre as 7 mensagens reais.
 //
 // REGRA: o TEXTO do WhatsApp nao muda. Isto vale SOMENTE para o audio.
+// ⚠️ bia_voz_ler.js tem uma COPIA deste bloco para conferencia. Ao mexer em
+//    um, mexer no outro — se divergirem, a conferencia mente.
 // Toda saida e logada em system_logs (voice_reply_sent / _skipped / _failed /
 // _fatal) — falha silenciosa foi o padrao deste projeto e nao deve voltar.
 // ============================================================================
@@ -395,6 +399,24 @@ onRecordAfterCreateSuccess((e) => {
         escolhidas.push(f3)
         total += f3.length
         if (total > 260 || escolhidas.length >= 2) break
+      }
+
+      // O PRECO e o que o cliente pediu: se nenhuma frase escolhida tem valor,
+      // troca a ultima por uma que tenha. Audio respondendo "quanto custa" sem
+      // falar preco nao serve.
+      var temValor = false
+      for (var vv = 0; vv < escolhidas.length; vv++) {
+        if (escolhidas[vv].indexOf('R$') !== -1) temValor = true
+      }
+      if (!temValor && escolhidas.length > 0) {
+        for (var vc = 0; vc < uteis.length; vc++) {
+          var candV = uteis[vc]
+          if (!candV || candV === pergunta) continue
+          if (candV.indexOf('R$') === -1) continue
+          if ((candV.match(/R\$/g) || []).length >= 3) continue
+          escolhidas[escolhidas.length - 1] = candV
+          break
+        }
       }
 
       var base = escolhidas.join(' ').trim()
