@@ -1076,6 +1076,42 @@ routerAdd(
 
 // 4. CRON AGENDADOR: A cada 1 minuto, checa se há campanhas 'sending' cujo next_batch_at já passou
 cronAdd('process_remarketing_batches_cron', '* * * * *', () => {
+  // CORREÇÃO 10/12 (dono): PONTE DE EXECUÇÃO DA RÉGUA 12-A. O job
+  // 'regua_12a_tick' (cron_bia_persistence.js) NUNCA entrou no escalonador ao
+  // vivo (hot-reload de hooks não re-registra crons — provado 2x na semana), e
+  // o handler completo da régua está exportado por ele via globalThis
+  // (globalThis.__regua12AHandler). Este job ESTÁ registrado e roda todo
+  // minuto, então a régua volta a executar DAQUI. Idempotência: o handler grava
+  // next_batch_at provisório ANTES de qualquer envio — quem correr primeiro
+  // reserva a janela; a segunda entrada sai pelo gate 'aguardando_next_batch'
+  // (log regua_gate), nunca há remessa dupla no mesmo minuto.
+  try {
+    if (typeof globalThis.__regua12AHandler === 'function') {
+      globalThis.__regua12AHandler()
+    } else {
+      // cron_bia_persistence.js ainda não carregado nesta instância (ordem de
+      // carga): registra a ausência 1x por minuto — visível, nunca mudo.
+      try {
+        const __missCol = $app.findCollectionByNameOrId('system_logs')
+        const __missRec = new Record(__missCol)
+        __missRec.set('type', 'regua_gate')
+        __missRec.set('message', '[12A] gate: handler nao_carregado (globalThis ausente)')
+        __missRec.set('payload', JSON.stringify({ tipo: 'regua_gate', motivo: 'nao_carregado' }))
+        $app.saveNoValidate(__missRec)
+      } catch (_) {}
+    }
+  } catch (__bridgeErr) {
+    try {
+      $app
+        .logger()
+        .error(
+          '[12A] falha na ponte process_remarketing_batches_cron -> regua',
+          'error',
+          String(__bridgeErr),
+        )
+    } catch (_) {}
+  }
+
   // TRAVA GLOBAL DE PAUSA MANUAL (app_controls: regua_automations_active)
   try {
     const ctrl = $app.findFirstRecordByFilter('app_controls', "key = 'regua_automations_active'")

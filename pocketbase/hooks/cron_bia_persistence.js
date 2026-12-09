@@ -22,7 +22,18 @@
 // (mesma expressão '* * * * *', mesmo callback). Linha antiga preservada como
 // registro histórico:
 // cronAdd('bia_persistence_followup', '* * * * *', function () { ... }) // registro morto em runtime 08-09/12, re-registrado como regua_12a_tick
-cronAdd('regua_12a_tick', '* * * * *', function () {
+//
+// CORREÇÃO 10/12 (dono): o hot-reload de hooks NÃO re-registra crons — o job
+// 'regua_12a_tick' (re-registrado 09/12) NUNCA entrou no escalonador ao vivo
+// (zero logs desde 08/12 20:51Z). O job 'process_remarketing_batches_cron'
+// (meta_whatsapp_campaign_send.js) ESTÁ registrado e roda todo minuto, então
+// o CORPO do handler foi transformado na função nomeada __regua12AHandler
+// (corpo intacto, sem dedent) e EXPORTADA via globalThis (mesmo rito já
+// provado do projeto em regua_automation_control.js). O cronAdd aqui fica
+// como está: se um dia a instância reiniciar e o escalonador o pegar, a
+// guarda next_batch_at lida do banco impede execução dupla (um dos dois sai
+// pelo gate 'aguardando_next_batch'). A chamada real passa a vir do job vivo.
+function __regua12AHandler() {
   var app = $app
 
   // CORREÇÃO CIRÚRGICA 09/12 (dono): o job morria sem logar NADA depois que
@@ -43,6 +54,119 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
     app.saveNoValidate(__tickRec)
   } catch (__tickErr) {
     console.warn('[BIA_PERSISTENCE] [12A] falha ao gravar regua_tick: ' + __tickErr.message)
+  }
+
+  // 12-A (10/12, idempotência entre DOIS chamadores): o handler agora é chamado
+  // pelo job vivo process_remarketing_batches_cron E (após restart) pelo
+  // regua_12a_tick. Reserva provisória de next_batch_at LÓGICA-LEVE logo na
+  // entrada: quem chegar primeiro grava e executa; o segundo lê o agendamento
+  // FUTURO e sai pelo gate 'aguardando_next_batch' — impossível remessa dupla.
+  // next_batch_at definitivo (15-50 min) é gravado no fim (12-A(E)) como já era.
+  try {
+    var __preSt = { next_batch_at: '' }
+    var __preRec = app.findFirstRecordByFilter('app_controls', "key = 'regua_anti_spam_state'")
+    if (__preRec) {
+      var __preMeta = __preRec.get('metadata')
+      var __preObj = null
+      if (__preMeta && typeof __preMeta === 'object') __preObj = __preMeta
+      else {
+        try {
+          __preObj = JSON.parse(__preRec.getString('metadata') || '')
+        } catch (_) {}
+      }
+      if (
+        (!__preObj || typeof __preObj !== 'object' || Array.isArray(__preObj)) &&
+        __preMeta &&
+        typeof __preMeta.length === 'number'
+      ) {
+        try {
+          var __preStr = ''
+          for (var __pi = 0; __pi < __preMeta.length; __pi++) {
+            __preStr += String.fromCharCode(__preMeta[__pi] & 0xff)
+          }
+          __preObj = JSON.parse(__preStr)
+        } catch (_) {}
+      }
+      if (__preObj && __preObj.next_batch_at) __preSt.next_batch_at = __preObj.next_batch_at
+    }
+    if (!__preSt.next_batch_at) {
+      try {
+        var __preRow = app
+          .db()
+          .newQuery(
+            "SELECT value FROM app_controls WHERE id = 'tf86dvz4abzem0g' AND key = 'regua_anti_spam_state' LIMIT 1",
+          )
+          .one()
+        var __preVal = __preRow ? String(__preRow.value || '') : ''
+        if (__preVal) {
+          if (__preVal.indexOf('{') === 0) {
+            var __preFb = JSON.parse(__preVal)
+            if (__preFb && __preFb.next_batch_at) __preSt.next_batch_at = __preFb.next_batch_at
+          } else if (/^\d+$/.test(__preVal)) {
+            var __preEpoch = parseInt(__preVal, 10) * 1000
+            if (!isNaN(__preEpoch) && __preEpoch > 0) {
+              __preSt.next_batch_at = new Date(__preEpoch).toISOString()
+            }
+          } else if (!isNaN(new Date(__preVal).getTime())) {
+            __preSt.next_batch_at = __preVal
+          }
+        }
+      } catch (_) {}
+    }
+    var __preMs = __preSt.next_batch_at ? new Date(__preSt.next_batch_at).getTime() : 0
+    if (isNaN(__preMs) || __preMs <= 0 || __preMs <= Date.now()) {
+      // Reserva provisória: +1 min (o intervalo sorteado 15-50 é gravado no fim).
+      __preSt.next_batch_at = new Date(Date.now() + 60000).toISOString()
+      try {
+        var __preWrec = __preRec
+        var __preWcol = null
+        if (!__preWrec) {
+          __preWcol = app.findCollectionByNameOrId('app_controls')
+          __preWrec = new Record(__preWcol)
+          __preWrec.set('key', 'regua_anti_spam_state')
+          __preWrec.set('is_active', true)
+          __preWrec.set(
+            'description',
+            'Estado interno do anti-spam 12-A da régua (next_batch_at, ultimo_tamanho, ultimo_segundo). Alterar manualmente NÃO é recomendado.',
+          )
+        }
+        // Merge: preserva ultimo_tamanho/ultimo_segundo/ultimo_hora_teto_logada
+        var __preFinal = {}
+        try {
+          var __preCur = __preWrec.get('metadata')
+          if (__preCur && typeof __preCur.length === 'number') {
+            var __preCurStr = ''
+            for (var __qj = 0; __qj < __preCur.length; __qj++) {
+              __preCurStr += String.fromCharCode(__preCur[__qj] & 0xff)
+            }
+            __preCur = __preCurStr
+          }
+          if (__preCur && typeof __preCur === 'object' && !Array.isArray(__preCur)) {
+            __preFinal = __preCur
+          } else if (typeof __preCur === 'string' && __preCur) {
+            __preFinal = JSON.parse(__preCur)
+          }
+        } catch (_) {}
+        if (!__preFinal || typeof __preFinal !== 'object' || Array.isArray(__preFinal)) {
+          __preFinal = {}
+        }
+        __preFinal.next_batch_at = __preSt.next_batch_at
+        __preWrec.set('metadata', __preFinal)
+        app.saveNoValidate(__preWrec)
+        console.log(
+          '[BIA_PERSISTENCE] [12A] reserva provisória next_batch_at=' + __preSt.next_batch_at,
+        )
+      } catch (__preErr) {
+        console.warn(
+          '[BIA_PERSISTENCE] [12A] falha na reserva provisória de next_batch_at: ' +
+            __preErr.message,
+        )
+      }
+    }
+  } catch (__preOuterErr) {
+    console.warn(
+      '[BIA_PERSISTENCE] [12A] falha na leitura prévia do agendamento: ' + __preOuterErr.message,
+    )
   }
 
   try {
@@ -3456,6 +3580,14 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
     var __fatalStack = String((__reguaFatal && __reguaFatal.stack) || '')
     console.error('[BIA_PERSISTENCE] [12A] regua_erro: ' + __fatalMsg + ' | stack: ' + __fatalStack)
     try {
+      var __fatalCol2 = app.findCollectionByNameOrId('system_logs')
+      var __fatalGate2 = new Record(__fatalCol2)
+      __fatalGate2.set('type', 'regua_gate')
+      __fatalGate2.set('message', '[12A] gate: excecao_fatal (handler abortado no meio da remessa)')
+      __fatalGate2.set('payload', JSON.stringify({ tipo: 'regua_gate', motivo: 'excecao_fatal' }))
+      app.saveNoValidate(__fatalGate2)
+    } catch (_) {}
+    try {
       var __errCol = $app.findCollectionByNameOrId('system_logs')
       var __errRec = new Record(__errCol)
       __errRec.set('type', 'regua_erro')
@@ -3464,4 +3596,18 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
       $app.saveNoValidate(__errRec)
     } catch (_) {}
   }
-})
+}
+
+// Exporta o handler para o escopo global do JSVM (mesmo rito provado do projeto
+// em regua_automation_control.js): o job VIVO process_remarketing_batches_cron
+// (meta_whatsapp_campaign_send.js) chama __regua12AHandler() a cada minuto.
+if (typeof globalThis !== 'undefined') {
+  globalThis.__regua12AHandler = __regua12AHandler
+}
+
+// cronAdd PRESERVADO como está (dono, tarefa 10/12): se um dia a instância
+// reiniciar e o escalonador voltar a registrar este job, a guarda next_batch_at
+// lida do banco na entrada impede execução dupla contra a chamada do job vivo —
+// quem correr primeiro consome a janela (grava next_batch_at provisório ANTES
+// de qualquer envio) e o segundo sai pelo gate 'aguardando_next_batch'.
+cronAdd('regua_12a_tick', '* * * * *', __regua12AHandler)
