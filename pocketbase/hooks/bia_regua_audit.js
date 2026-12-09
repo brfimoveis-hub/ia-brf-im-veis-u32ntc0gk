@@ -38,13 +38,27 @@ routerAdd('GET', '/backend/v1/bia/regua_audit', (e) => {
     out.trava_global = 'erro: ' + String(err).substring(0, 120)
   }
 
-  // 3. Teto diário
-  out.teto = { configurado: 120, enviados_hoje: 0 }
+  // 3. Teto diário — SEMPRE de app_controls.regua_daily_cap.metadata.cap
+  // (correção 09/12, dono: exibia 120 fixo e lia is_active como número; o cap
+  // real (hoje 250) está em metadata.cap e é lido como no cron da régua).
+  out.teto = {
+    configurado: 0,
+    origem: 'app_controls.regua_daily_cap.metadata.cap',
+    enviados_hoje: 0,
+  }
   try {
     var capCfg = $app.findFirstRecordByFilter('app_controls', "key = 'regua_daily_cap'")
     if (capCfg) {
-      var v = capCfg.getInt('is_active')
-      if (v > 0) out.teto.configurado = v
+      var capMeta = capCfg.get('metadata')
+      var capObj = null
+      if (capMeta && typeof capMeta === 'object' && !Array.isArray(capMeta)) capObj = capMeta
+      else {
+        try {
+          capObj = JSON.parse(capCfg.getString('metadata') || '')
+        } catch (_) {}
+      }
+      var capNum = parseInt(String(capObj && capObj.cap), 10)
+      if (!isNaN(capNum) && capNum > 0) out.teto.configurado = capNum
     }
   } catch (_) {}
   try {

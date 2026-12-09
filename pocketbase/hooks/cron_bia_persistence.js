@@ -31,8 +31,38 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
   // mensagem e stack — prova em vez de silêncio. Nada mais muda aqui dentro.
   console.log('[BIA_PERSISTENCE] [12A] tick iniciado')
 
+  // PROVA DE VIDA OBRIGATÓRIA (dono, 09/12): log type='regua_tick' na PRIMEIRA
+  // linha, antes de qualquer if/return — se o job rodar, isto aparece em 1 min.
+  // O logSistema é resolvido inline (JSVM não compartilha escopo entre hooks).
+  try {
+    var __tickCol = app.findCollectionByNameOrId('system_logs')
+    var __tickRec = new Record(__tickCol)
+    __tickRec.set('type', 'regua_tick')
+    __tickRec.set('message', '[12A] tick')
+    __tickRec.set('payload', JSON.stringify({ inicio: new Date().toISOString() }))
+    app.saveNoValidate(__tickRec)
+  } catch (__tickErr) {
+    console.warn('[BIA_PERSISTENCE] [12A] falha ao gravar regua_tick: ' + __tickErr.message)
+  }
+
   try {
     var app = $app
+
+    // LOG ANTES DE CADA RETURN (dono, 09/12): nenhum return do caminho de decisão
+    // pode existir sem gravar antes um regua_gate dizendo POR QUE saiu. Declarado
+    // dentro do mesmo try do handler (hoisting do bloco cobre todos os returns).
+    function __12AaGate(motivo) {
+      try {
+        var __gCol = app.findCollectionByNameOrId('system_logs')
+        var __gRec = new Record(__gCol)
+        __gRec.set('type', 'regua_gate')
+        __gRec.set('message', '[12A] gate: ' + motivo)
+        __gRec.set('payload', JSON.stringify({ tipo: 'regua_gate', motivo: motivo }))
+        app.saveNoValidate(__gRec)
+      } catch (__gErr) {
+        console.warn('[BIA_PERSISTENCE] [12A] falha ao regua_gate: ' + __gErr.message)
+      }
+    }
 
     // ============================================================================
     // 0. TRAVA GLOBAL DE PAUSA MANUAL (app_controls: regua_automations_active)
@@ -65,6 +95,7 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
       console.log(
         '[BIA_PERSISTENCE] Régua de automações está PAUSADA MANUALMENTE (app_controls). Ciclo ignorado sem envios e sem alterar agendamentos.',
       )
+      __12AaGate('desligada')
       return
     }
 
@@ -871,6 +902,7 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
       console.log(
         '[BIA_PERSISTENCE] Fora da janela de campanha (campaign_window em app_controls; padrão 08h-18h seg-sáb BRT). Pausando execução.',
       )
+      __12AaGate('janela')
       return
     }
 
@@ -1150,6 +1182,7 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
           __12Arearm.toISOString() +
           ')',
       })
+      __12AaGate('sem_agendamento')
       return
     }
     if (__12AnowMs < __12AnextMs) {
@@ -1173,6 +1206,7 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
             ')',
         })
       }
+      __12AaGate('aguardando_next_batch')
       return
     }
     // next_batch_at vencido: remessa liberada — segue o fluxo.
@@ -1194,6 +1228,7 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
 
     // Revalida pausa manual e janela comercial antes de executar a remessa
     if (!isReguaActiveNow() || !isCampaignWindowOpenNow()) {
+      __12AaGate(isReguaActiveNow() ? 'janela' : 'desligada')
       return
     }
 
@@ -2568,16 +2603,29 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
             ') — régua pausada (teto vem só de regua_daily_cap)',
         })
       }
+      __12AaGate('teto_ausente')
       return
     }
 
     var sentToday = 0
+    // 12-A CORREÇÃO 09/12 (dono): "enviados_hoje" conta desde 00:00 BRT = 03:00 UTC.
+    // O código antigo pegava o DIA de Brasília e concatenava ' 00:00:00' SEM
+    // converter de volta p/ UTC — contava desde 21:00 BRT do dia anterior (3h a
+    // mais) e o dia "virava" às 21:00 BRT. Agora: dia BRT => meia-noite BRT =>
+    // ISO UTC real ('YYYY-MM-DD 03:00:00.000Z'). Zera sozinho: à meia-noite BRT a
+    // data muda e a janela de contagem desliza.
+    var __12AbrDayUtcIso = ''
     try {
-      var brNow = new Date(nowMsGlobal - 3 * 3600 * 1000)
-      var brDayIso = brNow.toISOString().substring(0, 10) + ' 00:00:00'
+      var __12AbrNow = new Date(nowMsGlobal - 3 * 3600 * 1000)
+      var __12AbrMidUtc = new Date(
+        __12AbrNow.toISOString().substring(0, 10) + 'T00:00:00.000Z',
+      ).getTime() // meia-noite BRT escrita em UTC
+      __12AbrDayUtcIso = new Date(__12AbrMidUtc + 3 * 3600 * 1000).toISOString().substring(0, 19) // = 'YYYY-MM-DD 03:00:00'
+    } catch (_) {}
+    try {
       var attemptsToday = app.findRecordsByFilter(
         'cadence_attempts',
-        "status = 'sent' && created >= '" + brDayIso + "'",
+        "status = 'sent' && created >= '" + __12AbrDayUtcIso + "'",
         '',
         1000,
         0,
@@ -2585,11 +2633,9 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
       sentToday = attemptsToday ? attemptsToday.length : 0
     } catch (_) {}
     try {
-      var brNow2 = new Date(nowMsGlobal - 3 * 3600 * 1000)
-      var brDayIso2 = brNow2.toISOString().substring(0, 10) + ' 00:00:00'
       var sendLogsToday = app.findRecordsByFilter(
         'system_logs',
-        "type = 'whatsapp_ai_send' && created >= '" + brDayIso2 + "'",
+        "type = 'whatsapp_ai_send' && created >= '" + __12AbrDayUtcIso + "'",
         '',
         2000,
         0,
@@ -2625,6 +2671,7 @@ cronAdd('regua_12a_tick', '* * * * *', function () {
           { next_batch_at: new Date(brTomorrow.getTime() + 3 * 3600000).toISOString() },
         )
       } catch (_) {}
+      __12AaGate('teto')
       return
     }
 
