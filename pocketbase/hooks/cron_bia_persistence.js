@@ -14,7 +14,15 @@
  * UTC explícito, imune ao fuso do servidor.
  */
 
-cronAdd('bia_persistence_followup', '* * * * *', function () {
+// CORREÇÃO 09/12 (dono): o registro antigo 'bia_persistence_followup' morreu em
+// runtime (pânico Go nil-pointer 08-09/12, ANTES da 1ª linha de JS — log de
+// entrada nunca apareceu) e o hot-reload de hooks NÃO o re-registrou: o
+// escalonador ao vivo ficou com 17 jobs, nenhum dele. O id antigo está
+// ENVENENADO no scheduler — re-registrado com id NOVO 'regua_12a_tick'
+// (mesma expressão '* * * * *', mesmo callback). Linha antiga preservada como
+// registro histórico:
+// cronAdd('bia_persistence_followup', '* * * * *', function () { ... }) // registro morto em runtime 08-09/12, re-registrado como regua_12a_tick
+cronAdd('regua_12a_tick', '* * * * *', function () {
   var app = $app
 
   // CORREÇÃO CIRÚRGICA 09/12 (dono): o job morria sem logar NADA depois que
@@ -921,6 +929,16 @@ cronAdd('bia_persistence_followup', '* * * * *', function () {
                   if (__fbVal.indexOf('{') === 0) {
                     var __fbObj = JSON.parse(__fbVal)
                     if (__fbObj && __fbObj.next_batch_at) obj.next_batch_at = __fbObj.next_batch_at
+                  } else if (/^\d+$/.test(__fbVal)) {
+                    // CORREÇÃO 10/12 (dono): o registro tf86dvz4abzem0g tem
+                    // value='1796826600' — epoch em SEGUNDOS crus, que o branch
+                    // ISO acima rejeitava (new Date('1796826600') = invalid) e
+                    // devolvia undefined => faltam_seg -1796763060 nos logs.
+                    // Dígitos puros => epoch em segundos (× 1000 para Date).
+                    var __fbEpochMs = parseInt(__fbVal, 10) * 1000
+                    if (!isNaN(__fbEpochMs) && __fbEpochMs > 0) {
+                      obj.next_batch_at = new Date(__fbEpochMs).toISOString()
+                    }
                   } else if (!isNaN(new Date(__fbVal).getTime())) {
                     obj.next_batch_at = __fbVal
                   }
