@@ -230,7 +230,7 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
     var horaLocal = String(hh).padStart(2, '0') + ':' + String(mi).padStart(2, '0')
 
     var minutosDoDia = hh * 60 + mi
-    var dentro = minutosDoDia >= 420 && minutosDoDia < 1290
+    var dentro = minutosDoDia >= 420 && minutosDoDia <= 1290
 
     // ---------- qual post ----------
     var forcar = parseInt(String(q.get('n') || ''), 10)
