@@ -302,12 +302,8 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
     var G = 'https://graph.facebook.com/v22.0'
 
     // CTA que conecta de verdade: número escrito não leva ninguém ao WhatsApp.
-    var CTA =
-      'Fale agora com a Bia no direct (@brfimoveis) ou no WhatsApp 48 99209 8050 — wa.me/5548992098050'
+    // A legenda já traz o CTA (direct + wa.me) e o selo de imagem ilustrativa.
     var capFinal = String(P.cap)
-    if (capFinal.indexOf('wa.me/5548992098050') === -1) {
-      capFinal = capFinal + '\n\n' + CTA + '\n\nImagens ilustrativas · Projeto em aprovação.'
-    }
 
     // ---------- ETAPA 1: container ----------
     var cid = ''
