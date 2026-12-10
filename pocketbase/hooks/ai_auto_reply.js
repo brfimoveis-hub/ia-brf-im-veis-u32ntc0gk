@@ -4567,6 +4567,7 @@ DIRETRIZ DE FOCO NO LANÇAMENTO:
 - Conduza o atendimento com base no dossiê acima.
 - Destaque as unidades, valores e diferenciais específicos do ${lName}.
 - Página oficial do lançamento: ${lOfficialLink} (você pode enviar para o cliente ver fotos, plantas e detalhes oficiais).
+- MATERIAL (decisão do dono, 11/12/2026): se o cliente pedir ebook, landing page ou material visual DESTE empreendimento, envie o link oficial (${lOfficialLink}) NA MESMA resposta, com uma frase curta. NUNCA pitchar outro empreendimento nem oferecer visita no lugar do material pedido. Se não houver arquivo de ebook, mande o LINK DA LANDING e pergunte se quer que o corretor mande mais materiais.
 - Se o cliente avançar para reserva, visita ao decorado ou proposta: TRATE COMO FECHAMENTO (Art. 3, item 6 da Constituição v2.0), NUNCA COMO TRANSBORDO. Confirme com entusiasmo o interesse e registre para condução do fechamento. É PROIBIDO dizer "vou pedir para o corretor entrar em contato".\n`
       } else if (matchedPlaybook && !isOwnerCaptureLead) {
         const pbName = matchedPlaybook.getString('name') || 'Anúncio'
@@ -6345,7 +6346,7 @@ ${safePropertyContext}`
 
       // Detect explicit request for ebook, brochure or price table
       const isEbookOrTableRequested =
-        /\b(?:ebook|e-book|livro|apostila|apresenta[cç][aã]o|cat[aá]logo|material|tabela|tabela\s+e\s+e-?book|tabela\s+de\s+condi[cç][oõ]es|condi[cç][oõ]es\s+de\s+pagamento)\b/i.test(
+        /\b(?:ebook|e-book|e-?book|livro|apostila|apresenta[cç][aã]o|cat[aá]logo|material|tabela|landing\s*page|landing|p[aá]gina\s+oficial|site\s+do\s+empreendimento)\b/i.test(
           custIncomingMsg,
         )
 
@@ -6459,6 +6460,80 @@ ${safePropertyContext}`
           const pCode = (targetSpecificProp.getString('code') || '').trim()
           const pUrl = (targetSpecificProp.getString('url') || '').trim()
           responseText = `Com certeza! As fotos, detalhes e condições completas do imóvel ${pCode ? `*${pCode}*` : ''} estão disponíveis na página oficial: ${pUrl}. Posso te ajudar com mais detalhes ou agendamos uma visita?`
+        }
+      }
+
+      // ======================================================================
+      // 11/12/2026 — ENTREGA REAL DE EBOOK/LANDING (decisão do dono).
+      // Causa raiz medida na conversa do SKY (customer kpsgi5n5j8whlcr): o
+      // cliente pediu o ebook 5 vezes e a Bia NUNCA mandou o material —
+      // pitchou outro empreendimento 3x, depois condições, depois visita.
+      // Agora: pedido de ebook/landing + lançamento em foco => o link oficial
+      // (launches.website_url, fallback crm.brfimoveis.com.br/l/<slug>) ENTRA
+      // na resposta à força, substituindo o texto que desviou de assunto.
+      // Sem lançamento/imóvel em foco => resposta honesta + promise, nunca
+      // desviar para outro assunto.
+      // ======================================================================
+      const pediuMaterialVisual =
+        /\b(?:ebook|e-?book|livro|apostila|landing|landing\s*page|p[aá]gina\s+oficial|site\s+do\s+empreendimento|material\s+(?:com\s+)?(?:imagens|fotos|visual))\b/i.test(
+          custIncomingMsg || '',
+        )
+      if (pediuMaterialVisual && matchedLaunch) {
+        const linkMaterial = resolveLaunchOfficialLink(matchedLaunch)
+        const nomeMaterial =
+          matchedLaunch.getString('enterprise_name') ||
+          matchedLaunch.getString('name') ||
+          'lançamento'
+        const jaTemLink = linkMaterial && responseText.indexOf(linkMaterial) !== -1
+        if (!jaTemLink && linkMaterial) {
+          responseText =
+            `Claro! Segue o material do ${nomeMaterial}: ${linkMaterial}` +
+            ` — lá você vê todas as fotos, plantas e condições oficiais.` +
+            ` Quer que o corretor responsável te mande mais materiais dele?`
+          console.warn(
+            '[AI_REPLY] [EBOOK] Link oficial do empreendimento entregue na resposta (customer=' +
+              customerId +
+              ', launch=' +
+              matchedLaunch.id +
+              ').',
+          )
+          try {
+            const ebLog = new Record($app.findCollectionByNameOrId('system_logs'))
+            ebLog.set('user_id', userId || '')
+            ebLog.set('type', 'bia_ebook_entregue')
+            ebLog.set(
+              'message',
+              'Link oficial do empreendimento entregue na resposta (pedido de ebook/landing)',
+            )
+            ebLog.set(
+              'details',
+              JSON.stringify({
+                customer_id: customerId,
+                launch_id: matchedLaunch.id,
+                link: linkMaterial,
+              }),
+            )
+            $app.saveNoValidate(ebLog)
+          } catch (_) {}
+        }
+      } else if (pediuMaterialVisual && !matchedLaunch && !targetSpecificProp) {
+        if (!/vou confirmar com o corretor/i.test(responseText)) {
+          responseText +=
+            ' Sobre o material: deixa eu confirmar com o corretor responsável quais arquivos temos dele — te mando em seguida.'
+          detectedPromisePending = true
+          detectedPromiseContext =
+            detectedPromiseContext || 'Envio de material (ebook/landing) solicitado pelo cliente'
+          try {
+            const ebLog2 = new Record($app.findCollectionByNameOrId('system_logs'))
+            ebLog2.set('user_id', userId || '')
+            ebLog2.set('type', 'bia_ebook_sem_material')
+            ebLog2.set(
+              'message',
+              'Cliente pediu material sem empreendimento em foco — promise registrada em vez de desviar de assunto',
+            )
+            ebLog2.set('details', JSON.stringify({ customer_id: customerId }))
+            $app.saveNoValidate(ebLog2)
+          } catch (_) {}
         }
       }
 
@@ -7917,11 +7992,31 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
           const d = String(s).replace(/\D/g, '')
           return d === '48999728050' || d === '5548999728050'
         }
+        // 11/12/2026 — EXCEÇÃO DO DONO (validada na conversa do SKY): o telefone
+        // do corretor responsável (554899748823, número canônico já usado na nota
+        // de voz) PODE e DEVE passar quando (a) há transbordo ([HANDOVER]),
+        // (b) o cliente pediu contato humano / telefone, ou (c) a resposta está
+        // num contexto de visita ([STATUS] 6. Convite de Visita / 7. Confirmação
+        // e Rota). Fora desses contextos a proibição continua valendo.
+        const isCorretorPhone = (s) => {
+          const d = String(s).replace(/\D/g, '')
+          return d === '554899748823' || d === '48999748823'
+        }
+        const pediuContatoHumano =
+          /falar com (o |a |um |uma )?(corretor|consultor|pessoa|humano|algu[eé]m|respons[aá]vel)|contato\s+humano|corretor\s+respons[aá]vel|(me\s+passa|me\s+manda|me\s+manda|qual)\s+(o\s+|seu\s+)?(telefone|contato|whats|whatsapp|n[uú]mero)/i.test(
+            custIncomingMsg || '',
+          )
+        const visitaConfirmada =
+          /6\.\s*Convite|7\.\s*Confirma|Convite de Visita|Confirmação e Rota/i.test(
+            detectedStatus || '',
+          )
+        const excecaoTelefone = !!detectedHandover || pediuContatoHumano || visitaConfirmada
         let out = String(txt)
         out = out.replace(
           /(^|[^\/\d])((?:\+?\d{1,3}[\s.-]?)?\(?\d{2}\)?[\s.-]?\d{4,5}[\s.-]?\d{4})/g,
           function (m, pre, num) {
             if (detectedHandover && isCanonicalPhone(num)) return m
+            if (excecaoTelefone && isCorretorPhone(num)) return m
             return pre + 'o corretor responsável'
           },
         )
