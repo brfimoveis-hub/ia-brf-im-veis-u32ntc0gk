@@ -167,7 +167,6 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
     }
     out.meta.paginas = paginas
 
-    var achouIg = null
     var pageToken = ''
     for (var pp = 0; pp < paginas.length; pp++) {
       var ptk = tokensPagina[pp] || token
