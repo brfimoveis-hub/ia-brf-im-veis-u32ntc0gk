@@ -304,9 +304,10 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
     // CTA que conecta de verdade: o numero escrito nao leva ninguem ao WhatsApp.
     // A legenda passa a apontar para o DIRECT (um toque no perfil) e traz o
     // wa.me completo, que o cliente copia e cai direto na conversa da Bia.
-    var CTA = 'Chama a Bia no direct ou no WhatsApp 48 99209 8050 (wa.me/5548992098050)'
+    var CTA =
+      'Fale agora com a Bia no direct (@brfimoveis) ou no WhatsApp 48 99209 8050 — wa.me/5548992098050'
     var capFinal = String(P.cap)
-    if (capFinal.indexOf('Chama a Bia no direct') === -1) {
+    if (capFinal.indexOf('wa.me/5548992098050') === -1) {
       capFinal = capFinal.replace('Imagens ilustrativas', CTA + '\n\nImagens ilustrativas')
     }
     try {
