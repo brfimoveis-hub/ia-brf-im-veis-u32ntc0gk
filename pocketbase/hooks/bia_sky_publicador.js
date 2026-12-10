@@ -300,6 +300,15 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
 
     // ---------- ETAPA 1: container ----------
     var cid = ''
+
+    // CTA que conecta de verdade: o numero escrito nao leva ninguem ao WhatsApp.
+    // A legenda passa a apontar para o DIRECT (um toque no perfil) e traz o
+    // wa.me completo, que o cliente copia e cai direto na conversa da Bia.
+    var CTA = 'Chama a Bia no direct ou no WhatsApp 48 99209 8050 (wa.me/5548992098050)'
+    var capFinal = String(P.cap)
+    if (capFinal.indexOf('Chama a Bia no direct') === -1) {
+      capFinal = capFinal.replace('Imagens ilustrativas', CTA + '\n\nImagens ilustrativas')
+    }
     try {
       var r1 = $http.send({
         url:
@@ -309,7 +318,7 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
           '/media?image_url=' +
           encodeURIComponent(P.img) +
           '&caption=' +
-          encodeURIComponent(P.cap) +
+          encodeURIComponent(capFinal) +
           '&access_token=' +
           encodeURIComponent(token) +
           proof(token),
