@@ -2040,6 +2040,37 @@ Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, s
         customerMessage = (e.record.getString('content') || '').trim()
       }
 
+      // ======================================================================
+      // CORREÇÃO B — ANTI-DUPLICAÇÃO por customer_id: quando 2 mensagens chegam
+      // juntas (ex.: 2 áudios em segundos), cada uma dispara este handler em
+      // paralelo. Se a Bia já respondeu a este cliente há menos de 20s, esta
+      // execução PULA — a resposta em curso cobre o par, porque o histórico
+      // carregado mais abaixo já inclui as duas mensagens.
+      // ======================================================================
+      try {
+        const lastAiDupCheck = $app.findRecordsByFilter(
+          'conversations',
+          `customer_id = '${customerId}' && sender = 'ai'`,
+          '-created',
+          1,
+          0,
+        )
+        if (lastAiDupCheck.length > 0) {
+          const lastAiDupCreated = new Date(lastAiDupCheck[0].getString('created'))
+          const aiAgeSec = (Date.now() - lastAiDupCreated.getTime()) / 1000
+          if (aiAgeSec >= 0 && aiAgeSec < 20) {
+            console.log(
+              '[AI_REPLY] [ANTI_DUP] Resposta da Bia criada há ' +
+                aiAgeSec.toFixed(1) +
+                's para customer=' +
+                customerId +
+                ' — pulando resposta paralela (2 mensagens juntas = 1 resposta).',
+            )
+            return e.next()
+          }
+        }
+      } catch (_) {}
+
       // O contextText e as instruções de comportamento vêm exclusivamente do bia_learnings ativo (TEXTO ÚNICO DA BIA - v3.0)
       let contextText = ''
 
@@ -2055,8 +2086,14 @@ Sua conduta é regida pela instrução ativa (${canonicalInstruction.version}, s
           0,
         )
         fullCustomerHistory.reverse()
-        // Mantém as últimas 12 no contexto direto de chat
-        historyRecords = fullCustomerHistory.slice(-12)
+        // CORREÇÃO A (memória da conversa — regra do dono: "a cada resposta ler
+        // a conversa anterior e responder depois"): eram 12 e o corte comia o
+        // pedido explícito ("ebook do sky" repetido 3x) e fazia a Bia
+        // re-perguntar o que já havia sido respondido. Agora as últimas 30
+        // mensagens (customer + ai + agent) vão para o prompt, em ordem
+        // cronológica — incluindo a mensagem atual do cliente, que é a última
+        // gravada nesta conversa.
+        historyRecords = fullCustomerHistory.slice(-30)
       } catch (_) {}
 
       // ======================================================================
@@ -6054,8 +6091,9 @@ ${safeCombinedContextText || '(Nenhum contexto adicional na base)'}`
         // Bia voltava a perguntar o que já havia sido respondido. Agora as 8 últimas
         // vão INTEGRAIS (é nelas que vive o perfil do lead e o imóvel em foco) e só
         // as anteriores são resumidas, num limite bem mais generoso.
-        const maxHistoryCount = 16
-        const INTACT_TAIL = 8
+        // CORREÇÃO A: eram 16 (8 intactas) — agora 30, todas inteiras na janela.
+        const maxHistoryCount = 30
+        const INTACT_TAIL = 30
         const recentSlice = sanitizedHistory.slice(-maxHistoryCount)
         const intactFrom = Math.max(0, recentSlice.length - INTACT_TAIL)
         recentSlice.forEach((hItem, hIdx) => {
@@ -6066,6 +6104,41 @@ ${safeCombinedContextText || '(Nenhum contexto adicional na base)'}`
           messages.push({ role: hItem.role, content: content })
         })
       }
+
+      // ======================================================================
+      // PROVA OBRIGATÓRIA (correção A): log type='bia_contexto' gravado ANTES
+      // de cada chamada da IA — nº de mensagens do histórico carregadas no
+      // prompt e os 3 últimos trechos (a mensagem atual do cliente entra logo
+      // abaixo, como última mensagem user).
+      // ======================================================================
+      try {
+        const biaContextoCount = historyRecords ? historyRecords.length : 0
+        const biaContextoUltimas3 = (historyRecords || []).slice(-3).map(function (m) {
+          return m.getString('sender') + ': ' + (m.getString('content') || '').substring(0, 80)
+        })
+        const ctxLog = new Record($app.findCollectionByNameOrId('system_logs'))
+        ctxLog.set('user_id', userId || '')
+        ctxLog.set('type', 'bia_contexto')
+        ctxLog.set(
+          'message',
+          'Histórico da conversa carregado no prompt da Bia: ' +
+            biaContextoCount +
+            ' mensagens (+ a mensagem atual do cliente)',
+        )
+        ctxLog.set(
+          'details',
+          JSON.stringify({
+            customer_id: customerId,
+            mensagens_carregadas: biaContextoCount,
+            ultimas_3: biaContextoUltimas3,
+          }),
+        )
+        ctxLog.set(
+          'payload',
+          JSON.stringify({ customer_id: customerId, mensagens_carregadas: biaContextoCount }),
+        )
+        $app.saveNoValidate(ctxLog)
+      } catch (_) {}
 
       messages.push({ role: 'user', content: customerMessage })
 
@@ -6155,8 +6228,14 @@ ${safePropertyContext}`
       }
 
       if (!responseText) {
-        const safeGreeting = buildTemporalGreeting(displayName, brHour)
-        responseText = `${safeGreeting} Que bom ter você aqui na BRF Imóveis. Vi seu interesse e quero te ajudar a encontrar o imóvel ideal. Podemos falar sobre o que você procura?`
+        // CORREÇÃO C: o fallback de erro NUNCA manda boas-vindas no meio do
+        // diálogo — foi exatamente este texto que apareceu depois do "Obrigado".
+        if (isFirstAiMessageOrAfter24h) {
+          const safeGreeting = buildTemporalGreeting(displayName, brHour)
+          responseText = `${safeGreeting} Que bom ter você aqui na BRF Imóveis. Vi seu interesse e quero te ajudar a encontrar o imóvel ideal. Podemos falar sobre o que você procura?`
+        } else {
+          responseText = `Estou por aqui! Me conta: sobre qual imóvel ou região você quer falar?`
+        }
         console.log(`[AI_REPLY] Using safe fallback response (len=${responseText.length})`)
       }
 
@@ -7312,7 +7391,10 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
           const pSuites = topProp.getInt('suites')
           const loc = [pNeigh, pCity].filter(Boolean).join(', ')
 
-          let greeting = buildTemporalGreeting(displayName, brHour) + ' '
+          // CORREÇÃO C: saudação só na 1ª mensagem / retomada após 24h
+          let greeting = isFirstAiMessageOrAfter24h
+            ? buildTemporalGreeting(displayName, brHour) + ' '
+            : ''
           let consultMsg = `${greeting}Temos uma excelente oportunidade que se encaixa muito bem no que você procura: o *${pTitle}*`
           if (loc) consultMsg += ` em ${loc}`
           if (pBeds > 0) {
@@ -7327,7 +7409,10 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
           return consultMsg
         }
 
-        const greeting = buildTemporalGreeting(displayName, brHour) + ' '
+        // CORREÇÃO C: saudação só na 1ª mensagem / retomada após 24h
+        const greeting = isFirstAiMessageOrAfter24h
+          ? buildTemporalGreeting(displayName, brHour) + ' '
+          : ''
         if (collectedLeadData && collectedLeadData.payment) {
           return `${greeting}Temos excelentes opções na região que atendem ao seu perfil. Gostaria de receber fotos e detalhes das unidades disponíveis?`
         }
@@ -7355,7 +7440,10 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
           console.log(
             `[AI_REPLY] Specific property query detected for customer ${customerId}. Enforcing strict focus on requested property. Suppressing generic launch fallback.`,
           )
-          const greeting = buildTemporalGreeting(displayName, brHour) + ' '
+          // CORREÇÃO C: saudação só na 1ª mensagem / retomada após 24h
+          const greeting = isFirstAiMessageOrAfter24h
+            ? buildTemporalGreeting(displayName, brHour) + ' '
+            : ''
           if (matchedProps && matchedProps.length > 0) {
             const targetProp = matchedProps[0]
             const pTitle = (targetProp.getString('title') || '').trim()
@@ -7783,6 +7871,90 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
 
       if (isCustomerVoice && !sendAudio) {
         sendAudio = true
+      }
+
+      // ======================================================================
+      // CORREÇÃO C — NUNCA SAUDAR NO MEIO DA CONVERSA (verificação dura no
+      // código, além do histórico no prompt): se a Bia já falou há menos de
+      // 4h nesta conversa, qualquer frase de boas-vindas ("Que bom ter você
+      // aqui...", saudação temporal repetida) é removida da resposta final.
+      // ======================================================================
+      if (!isFirstAiMessageOrAfter24h) {
+        if (/que bom ter voc[êe] aqui/i.test(responseText)) {
+          console.log(
+            '[AI_REPLY] [SEMI_SAUDACAO] Boas-vindas bloqueadas no meio do diálogo (customer=' +
+              customerId +
+              ', hoursSinceLastAiMsg=' +
+              hoursSinceLastAiMsg +
+              ').',
+          )
+          let cleanedWelcome = String(responseText)
+            .replace(/[^.!?\n]*que bom ter voc[êe] aqui[^.!?\n]*[.!?]?\s*/gi, ' ')
+            .replace(/Podemos falar sobre o que voc[êe] procura\?/gi, '')
+          if (hoursSinceLastAiMsg !== null && hoursSinceLastAiMsg < 4) {
+            cleanedWelcome = removeLeadingGreeting(cleanedWelcome)
+          }
+          cleanedWelcome = String(cleanedWelcome).replace(/ {2,}/g, ' ').trim()
+          responseText = cleanedWelcome || 'Estou por aqui! Como posso te ajudar?'
+        } else if (hoursSinceLastAiMsg !== null && hoursSinceLastAiMsg < 4) {
+          const cleanedMid = removeLeadingGreeting(responseText)
+          if (cleanedMid) {
+            responseText = cleanedMid
+          }
+        }
+      }
+
+      // ======================================================================
+      // CORREÇÃO E — TELEFONE LITERAL: nenhuma resposta da Bia carrega número
+      // de telefone literal; só o contato canônico do Mauro ((48) 99972-8050)
+      // passa quando há transbordo real ([HANDOVER] detectado na resposta).
+      // Vale para o caminho de TEXTO e para o de ÁUDIO (o áudio é gerado a
+      // partir deste mesmo responseText, já sanitizado).
+      // ======================================================================
+      function stripLiteralPhones(txt) {
+        if (!txt) return txt
+        const isCanonicalPhone = (s) => {
+          const d = String(s).replace(/\D/g, '')
+          return d === '48999728050' || d === '5548999728050'
+        }
+        let out = String(txt)
+        out = out.replace(
+          /(^|[^\/\d])((?:\+?\d{1,3}[\s.-]?)?\(?\d{2}\)?[\s.-]?\d{4,5}[\s.-]?\d{4})/g,
+          function (m, pre, num) {
+            if (detectedHandover && isCanonicalPhone(num)) return m
+            return pre + 'o corretor responsável'
+          },
+        )
+        return out.replace(/ {2,}/g, ' ').trim()
+      }
+
+      const biaTextBeforePhoneStrip = responseText
+      responseText = stripLiteralPhones(responseText)
+      if (responseText !== biaTextBeforePhoneStrip) {
+        console.log(
+          '[AI_REPLY] [TELEFONE] Número literal removido da resposta (customer=' +
+            customerId +
+            ').',
+        )
+        try {
+          const phoneLog = new Record($app.findCollectionByNameOrId('system_logs'))
+          phoneLog.set('user_id', userId || '')
+          phoneLog.set('type', 'bia_telefone_removido')
+          phoneLog.set(
+            'message',
+            'Telefone literal removido da resposta da Bia na barreira final de saída',
+          )
+          phoneLog.set(
+            'details',
+            JSON.stringify({
+              customer_id: customerId,
+              handover: !!detectedHandover,
+              before_preview: biaTextBeforePhoneStrip.substring(0, 200),
+              after_preview: responseText.substring(0, 200),
+            }),
+          )
+          $app.saveNoValidate(phoneLog)
+        } catch (_) {}
       }
 
       // Save reply to conversations table
