@@ -1,18 +1,16 @@
-// DIAGNÓSTICO REAL DO INSTAGRAM (10/12/2026, Vini)
+// DIAGNÓSTICO REAL DO INSTAGRAM (10/12/2026, Vini) — v2 com appsecret_proof
 //
 // GET /backend/v1/bia/ig/diag?k=brf-analista-2026
 //
-// POR QUE EXISTE: a rota /bia/instagram/estado já mentiu (dizia "sem token"
-// enquanto o CRM enviava por template). Aqui a leitura é DIRETA nos campos do
-// usuário e, se houver token, a Meta é CONSULTADA de verdade:
-//   - /me            -> quem é o dono do token
-//   - /me/permissions -> escopos concedidos (o que realmente foi autorizado)
-//   - /me/accounts    -> Páginas acessíveis + token de Página
-//   - /{page}?fields=instagram_business_account -> IG ligado à Página
-//   - /{ig}/content_publishing_limit -> se pode publicar
+// LIÇÃO DESTA ROTA (medido 10/12 14:57Z): com "Require App Secret" ativo no app
+// Meta, TODA chamada feita do servidor precisa de `appsecret_proof` — sem ele a
+// Meta responde 400 "API calls from the server require an appsecret_proof
+// argument". Foi isso que fez a v1 acusar "token inválido" e "sem permissões"
+// quando o token estava bom. O proof é hs256(access_token, app_secret).
 //
-// Nunca devolve o token: só tamanho, prefixo e se funciona.
-// Não publica nada. Só lê.
+// Consulta de verdade, sem publicar nada:
+//   /me, /me/permissions, /me/accounts, /{page}?fields=instagram_business_account,
+//   /{ig}/content_publishing_limit
 routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
   try {
     var q = e.request.url.query()
@@ -22,7 +20,6 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
 
     var out = { ok: true, campos: {}, meta: {}, veredito: [] }
 
-    // ---------- 1) quem é o usuário e o que está gravado ----------
     var user = null
     try {
       var us = $app.findRecordsByFilter('users', "email = 'brfimoveis@gmail.com'", '', 1, 0)
@@ -30,15 +27,7 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
       if (us && us.length) user = us[0]
     } catch (_) {}
     if (!user) return e.json(200, { ok: false, erro: 'usuario nao encontrado' })
-
-    // lista os campos que existem, para achar onde o token pode estar
-    var nomesCampos = []
-    try {
-      var col = $app.findCollectionByNameOrId('users')
-      var campos = col.fields || col.schema || []
-      for (var i = 0; i < campos.length; i++) nomesCampos.push(String(campos[i].name || ''))
-    } catch (_) {}
-    out.campos_disponiveis = nomesCampos
+    out.user_id = user.id
 
     function tam(nome) {
       try {
@@ -47,21 +36,32 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
         return -1
       }
     }
-
     out.campos = {
       meta_app_id: tam('meta_app_id'),
       meta_app_secret: tam('meta_app_secret'),
+      meta_instagram_app_secret: tam('meta_instagram_app_secret'),
       meta_instagram_page_token: tam('meta_instagram_page_token'),
       meta_page_access_token: tam('meta_page_access_token'),
       meta_instagram_user_token: tam('meta_instagram_user_token'),
       meta_instagram_business_id: tam('meta_instagram_business_id'),
-      meta_page_id: tam('meta_page_id'),
       instagram_username: tam('instagram_username'),
       meta_token_status: tam('meta_token_status'),
     }
-    out.user_id = user.id
 
-    // descobre o token mais provável, sem imprimir
+    // app secret (para o proof) — testa os dois campos, depois env
+    var appSecret = ''
+    try {
+      appSecret = String(user.getString('meta_app_secret') || '').trim()
+      if (!appSecret) appSecret = String(user.getString('meta_instagram_app_secret') || '').trim()
+    } catch (_) {}
+    if (!appSecret) {
+      try {
+        appSecret = String($os.getenv('META_APP_SECRET') || '').trim()
+      } catch (_) {}
+    }
+    out.app_secret_chars = appSecret.length
+    out.app_secret_ok = !!appSecret
+
     var token = ''
     var origem = ''
     var tentativas = [
@@ -78,30 +78,32 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
         }
       } catch (_) {}
     }
-    // fallback: env
-    if (!token) {
-      try {
-        var ev = String($os.getenv('META_PAGE_ACCESS_TOKEN') || '').trim()
-        if (ev) {
-          token = ev
-          origem = 'env META_PAGE_ACCESS_TOKEN'
-        }
-      } catch (_) {}
-    }
     out.token_origem = origem || 'nenhum'
     out.token_prefixo = token ? token.substring(0, 6) : ''
     out.token_chars = token.length
-
     if (!token) {
-      out.veredito.push('NAO HA TOKEN no CRM nem no ambiente: nada pode ser publicado.')
+      out.veredito.push('NAO HA TOKEN gravado no CRM: nada pode ser publicado.')
       out.pode_publicar = false
       return e.json(200, out)
     }
 
-    function api(url) {
+    // ---- helper: toda chamada leva appsecret_proof ----
+    function proof(tk) {
       try {
-        var r = $http.send({ url: url, method: 'GET', timeout: 25 })
-        return { status: r.statusCode, json: r.json, raw: String(r.raw || '').substring(0, 300) }
+        if (!appSecret || !tk) return ''
+        return $security.hs256(String(tk), appSecret)
+      } catch (_) {
+        return ''
+      }
+    }
+
+    function api(url, tk) {
+      var u = url
+      var p = proof(tk || token)
+      if (p) u = u + (u.indexOf('?') === -1 ? '?' : '&') + 'appsecret_proof=' + p
+      try {
+        var r = $http.send({ url: u, method: 'GET', timeout: 25 })
+        return { status: r.statusCode, json: r.json, raw: String(r.raw || '').substring(0, 250) }
       } catch (err) {
         return { status: -1, erro: String(err).substring(0, 200) }
       }
@@ -109,39 +111,47 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
 
     var G = 'https://graph.facebook.com/v22.0'
 
-    // ---------- 2) de quem é este token ----------
-    var rMe = api(G + '/me?fields=id,name&access_token=' + encodeURIComponent(token))
+    // ---------- 1) de quem é o token ----------
+    var rMe = api(G + '/me?fields=id,name&access_token=' + encodeURIComponent(token), token)
     out.meta.me = rMe.status
     if (rMe.status === 200 && rMe.json) {
       out.meta.me_nome = String(rMe.json.name || '')
       out.meta.me_id = String(rMe.json.id || '')
     } else {
       out.meta.me_erro = rMe.json && rMe.json.error ? String(rMe.json.error.message) : rMe.raw
-      out.veredito.push('O token gravado NAO e valido na Meta (expirado ou revogado).')
+      out.veredito.push('Token recusado pela Meta: ' + out.meta.me_erro)
     }
 
-    // ---------- 3) escopos concedidos de verdade ----------
-    var rPerm = api(G + '/me/permissions?access_token=' + encodeURIComponent(token))
+    // ---------- 2) escopos concedidos ----------
+    var rPerm = api(G + '/me/permissions?access_token=' + encodeURIComponent(token), token)
     var escopos = []
+    var negados = []
     if (rPerm.status === 200 && rPerm.json && rPerm.json.data) {
-      for (var p = 0; p < rPerm.json.data.length; p++) {
-        var d = rPerm.json.data[p]
+      for (var p2 = 0; p2 < rPerm.json.data.length; p2++) {
+        var d = rPerm.json.data[p2]
         if (String(d.status) === 'granted') escopos.push(String(d.permission))
+        else negados.push(String(d.permission) + '(' + String(d.status) + ')')
       }
+    } else {
+      out.meta.permissions_erro =
+        rPerm.json && rPerm.json.error ? String(rPerm.json.error.message) : rPerm.raw
     }
     out.meta.escopos = escopos
+    out.meta.escopos_negados = negados
     var precisa = ['instagram_basic', 'instagram_content_publish', 'pages_show_list']
     var faltando = []
     for (var n = 0; n < precisa.length; n++) {
       if (escopos.indexOf(precisa[n]) === -1) faltando.push(precisa[n])
     }
     out.meta.escopos_faltando = faltando
-    if (faltando.length)
-      out.veredito.push('Permissoes SEM autorizacao no token: ' + faltando.join(', '))
+    if (escopos.length && faltando.length) {
+      out.veredito.push('Faltam permissoes no token: ' + faltando.join(', '))
+    }
 
-    // ---------- 4) Páginas e o IG ligado a elas ----------
-    var rAcc = api(G + '/me/accounts?access_token=' + encodeURIComponent(token))
+    // ---------- 3) Páginas e Instagram ----------
+    var rAcc = api(G + '/me/accounts?access_token=' + encodeURIComponent(token), token)
     var paginas = []
+    var tokensPagina = []
     if (rAcc.status === 200 && rAcc.json && rAcc.json.data) {
       for (var a = 0; a < rAcc.json.data.length; a++) {
         paginas.push({
@@ -149,6 +159,7 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
           nome: String(rAcc.json.data[a].name || ''),
           tem_token: !!rAcc.json.data[a].access_token,
         })
+        tokensPagina.push(String(rAcc.json.data[a].access_token || ''))
       }
     } else {
       out.meta.accounts_erro =
@@ -156,21 +167,17 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
     }
     out.meta.paginas = paginas
 
-    // procura o IG em cada página
     var achouIg = null
-    var achouPageToken = ''
+    var pageToken = ''
     for (var pp = 0; pp < paginas.length; pp++) {
-      var ptk = ''
-      try {
-        ptk = String(rAcc.json.data[pp].access_token || '')
-      } catch (_) {}
-      if (!ptk) continue
+      var ptk = tokensPagina[pp] || token
       var rIg = api(
         G +
           '/' +
           encodeURIComponent(paginas[pp].id) +
           '?fields=instagram_business_account{id,username}&access_token=' +
           encodeURIComponent(ptk),
+        ptk,
       )
       if (rIg.status === 200 && rIg.json && rIg.json.instagram_business_account) {
         achouIg = {
@@ -179,22 +186,30 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
           ig_id: String(rIg.json.instagram_business_account.id || ''),
           ig_user: String(rIg.json.instagram_business_account.username || ''),
         }
-        achouPageToken = ptk
+        pageToken = ptk
         break
+      }
+      if (rIg.json && rIg.json.error && !out.meta.ig_erro) {
+        out.meta.ig_erro = String(rIg.json.error.message)
       }
     }
     out.meta.instagram = achouIg
-    if (!achouIg)
-      out.veredito.push('Nenhuma Página acessivel por este token tem Instagram vinculado.')
+    if (!achouIg && paginas.length) {
+      out.veredito.push(
+        'Nenhuma Página deste token mostra Instagram vinculado. ' + (out.meta.ig_erro || ''),
+      )
+    }
 
-    // ---------- 5) pode publicar? ----------
-    if (achouIg && achouPageToken) {
+    // ---------- 4) pode publicar? ----------
+    if (achouIg && pageToken) {
+      var tk = pageToken
       var rLim = api(
         G +
           '/' +
           encodeURIComponent(achouIg.ig_id) +
           '/content_publishing_limit?fields=quota_usage,config&access_token=' +
-          encodeURIComponent(achouPageToken),
+          encodeURIComponent(tk),
+        tk,
       )
       out.meta.publicacao_status = rLim.status
       if (rLim.status === 200 && rLim.json && rLim.json.data && rLim.json.data[0]) {
@@ -205,9 +220,7 @@ routerAdd('GET', '/backend/v1/bia/ig/diag', (e) => {
         out.meta.pode_publicar = false
         out.meta.publicacao_erro =
           rLim.json && rLim.json.error ? String(rLim.json.error.message) : rLim.raw
-        out.veredito.push(
-          'Instagram achado, mas a Meta recusou a publicacao: ' + out.meta.publicacao_erro,
-        )
+        out.veredito.push('Meta recusou a publicacao: ' + out.meta.publicacao_erro)
       }
     }
 
