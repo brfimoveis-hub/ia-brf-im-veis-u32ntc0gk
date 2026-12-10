@@ -1,6 +1,6 @@
 // PUBLICADOR DA CAMPANHA SKY — publica em @brfimoveis (10/12/2026, Vini)
 //
-// GET /backend/v1/bia/sky/publicar?k=brf-analista-2026[&n=7]
+// GET /backend/v1/bia/sky/publicar?k=brf-analista-2026[&n=7][&forcar=SIM][&slot=3]
 // GET /backend/v1/bia/sky/status?k=brf-analista-2026
 //
 // POR QUE ESTE ARQUIVO: o conector do Maestro só alcança a conta pessoal
@@ -8,16 +8,36 @@
 // "www.brfimoveis.com.br", cujo Instagram vinculado é @brfimoveis
 // (id 17841418593400936). É por aqui que a campanha publica.
 //
-// DESENHO: 30 posts por dia, de 30 em 30 minutos, 07:00-21:30 (Brasília),
-// repetindo os 30 criativos por 30 dias. Sequencial: 1 -> 30 -> 1.
-// IDEMPOTENTE: grava system_logs type='sky_pub_ok' com "chave <dia>#<n>";
-// se a chave já existe, NÃO publica de novo.
+// ⚠️ DEFEITO CORRIGIDO EM 10/12 — a causa de nada sair sozinho:
+// o cronAdd chamava a si mesmo por http://127.0.0.1:PORT/... e o loopback
+// dentro do container devolvia "dial tcp 127.0.0.1:8090: i/o timeout".
+// O cron disparava no horário certo (logs sky_pub_tick_erro provam), mas a
+// publicação nunca acontecia. Agora o cron chama a função PUBLICAR DIRETO,
+// sem HTTP. Não voltar a usar $http.send para o próprio backend aqui.
 //
-// CTA: o número escrito sozinho não conecta ninguém. A legenda leva o cliente
-// para o DIRECT (@brfimoveis) e traz o wa.me completo, que abre a conversa.
-routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
+// ⚠️ DEFEITO CORRIGIDO EM 10/12 (2) — "os posts saem todos de uma vez":
+// a chave de idempotência usava o NÚMERO DO POST, então chamadas repetidas
+// no mesmo intervalo publicavam vários seguidos. Agora a chave é o SLOT de
+// horário (dia#slot, slot = 1..30 de 30 em 30 min). Um slot publica UMA vez.
+//
+// JANELA: 07:00-21:30 de Brasília (UTC-3) = cron 0,30 10-23 e 0 UTC.
+// QUANTIDADE: 1 post a cada 30 min dentro da janela (30/dia).
+// CRUZAMENTO: 30 criativos diferentes, um por slot. No dia seguinte repete.
+//
+// CTA: o número escrito sozinho não conecta ninguém. A legenda leva ao
+// DIRECT (@brfimoveis) e traz o wa.me completo, que abre a conversa.
+
+var SKY_SIMULAR = false
+
+// A publicação é uma FUNÇÃO, para o cron chamar sem passar por HTTP.
+// O 'e' falso abaixo devolve o objeto em vez de responder uma requisição.
+function _skyPublicar(q) {
+  var e = {
+    json: function (status, obj) {
+      return obj
+    },
+  }
   try {
-    var q = e.request.url.query()
     if (String(q.get('k') || '') !== 'brf-analista-2026') {
       return e.json(403, { ok: false, erro: 'chave invalida' })
     }
@@ -228,61 +248,27 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
     // ---------- relógio de Brasília (UTC-3) ----------
     var agora = new Date()
     var br = new Date(agora.getTime() - 3 * 3600 * 1000)
-    var y = br.getUTCFullYear()
-    var mo = String(br.getUTCMonth() + 1).padStart(2, '0')
-    var dd = String(br.getUTCDate()).padStart(2, '0')
-    var hh = br.getUTCHours()
-    var mi = br.getUTCMinutes()
-    var dia = y + '-' + mo + '-' + dd
-    var horaLocal = String(hh).padStart(2, '0') + ':' + String(mi).padStart(2, '0')
+    var dia =
+      br.getUTCFullYear() +
+      '-' +
+      String(br.getUTCMonth() + 1).padStart(2, '0') +
+      '-' +
+      String(br.getUTCDate()).padStart(2, '0')
+    var horaLocal =
+      String(br.getUTCHours()).padStart(2, '0') + ':' + String(br.getUTCMinutes()).padStart(2, '0')
+    var minutosDoDia = br.getUTCHours() * 60 + br.getUTCMinutes()
 
-    var minutosDoDia = hh * 60 + mi
-    var dentro = minutosDoDia >= 420 && minutosDoDia <= 1290
+    // ---------- SLOT de horário: 07:00 -> slot 1, 07:30 -> 2, ... 21:30 -> 30 ----
+    var slot = Math.floor((minutosDoDia - 420) / 30) + 1
+    if (slot < 1) slot = 1
+    if (slot > 30) slot = 30
 
-    // ---------- qual post ----------
-    var forcar = parseInt(String(q.get('n') || ''), 10)
-    var seq = 1
-    if (!isNaN(forcar) && forcar > 0) {
-      seq = forcar
-    } else {
-      if (!dentro) {
-        return e.json(200, {
-          ok: true,
-          agir: false,
-          motivo: 'fora da janela 07:00-21:30',
-          hora_local: horaLocal,
-        })
-      }
-      try {
-        var ultimos = $app.findRecordsByFilter(
-          'system_logs',
-          "type = 'sky_pub_ok'",
-          '-created',
-          1,
-          0,
-        )
-        if (ultimos && ultimos.length) {
-          var detU = {}
-          try {
-            detU = JSON.parse(String(ultimos[0].getString('details') || '{}'))
-          } catch (_) {}
-          seq = (parseInt(String(detU.n || 1), 10) % 30) + 1
-        }
-      } catch (_) {}
-      if (isNaN(seq) || seq < 1) seq = 1
-    }
+    var forcarSlot = parseInt(String(q.get('slot') || '0'), 10)
+    if (forcarSlot > 0) slot = forcarSlot
 
-    var chave = dia + '#' + seq
-    var P = null
-    for (var i = 0; i < POSTS.length; i++) {
-      if (POSTS[i].n === seq) {
-        P = POSTS[i]
-        break
-      }
-    }
-    if (!P) return e.json(200, { ok: false, erro: 'post ' + seq + ' nao existe no plano' })
+    var chave = dia + '#' + slot
 
-    // ---------- idempotência ----------
+    // ---------- idempotência POR SLOT: um slot publica uma vez só ----------
     try {
       var ja = $app.findRecordsByFilter(
         'system_logs',
@@ -296,17 +282,42 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
         return e.json(200, {
           ok: true,
           agir: false,
-          motivo: 'ja publicado neste slot',
+          motivo: 'slot ja publicado',
           chave: chave,
+          slot: slot,
           hora_local: horaLocal,
         })
       }
     } catch (_) {}
 
-    // legenda final: corpo do post + CTA que conecta + selo
-    var capFinal = String(P.cap) + '\n\n' + CTA + '\n\n' + SELO
+    // ---------- qual criativo: ?n= escolhe; senão segue o slot ----------
+    var forcarN = parseInt(String(q.get('n') || '0'), 10)
+    var nCri = forcarN > 0 ? forcarN : slot
+    var P = null
+    for (var i = 0; i < POSTS.length; i++) {
+      if (POSTS[i].n === nCri) {
+        P = POSTS[i]
+        break
+      }
+    }
+    if (!P) return e.json(200, { ok: false, erro: 'criativo ' + nCri + ' nao existe' })
 
+    var capFinal = String(P.cap) + '\n\n' + CTA + '\n\n' + SELO
     var G = 'https://graph.facebook.com/v22.0'
+
+    // ---------- SIMULAÇÃO: exercita o caminho e para antes da Meta ----------
+    if (SKY_SIMULAR) {
+      return {
+        ok: true,
+        simulado: true,
+        slot: slot,
+        n: nCri,
+        chave: chave,
+        hora_local: horaLocal,
+        cap_len: capFinal.length,
+        img: P.img,
+      }
+    }
 
     // ---------- ETAPA 1: container ----------
     var cid = ''
@@ -333,8 +344,9 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
         try {
           em1 = String(r1.json.error.message || '')
         } catch (_) {}
-        grava('sky_pub_falha', 'container falhou post ' + seq + ' chave ' + chave, {
-          n: seq,
+        grava('sky_pub_falha', 'container falhou slot ' + slot + ' chave ' + chave, {
+          n: nCri,
+          slot: slot,
           chave: chave,
           erro: em1,
           http: r1.statusCode,
@@ -342,29 +354,32 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
         return e.json(200, {
           ok: false,
           etapa: 'container',
-          n: seq,
+          n: nCri,
+          slot: slot,
           chave: chave,
           erro: em1,
           http: r1.statusCode,
         })
       }
     } catch (err1) {
-      grava('sky_pub_falha', 'container erro de rede post ' + seq + ' chave ' + chave, {
-        n: seq,
+      grava('sky_pub_falha', 'container erro de rede slot ' + slot + ' chave ' + chave, {
+        n: nCri,
+        slot: slot,
         chave: chave,
         erro: String(err1).substring(0, 200),
       })
       return e.json(200, {
         ok: false,
         etapa: 'container',
-        n: seq,
+        n: nCri,
+        slot: slot,
         erro: String(err1).substring(0, 200),
       })
     }
 
-    // espera processar
+    // ---------- espera o container processar ----------
     var estadoC = ''
-    for (var t = 0; t < 6; t++) {
+    for (var t = 0; t < 8; t++) {
       try {
         var rc = $http.send({
           url:
@@ -383,15 +398,21 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
         }
       } catch (_) {}
       var t0 = new Date().getTime()
-      while (new Date().getTime() - t0 < 2000) {}
+      while (new Date().getTime() - t0 < 2500) {}
     }
-    if (estadoC === 'ERROR') {
-      grava('sky_pub_falha', 'container ERROR post ' + seq + ' chave ' + chave, {
-        n: seq,
+    if (estadoC === 'ERROR' || estadoC === 'EXPIRED') {
+      grava('sky_pub_falha', 'container ' + estadoC + ' slot ' + slot + ' chave ' + chave, {
+        n: nCri,
+        slot: slot,
         chave: chave,
         container: cid,
       })
-      return e.json(200, { ok: false, etapa: 'container_erro', n: seq, container: cid })
+      return e.json(200, {
+        ok: false,
+        etapa: 'container_' + estadoC.toLowerCase(),
+        slot: slot,
+        container: cid,
+      })
     }
 
     // ---------- ETAPA 2: publicar ----------
@@ -424,11 +445,13 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
             method: 'GET',
             timeout: 20,
           })
-          if (r3.statusCode === 200 && r3.json && r3.json.permalink)
+          if (r3.statusCode === 200 && r3.json && r3.json.permalink) {
             permalink = String(r3.json.permalink)
+          }
         } catch (_) {}
-        grava('sky_pub_ok', 'publicado post ' + seq + ' chave ' + chave + ' @brfimoveis', {
-          n: seq,
+        grava('sky_pub_ok', 'publicado slot ' + slot + ' criativo ' + nCri + ' chave ' + chave, {
+          n: nCri,
+          slot: slot,
           chave: chave,
           media_id: mid,
           permalink: permalink,
@@ -438,7 +461,8 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
         return e.json(200, {
           ok: true,
           agir: true,
-          n: seq,
+          n: nCri,
+          slot: slot,
           chave: chave,
           media_id: mid,
           permalink: permalink,
@@ -451,8 +475,9 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
       try {
         em2 = String(r2.json.error.message || '')
       } catch (_) {}
-      grava('sky_pub_falha', 'publish falhou post ' + seq + ' chave ' + chave, {
-        n: seq,
+      grava('sky_pub_falha', 'publish falhou slot ' + slot + ' chave ' + chave, {
+        n: nCri,
+        slot: slot,
         chave: chave,
         erro: em2,
         http: r2.statusCode,
@@ -461,30 +486,67 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
       return e.json(200, {
         ok: false,
         etapa: 'publish',
-        n: seq,
+        n: nCri,
+        slot: slot,
         chave: chave,
         erro: em2,
         http: r2.statusCode,
       })
     } catch (err2) {
-      grava('sky_pub_falha', 'publish erro de rede post ' + seq + ' chave ' + chave, {
-        n: seq,
+      grava('sky_pub_falha', 'publish erro de rede slot ' + slot + ' chave ' + chave, {
+        n: nCri,
+        slot: slot,
         chave: chave,
         erro: String(err2).substring(0, 200),
       })
       return e.json(200, {
         ok: false,
         etapa: 'publish',
-        n: seq,
+        n: nCri,
+        slot: slot,
         erro: String(err2).substring(0, 200),
       })
     }
   } catch (fatal) {
     return e.json(200, { ok: false, erro: String(fatal).substring(0, 300) })
   }
+}
+
+// A ROTA é só um invólucro fino: entrega a query e devolve o objeto.
+routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
+  var r = null
+  try {
+    r = _skyPublicar(e.request.url.query())
+  } catch (fatal) {
+    r = { ok: false, erro: String(fatal).substring(0, 300) }
+  }
+  return e.json(200, r)
 })
 
-// STATUS CONSOLIDADO — o que saiu, por post, e as falhas
+// PROVA DO CAMINHO DO CRON — executa a função como o cron faria, sem
+// publicar nada (SKY_SIMULAR para antes de falar com a Meta).
+routerAdd('GET', '/backend/v1/bia/sky/teste_cron', (e) => {
+  var q = e.request.url.query()
+  if (String(q.get('k') || '') !== 'brf-analista-2026') {
+    return e.json(403, { ok: false, erro: 'chave invalida' })
+  }
+  var r = null
+  SKY_SIMULAR = true
+  try {
+    r = _skyPublicar({
+      get: function (nome) {
+        if (String(nome) === 'k') return 'brf-analista-2026'
+        return ''
+      },
+    })
+  } catch (fatal) {
+    r = { ok: false, erro: String(fatal).substring(0, 300) }
+  }
+  SKY_SIMULAR = false
+  return e.json(200, { ok: true, caminho_do_cron: r })
+})
+
+// STATUS CONSOLIDADO — o que saiu, por slot, e as falhas
 routerAdd('GET', '/backend/v1/bia/sky/status', (e) => {
   try {
     var q = e.request.url.query()
@@ -582,34 +644,36 @@ routerAdd('GET', '/backend/v1/bia/sky/status', (e) => {
   }
 })
 
-// AGENDADOR DENTRO DO PROJETO — não depende do Maestro.
-// Janela 07:00-21:30 de Brasília = UTC 10:00-23:30 + 00:00-00:30.
+// ============================================================================
+// AGENDADOR — roda DENTRO do projeto. 07:00-21:30 BRT = 10:00-23:30 UTC + 0:00.
+// Um slot por horário: slot 1..30 a cada 30 minutos.
+// ⚠️ Chama a FUNÇÃO, nunca o próprio backend por HTTP: 127.0.0.1:PORT deu
+//    "dial tcp 127.0.0.1:8090: i/o timeout" em 10/12 e nada saía.
+// ============================================================================
 cronAdd('sky_publicador', '0,30 0,10-23 * * *', () => {
+  var r = null
   try {
-    var porta = '127.0.0.1:8090'
-    try {
-      var envPorta = String($os.getenv('PORT') || '')
-      if (envPorta) porta = '127.0.0.1:' + envPorta
-    } catch (_) {}
-    var url = 'http://' + porta + '/backend/v1/bia/sky/publicar?k=brf-analista-2026'
-    var r = $http.send({ url: url, method: 'GET', timeout: 120 })
-    try {
-      var col = $app.findCollectionByNameOrId('system_logs')
-      var rec = new Record(col)
-      rec.set('type', 'sky_pub_tick')
-      rec.set(
-        'message',
-        'tick SKY: HTTP ' + r.statusCode + ' ' + String(r.body || '').substring(0, 240),
-      )
-      $app.saveNoValidate(rec)
-    } catch (_) {}
+    r = _skyPublicar({
+      get: function (nome) {
+        if (String(nome) === 'k') return 'brf-analista-2026'
+        return ''
+      },
+    })
   } catch (err) {
     try {
-      var col2 = $app.findCollectionByNameOrId('system_logs')
-      var rec2 = new Record(col2)
-      rec2.set('type', 'sky_pub_tick_erro')
-      rec2.set('message', String(err).substring(0, 250))
-      $app.saveNoValidate(rec2)
+      var colE = $app.findCollectionByNameOrId('system_logs')
+      var recE = new Record(colE)
+      recE.set('type', 'sky_pub_tick_erro')
+      recE.set('message', 'cron SKY falhou: ' + String(err).substring(0, 220))
+      $app.saveNoValidate(recE)
     } catch (_) {}
+    return
   }
+  try {
+    var col = $app.findCollectionByNameOrId('system_logs')
+    var rec = new Record(col)
+    rec.set('type', 'sky_pub_tick')
+    rec.set('message', 'tick SKY: ' + JSON.stringify(r || {}).substring(0, 235))
+    $app.saveNoValidate(rec)
+  } catch (_) {}
 })
