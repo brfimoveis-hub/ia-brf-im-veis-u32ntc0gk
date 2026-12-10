@@ -22,6 +22,10 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
       return e.json(403, { ok: false, erro: 'chave invalida' })
     }
 
+    var CTA =
+      'Fale agora com a Bia no direct (@brfimoveis) ou no WhatsApp 48 99209 8050 — wa.me/5548992098050'
+    var SELO = 'Imagens ilustrativas · Projeto em aprovação.'
+
     var POSTS = [
       {
         n: 1,
@@ -299,11 +303,10 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
       }
     } catch (_) {}
 
-    var G = 'https://graph.facebook.com/v22.0'
+    // legenda final: corpo do post + CTA que conecta + selo
+    var capFinal = String(P.cap) + '\n\n' + CTA + '\n\n' + SELO
 
-    // CTA que conecta de verdade: número escrito não leva ninguém ao WhatsApp.
-    // A legenda já traz o CTA (direct + wa.me) e o selo de imagem ilustrativa.
-    var capFinal = String(P.cap)
+    var G = 'https://graph.facebook.com/v22.0'
 
     // ---------- ETAPA 1: container ----------
     var cid = ''
