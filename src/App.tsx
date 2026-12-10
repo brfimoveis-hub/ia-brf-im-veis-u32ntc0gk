@@ -42,6 +42,7 @@ import InstagramCallback from './pages/InstagramCallback'
 import PrivacyPolicy from './pages/PrivacyPolicy'
 import VistageLandingPage from './pages/VistageLandingPage'
 import VistageLandingPublic from './pages/VistageLandingPublic'
+import SkyLandingPublic from './pages/SkyLandingPublic'
 
 const PageLoader = () => (
   <div className="flex h-[calc(100vh-4rem)] w-full items-center justify-center">
@@ -199,6 +200,22 @@ const router = createBrowserRouter([
       {
         path: 'l/vistage-residence',
         element: <VistageLandingPage />,
+      },
+      {
+        path: 'l/sky-agronomica',
+        element: (
+          <ErrorBoundary>
+            <SkyLandingPublic />
+          </ErrorBoundary>
+        ),
+      },
+      {
+        path: 'sky',
+        element: (
+          <ErrorBoundary>
+            <SkyLandingPublic />
+          </ErrorBoundary>
+        ),
       },
       {
         path: 'l/:slug',
