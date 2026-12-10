@@ -3598,9 +3598,17 @@ function __regua12AHandler() {
   }
 }
 
-// Exporta o handler para o escopo global do JSVM (mesmo rito provado do projeto
-// em regua_automation_control.js): o job VIVO process_remarketing_batches_cron
-// (meta_whatsapp_campaign_send.js) chama __regua12AHandler() a cada minuto.
+// TRANSPORTE DO HANDLER (dono, 10/12): o globalThis do JSVM NÃO é compartilhado
+// entre arquivos de hook (a ponte gravava 'nao_carregado' todo minuto). O
+// transporte agora é require CommonJS — o job VIVO process_remarketing_batches_cron
+// (meta_whatsapp_campaign_send.js) faz require(`${__hooks}/cron_bia_persistence.js`)
+// e chama __regua12AHandler() a cada minuto. module.exports é avaliado 1x e
+// cacheado pelo JSVM (registro compartilhado) — nenhuma mutação após a carga.
+// O globalThis é mantido como fallback (mesmo rito já provado em
+// regua_automation_control.js), sem custo de comportamento.
+if (typeof module !== 'undefined' && module.exports !== undefined) {
+  module.exports = { __regua12AHandler: __regua12AHandler }
+}
 if (typeof globalThis !== 'undefined') {
   globalThis.__regua12AHandler = __regua12AHandler
 }
