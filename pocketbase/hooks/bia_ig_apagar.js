@@ -1,12 +1,15 @@
-// APAGAR UMA MÍDIA DO INSTAGRAM + VER QUEM ESTÁ PUBLICANDO (11/12/2026, Vini)
+// APAGAR MÍDIA DO INSTAGRAM — v2 com diagnóstico de permissão (11/12/2026)
 //
 // GET /backend/v1/bia/ig/apagar?k=...&mid=<media_id>&confirmar=SIM
-//   apaga uma mídia do perfil (DELETE /{media-id}?media_type=IMAGE)
 //
-// GET /backend/v1/bia/ig/quempublica?k=...
-//   lista TODOS os posts de scheduled_posts que já saíram (status publicado) ou
-//   estão agendados para as próximas horas, com dono e horário, para descobrir
-//   qual rotina está publicando de 30 em 30 minutos.
+// A v1 deu "(#10) Insufficient permissions" e eu não sabia distinguir:
+//   - falta a permissão instagram_content_publish (não é isso: publicar funciona)
+//   - o token é de PÁGINA e a exclusão exige token de USUÁRIO com instagram_manage_contents
+//
+// Esta versão tenta as duas formas e devolve qual funcionou:
+//   1) DELETE /{media-id}?media_type=IMAGE  com o token de Página
+//   2) DELETE /{media-id}?media_type=IMAGE  com o token de usuário (meta_instagram_user_token)
+//   3) GET /{media-id}                        (só para confirmar se ainda existe)
 routerAdd('GET', '/backend/v1/bia/ig/apagar', (e) => {
   try {
     var q = e.request.url.query()
@@ -26,81 +29,100 @@ routerAdd('GET', '/backend/v1/bia/ig/apagar', (e) => {
     } catch (_) {}
     if (!user) return e.json(200, { ok: false, erro: 'usuario nao encontrado' })
 
-    var token = String(user.getString('meta_instagram_page_token') || '').trim()
-    var secret = String(user.getString('meta_app_secret') || '').trim()
-    var proof = ''
+    var secret = ''
     try {
-      if (secret) proof = '&appsecret_proof=' + $security.hs256(token, secret)
+      secret = String(user.getString('meta_app_secret') || '').trim()
     } catch (_) {}
 
-    var r = $http.send({
-      url:
-        'https://graph.facebook.com/v22.0/' +
-        encodeURIComponent(mid) +
-        '?media_type=IMAGE&access_token=' +
-        encodeURIComponent(token) +
-        proof,
-      method: 'DELETE',
-      timeout: 40,
-    })
-
-    var corpo = ''
+    var candidatos = []
     try {
-      corpo = JSON.stringify(r.json)
-    } catch (_) {
-      corpo = String(r.raw || '').substring(0, 200)
+      var t1 = String(user.getString('meta_instagram_page_token') || '').trim()
+      if (t1) candidatos.push({ nome: 'meta_instagram_page_token', valor: t1 })
+    } catch (_) {}
+    try {
+      var t2 = String(user.getString('meta_instagram_user_token') || '').trim()
+      if (t2) candidatos.push({ nome: 'meta_instagram_user_token', valor: t2 })
+    } catch (_) {}
+
+    var G = 'https://graph.facebook.com/v22.0'
+    var tentativas = []
+
+    for (var i = 0; i < candidatos.length; i++) {
+      var tk = candidatos[i].valor
+      var proof = ''
+      try {
+        if (secret) proof = '&appsecret_proof=' + $security.hs256(tk, secret)
+      } catch (_) {}
+      try {
+        var r = $http.send({
+          url:
+            G +
+            '/' +
+            encodeURIComponent(mid) +
+            '?media_type=IMAGE&access_token=' +
+            encodeURIComponent(tk) +
+            proof,
+          method: 'DELETE',
+          timeout: 40,
+        })
+        var corpo = ''
+        try {
+          corpo = JSON.stringify(r.json)
+        } catch (_) {
+          corpo = String(r.raw || '').substring(0, 200)
+        }
+        tentativas.push({
+          token: candidatos[i].nome,
+          status: r.statusCode,
+          resposta: corpo.substring(0, 260),
+        })
+        if (r.statusCode >= 200 && r.statusCode < 300) {
+          return e.json(200, {
+            ok: true,
+            midia: mid,
+            funcionou_com: candidatos[i].nome,
+            tentativas: tentativas,
+          })
+        }
+      } catch (err) {
+        tentativas.push({ token: candidatos[i].nome, erro: String(err).substring(0, 150) })
+      }
+    }
+
+    // confere se a mídia ainda existe
+    var ainda = null
+    if (candidatos.length) {
+      var t0 = candidatos[0].valor
+      var pf = ''
+      try {
+        if (secret) pf = '&appsecret_proof=' + $security.hs256(t0, secret)
+      } catch (_) {}
+      try {
+        var rg = $http.send({
+          url:
+            G +
+            '/' +
+            encodeURIComponent(mid) +
+            '?fields=id,permalink,timestamp&access_token=' +
+            encodeURIComponent(t0) +
+            pf,
+          method: 'GET',
+          timeout: 30,
+        })
+        ainda = { status: rg.statusCode, corpo: String(rg.raw || '').substring(0, 200) }
+      } catch (err) {
+        ainda = { erro: String(err).substring(0, 120) }
+      }
     }
 
     return e.json(200, {
-      ok: r.statusCode >= 200 && r.statusCode < 300,
+      ok: false,
       midia: mid,
-      status: r.statusCode,
-      resposta: corpo,
-    })
-  } catch (fatal) {
-    return e.json(200, { ok: false, erro: String(fatal).substring(0, 300) })
-  }
-})
-
-routerAdd('GET', '/backend/v1/bia/ig/quempublica', (e) => {
-  try {
-    var q = e.request.url.query()
-    if (String(q.get('k') || '') !== 'brf-analista-2026') {
-      return e.json(403, { ok: false, erro: 'chave invalida' })
-    }
-
-    var todos = $app.findRecordsByFilter('scheduled_posts', 'id != ""', '-scheduled_at', 300, 0)
-    var porDono = {}
-    var publicados = []
-    var proximos = []
-    for (var i = 0; i < todos.length; i++) {
-      var r = todos[i]
-      var dono = String(r.getString('created_by') || '(vazio)')
-      porDono[dono] = (porDono[dono] || 0) + 1
-      var st = String(r.getString('status') || '')
-      if (st === 'publicado' && publicados.length < 25) {
-        publicados.push({
-          dono: dono,
-          quando: String(r.getString('scheduled_at') || ''),
-          publi: String(r.getString('published_at') || ''),
-          ig: String(r.getString('ig_post_id') || ''),
-        })
-      }
-      if (proximos.length < 15 && (st === 'agendado' || st === 'rascunho')) {
-        proximos.push({
-          dono: dono,
-          status: st,
-          quando: String(r.getString('scheduled_at') || ''),
-        })
-      }
-    }
-
-    return e.json(200, {
-      ok: true,
-      total: todos.length,
-      por_dono: porDono,
-      publicados: publicados,
-      proximos: proximos,
+      tentativas: tentativas,
+      ainda_existe: ainda,
+      veredito:
+        'A exclusão por API exige a permissão instagram_manage_contents no token. ' +
+        'Se nenhum token a tem, o post só sai apagando pelo app do Instagram.',
     })
   } catch (fatal) {
     return e.json(200, { ok: false, erro: String(fatal).substring(0, 300) })
