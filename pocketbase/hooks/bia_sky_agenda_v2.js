@@ -10,15 +10,19 @@
 // 'sky-agenda-30'). A cada 5 minutos o cron:
 //   - só age entre 07:00 e 21:30 de Brasília; fora disso, NÃO faz nada;
 //   - calcula o slot do dia (1 a 30, de 30 em 30 minutos);
-//   - publica o criativo cujo `scheduled_at` corresponde àquele slot de hoje;
-//   - não repete slot (idempotência por `dia#slot`), e respeita a isenção
-//     `sky_pub_slot_reaberto` (usada para corrigir um slot marcado por engano).
+//   - publica o criativo cujo `scheduled_at` cai naquele slot de hoje;
+//   - não repete slot (idempotência por `dia#slot`), respeitando a isenção
+//     `sky_pub_slot_reaberto`.
+//
+// REGRA DESTE PROJETO: nenhuma função de topo — o JSVM roda cada callback em um
+// pool separado e o QA recusa (`top-level declaration ... referenced inside a
+// callback`). Por isso todo helper é declarado DENTRO de cada handler.
 //
 // ROTAS:
-//   GET /bia/sky/v2/status?k=...              o que vai sair agora, sem publicar
-//   GET /bia/sky/v2/testar?k=...              lista os criativos (foto, legenda)
-//   GET /bia/sky/v2/reagendar?k=...&confirmar=SIM   põe os 30 posts de HOJE, 07:00-21:30
-//   GET /bia/sky/v2/ligar?k=...&confirmar=SIM       marca como agendado + cria o controle
+//   GET /bia/sky/v2/status?k=...                    o que vai sair agora
+//   GET /bia/sky/v2/testar?k=...                    lista os criativos
+//   GET /bia/sky/v2/reagendar?k=...&confirmar=SIM   põe os 30 de HOJE, 07:00-21:30
+//   GET /bia/sky/v2/ligar?k=...&confirmar=SIM       marca 'agendado'
 //   GET /bia/sky/v2/reabrir?k=...&confirmar=SIM     reabre um slot já publicado
 routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
   try {
@@ -26,9 +30,6 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
     if (String(q.get('k') || '') !== 'brf-analista-2026') {
       return e.json(403, { ok: false, erro: 'chave invalida' })
     }
-    var user = $app.findRecordsByFilter('users', "email = 'brfimoveis@gmail.com'", '', 1, 0)
-    if (!user || !user.length) return e.json(200, { ok: false, erro: 'usuario nao encontrado' })
-
     var br = new Date(new Date().getTime() - 3 * 3600 * 1000)
     var dia =
       br.getUTCFullYear() +
@@ -52,15 +53,56 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
       0,
     )
     var chave = dia + '#' + slot
-    var jaSaiu = jaPublicado(chave)
+
+    var isento = false
+    try {
+      var re = $app.findRecordsByFilter(
+        'system_logs',
+        "type = 'sky_pub_slot_reaberto' && message ~ {:c}",
+        '',
+        1,
+        0,
+        { c: chave },
+      )
+      isento = re.length > 0
+    } catch (_) {}
+    var jaSaiu = false
+    if (!isento) {
+      try {
+        var ok = $app.findRecordsByFilter(
+          'system_logs',
+          "type = 'sky_pub_ok' && message ~ {:c}",
+          '',
+          1,
+          0,
+          { c: 'chave ' + chave },
+        )
+        jaSaiu = ok.length > 0
+      } catch (_) {}
+    }
+
+    // qual criativo corresponde a este slot hoje
+    var alvo = ''
+    var mm2 = 600 + (slot - 1) * 30
+    var hhAlvo = String(Math.floor(mm2 / 60)).padStart(2, '0')
+    var mimAlvo = String(mm2 % 60).padStart(2, '0')
+    for (var a = 0; a < agenda.length; a++) {
+      var quando = String(agenda[a].getString('scheduled_at') || '')
+      if (quando.indexOf(dia) === 0 && quando.indexOf(hhAlvo + ':' + mimAlvo) >= 0) {
+        alvo = String(agenda[a].getString('caption') || '').substring(0, 60)
+        break
+      }
+    }
 
     var proximo = ''
     if (!naJanela) {
       proximo = 'fora da janela (publica das 07:00 as 21:30)'
     } else if (jaSaiu) {
       proximo = 'slot ' + slot + ' de hoje ja foi publicado'
+    } else if (alvo) {
+      proximo = 'slot ' + slot + ' (' + hhAlvo + ':' + mimAlvo + ' UTC) -> ' + alvo
     } else {
-      proximo = 'slot ' + slot + ' -> criativo da agenda com horario de hoje'
+      proximo = 'slot ' + slot + ': nenhum criativo no horario de hoje — rode /v2/reagendar'
     }
 
     return e.json(200, {
@@ -78,35 +120,6 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
     return e.json(200, { ok: false, erro: String(f).substring(0, 250) })
   }
 })
-
-// helper dentro do handler (o projeto exige: nada de função de topo)
-function jaPublicado(chave) {
-  var isento = false
-  try {
-    var re = $app.findRecordsByFilter(
-      'system_logs',
-      "type = 'sky_pub_slot_reaberto' && message ~ {:c}",
-      '',
-      1,
-      0,
-      { c: chave },
-    )
-    isento = re.length > 0
-  } catch (_) {}
-  if (isento) return false
-  try {
-    var ok = $app.findRecordsByFilter(
-      'system_logs',
-      "type = 'sky_pub_ok' && message ~ {:c}",
-      '',
-      1,
-      0,
-      { c: 'chave ' + chave },
-    )
-    return ok.length > 0
-  } catch (_) {}
-  return false
-}
 
 routerAdd('GET', '/backend/v1/bia/sky/v2/testar', (e) => {
   try {
@@ -150,7 +163,6 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/testar', (e) => {
 })
 
 // Põe os 30 criativos no DIA DE HOJE, de 30 em 30 minutos, das 07:00 às 21:30.
-// Isso faz a agenda do CRM mostrar exatamente o que vai sair hoje.
 routerAdd('GET', '/backend/v1/bia/sky/v2/reagendar', (e) => {
   try {
     var q = e.request.url.query()
@@ -166,22 +178,25 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/reagendar', (e) => {
     var mes = br.getUTCMonth()
     var diaNum = br.getUTCDate()
 
+    // ordem de criação = ordem dos criativos 1..30
     var agenda = $app.findRecordsByFilter(
       'scheduled_posts',
       "created_by = 'sky-agenda-30'",
-      'id',
+      'scheduled_at',
       60,
       0,
     )
     if (!agenda.length) return e.json(200, { ok: false, erro: 'agenda vazia' })
 
+    // guarda a legenda para reordenar depois (a ordem atual é por data antiga)
+    var ordem = []
+    for (var i = 0; i < agenda.length; i++) ordem.push(agenda[i])
+
     var mudados = 0
     var erros = []
-    for (var i = 0; i < agenda.length; i++) {
-      // slot i+1: 07:00 + 30 min * i  ->  em UTC: 10:00 + 30 min * i
-      var minutoInicioUtc = 10 * 60 + i * 30
-      var hh = Math.floor(minutoInicioUtc / 60)
-      var mm = minutoInicioUtc % 60
+    for (var j = 0; j < ordem.length; j++) {
+      // slot j+1 => 07:00 BRT + 30*j  => 10:00 UTC + 30*j
+      var mm = 600 + j * 30
       var quando =
         ano +
         '-' +
@@ -189,17 +204,17 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/reagendar', (e) => {
         '-' +
         String(diaNum).padStart(2, '0') +
         ' ' +
-        String(hh).padStart(2, '0') +
+        String(Math.floor(mm / 60)).padStart(2, '0') +
         ':' +
-        String(mm).padStart(2, '0') +
+        String(mm % 60).padStart(2, '0') +
         ':00.000Z'
       try {
-        agenda[i].set('scheduled_at', quando)
-        agenda[i].set('status', 'agendado')
-        $app.saveNoValidate(agenda[i])
+        ordem[j].set('scheduled_at', quando)
+        ordem[j].set('status', 'agendado')
+        $app.saveNoValidate(ordem[j])
         mudados++
       } catch (err) {
-        erros.push(i + 1 + ': ' + String(err).substring(0, 90))
+        erros.push(j + 1 + ': ' + String(err).substring(0, 90))
       }
     }
 
@@ -210,14 +225,11 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/reagendar', (e) => {
       60,
       0,
     )
-    var primeiro = conf.length ? String(conf[0].getString('scheduled_at')) : ''
-    var ultimo = conf.length ? String(conf[conf.length - 1].getString('scheduled_at')) : ''
-
     return e.json(200, {
       ok: erros.length === 0,
       reagendados: mudados,
-      primeiro: primeiro,
-      ultimo: ultimo,
+      primeiro: conf.length ? String(conf[0].getString('scheduled_at')) : '',
+      ultimo: conf.length ? String(conf[conf.length - 1].getString('scheduled_at')) : '',
       erros: erros,
     })
   } catch (f) {
@@ -385,7 +397,6 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
       if (secret) pf = '&appsecret_proof=' + $security.hs256(token, secret)
     } catch (_) {}
 
-    // o criativo do slot: o registro cujo horário é o deste slot de hoje
     var agenda = $app.findRecordsByFilter(
       'scheduled_posts',
       "created_by = 'sky-agenda-30'",
@@ -395,35 +406,27 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
     )
     if (!agenda.length) return loga('sky_pub_tick_erro', 'v2: agenda vazia')
 
-    var alvo = null
+    // criativo do slot de hoje (10:00 UTC + 30*(slot-1) min)
+    var mmAlvo = 600 + (slot - 1) * 30
+    var hhAlvo = String(Math.floor(mmAlvo / 60)).padStart(2, '0')
+    var mimAlvo = String(mmAlvo % 60).padStart(2, '0')
+
+    var post = null
+    var idx = -1
     for (var a = 0; a < agenda.length; a++) {
       var quando = String(agenda[a].getString('scheduled_at') || '')
-      if (quando.indexOf(dia) === 0) {
-        // confere a hora: slot n = 10:00 UTC + 30*(n-1) min
-        var mm2 = 600 + (slot - 1) * 30
-        var hhAlvo = String(Math.floor(mm2 / 60)).padStart(2, '0')
-        var mimAlvo = String(mm2 % 60).padStart(2, '0')
-        if (quando.indexOf(hhAlvo + ':' + mimAlvo) >= 0) {
-          alvo = agenda[a]
-          break
-        }
+      if (quando.indexOf(dia) === 0 && quando.indexOf(hhAlvo + ':' + mimAlvo) >= 0) {
+        post = agenda[a]
+        idx = a
+        break
       }
     }
-    // se a agenda ainda não foi reagendada para hoje, cai na rotação por ordem
-    var idx = slot - 1
-    if (!alvo) {
+    // se a agenda não estiver no horário de hoje, usa a rotação por ordem
+    if (!post) {
       idx = (slot - 1) % agenda.length
-      alvo = agenda[idx]
-    } else {
-      for (var b = 0; b < agenda.length; b++) {
-        if (agenda[b].id === alvo.id) {
-          idx = b
-          break
-        }
-      }
+      post = agenda[idx]
     }
 
-    var post = alvo
     var caption = String(post.getString('caption') || '')
     var cta = String(post.getString('link_cta') || '').trim()
     if (cta) caption = caption ? caption + '\n\n🔗 ' + cta : '🔗 ' + cta
