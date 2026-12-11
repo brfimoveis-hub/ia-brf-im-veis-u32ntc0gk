@@ -3,13 +3,14 @@
 // GET /backend/v1/bia/sky/v2/reagendar?k=...&confirmar=SIM
 //   Põe os 30 criativos no DIA DE HOJE, de 30 em 30 minutos, das 07:00 às 21:30
 //   (horário de Brasília). É o que faz a AGENDA do CRM mostrar exatamente o que
-//   vai sair hoje, em vez de ficar com as datas antigas de 11/12 a 09/01.
+//   vai sair hoje.
 //
-// GET /backend/v1/bia/sky/v2/reabrir?k=...&confirmar=SIM[&chave=YYYY-MM-DD#N]
-//   Reabre um slot já publicado. Necessário porque às 00:45 o publicador ANTIGO
-//   publicou fora da janela e gravou `sky_pub_ok` com a chave `2026-12-11#1` —
-//   o motor v2 acharia que o slot 1 de hoje já saiu e não publicaria às 07:00.
-//   A isenção é gravada como `sky_pub_slot_reaberto` e o cron respeita.
+// ⚠️ ARMADILHA DO FUSO (corrigida aqui): a janela 07:00–21:30 BRT é 10:00–00:30
+// em UTC, ou seja ATRAVESSA A MEIA-NOITE UTC. Fazer a conta em minutos
+// (600 + 30*i) gera "24:30" para o último slot — hora inválida. Por isso o
+// horário é calculado por aritmética de Date, deixando o dia rolar sozinho.
+//
+// GET /backend/v1/bia/sky/v2/reabrir?...  — reabre um slot já publicado
 //
 // Regra do projeto: nada de função de topo (o JSVM roda cada callback em pool
 // separado e o QA recusa). Todo helper fica dentro do handler.
@@ -23,12 +24,10 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/reagendar', (e) => {
       return e.json(400, { ok: false, erro: 'passe &confirmar=SIM', nada_alterado: true })
     }
 
+    // meia-noite de hoje em Brasília, expressa em UTC
     var br = new Date(new Date().getTime() - 3 * 3600 * 1000)
-    var ano = br.getUTCFullYear()
-    var mes = br.getUTCMonth() + 1
-    var diaNum = br.getUTCDate()
+    var baseUtc = Date.UTC(br.getUTCFullYear(), br.getUTCMonth(), br.getUTCDate(), 10, 0, 0)
 
-    // a ordem dos criativos é a ordem antiga de datas (1..30)
     var agenda = $app.findRecordsByFilter(
       'scheduled_posts',
       "created_by = 'sky-agenda-30'",
@@ -38,23 +37,30 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/reagendar', (e) => {
     )
     if (!agenda.length) return e.json(200, { ok: false, erro: 'agenda vazia' })
 
+    function iso(d) {
+      var p = function (n) {
+        return String(n).padStart(2, '0')
+      }
+      return (
+        d.getUTCFullYear() +
+        '-' +
+        p(d.getUTCMonth() + 1) +
+        '-' +
+        p(d.getUTCDate()) +
+        ' ' +
+        p(d.getUTCHours()) +
+        ':' +
+        p(d.getUTCMinutes()) +
+        ':00.000Z'
+      )
+    }
+
     var mudados = 0
     var erros = []
     var feitos = []
     for (var j = 0; j < agenda.length; j++) {
-      // slot j+1 => 07:00 BRT + 30*j  =>  10:00 UTC + 30*j
-      var mm = 600 + j * 30
-      var quando =
-        ano +
-        '-' +
-        String(mes).padStart(2, '0') +
-        '-' +
-        String(diaNum).padStart(2, '0') +
-        ' ' +
-        String(Math.floor(mm / 60)).padStart(2, '0') +
-        ':' +
-        String(mm % 60).padStart(2, '0') +
-        ':00.000Z'
+      // slot j+1 => 10:00 UTC + 30*j minutos (07:00 BRT + 30*j)
+      var quando = iso(new Date(baseUtc + j * 30 * 60 * 1000))
       try {
         agenda[j].set('scheduled_at', quando)
         agenda[j].set('status', 'agendado')
