@@ -6350,14 +6350,113 @@ ${safePropertyContext}`
           custIncomingMsg,
         )
 
+      // ======================================================================
+      // 12/12/2026 — PEDIDO 2 DO DONO: FOCO ACIMA DO TEXTO PRONTO DE CATÁLOGO.
+      // Causa raiz medida (conversa do SKY): quando a Mãe IA reprovava a resposta
+      // ou a validação de imóveis removia um trecho, o motor substituía tudo pelo
+      // texto pronto "Temos uma excelente oportunidade...", que pega o 1º imóvel
+      // por ordem de preço e TIRA A BIA DO ASSUNTO do imóvel em foco.
+      // Regra nova: com imóvel/lançamento em foco na conversa, o texto pronto de
+      // catálogo NUNCA é usado — a resposta é regenerada SOBRE o imóvel em foco,
+      // respondendo à última pergunta do cliente. O texto de catálogo só entra
+      // quando NÃO há foco nenhum. Nada mais muda (régua, sanitização,
+      // Constituição e validação de links ficam intactos).
+      // ======================================================================
+      function hasImovelEmFoco() {
+        try {
+          if (typeof targetSpecificProp !== 'undefined' && targetSpecificProp) return true
+          if (typeof matchedLaunch !== 'undefined' && matchedLaunch) return true
+        } catch (_) {}
+        return false
+      }
+
+      // Mensagem estática mínima sobre o imóvel/lançamento em foco — só usada se a
+      // regeneração falhar (nunca texto genérico de catálogo quando há foco).
+      function staticFocusMessage() {
+        try {
+          if (typeof targetSpecificProp !== 'undefined' && targetSpecificProp) {
+            const tp = targetSpecificProp
+            const c = (tp.getString('code') || '').trim()
+            const t = (tp.getString('title') || '').trim()
+            const pr = (tp.getString('price_formatted') || '').trim()
+            const u = (tp.getString('url') || '').trim()
+            let m = `Sobre o imóvel ${c ? `*${c}*` : ''}${t ? ` (${t})` : ''}: ele está disponível ${pr ? `por *${pr}*` : '— posso confirmar o valor atualizado com você'}.`
+            if (u) m += ` Confira os detalhes: ${u}.`
+            m += ` Como posso te ajudar com ele?`
+            return m
+          }
+          if (typeof matchedLaunch !== 'undefined' && matchedLaunch) {
+            return generateFocusLaunchConsultativeMessage(matchedLaunch)
+          }
+        } catch (sfErr) {
+          console.warn(`[AI_REPLY] [FOCO] staticFocusMessage error: ${String(sfErr)}`)
+        }
+        return ''
+      }
+
+      // Regenera a resposta da Bia SOBRE o imóvel/lançamento em foco, respondendo
+      // à última pergunta do cliente. Retorna '' quando não há foco ou falhou.
+      function regenerateAboutFocusProperty(motivoDescarte) {
+        if (!hasImovelEmFoco()) return ''
+        try {
+          const focoInfo = targetSpecificProp
+            ? `[IMÓVEL EM FOCO]: Código ${targetSpecificProp.getString('code')}, Título "${targetSpecificProp.getString('title')}", Valor ${targetSpecificProp.getString('price_formatted')}, Localização: ${targetSpecificProp.getString('neighborhood')}, ${targetSpecificProp.getString('city')}. Link: ${targetSpecificProp.getString('url')}.`
+            : `[LANÇAMENTO EM FOCO]: ${matchedLaunch.getString('name')} (${matchedLaunch.getString('enterprise_name')}).`
+          const focoNome = targetSpecificProp
+            ? targetSpecificProp.getString('title') ||
+              targetSpecificProp.getString('code') ||
+              'imóvel em foco'
+            : matchedLaunch.getString('enterprise_name') ||
+              matchedLaunch.getString('name') ||
+              'lançamento em foco'
+          const regenMsgs = messages.slice(0)
+          regenMsgs.push({
+            role: 'user',
+            content:
+              `[SUPERVISÃO INTERNA - CORREÇÃO OBRIGATÓRIA]: ${motivoDescarte} ` +
+              `Gere agora a resposta FINAL definitiva da Bia PARA O CLIENTE, respondendo DIRETAMENTE à última pergunta feita pelo cliente e falando EXCLUSIVAMENTE sobre ${focoNome}, o imóvel/lançamento em foco desta conversa.\n` +
+              `${focoInfo}\n` +
+              `PROIBIDO citar qualquer outro empreendimento, imóvel ou lançamento que não seja o em foco; PROIBIDO texto genérico de catálogo; PROIBIDO pareceres, notas ou comentários de avaliação interna.\n` +
+              `Tom caloroso e consultivo, 2 a 4 linhas, no máximo uma pergunta, em português do Brasil.`,
+          })
+          const regenRes = $ai.chat({ model: 'fast', messages: regenMsgs })
+          if (regenRes && regenRes.choices && regenRes.choices[0] && regenRes.choices[0].message) {
+            let regenText = (regenRes.choices[0].message.content || '').trim()
+            regenText = sanitizeAiResponse(regenText)
+            if (
+              regenText &&
+              !isInternalEvaluationText(regenText) &&
+              !isCannedValuesSentence(regenText)
+            ) {
+              console.log(
+                `[AI_REPLY] [FOCO] Resposta regenerada sobre o imóvel em foco (len=${regenText.length}).`,
+              )
+              return regenText
+            }
+          }
+        } catch (rfErr) {
+          console.warn(`[AI_REPLY] [FOCO] regenerateAboutFocusProperty error: ${String(rfErr)}`)
+        }
+        return ''
+      }
+
       // Intercept canned phrase if generated by primary model before Mother AI
       if (isCannedValuesSentence(responseText)) {
         console.warn(
           '[AI_REPLY] Primary model generated canned phrase, triggering fallback generation early.',
         )
-        const earlyFallback = generateCatalogFallbackMessage(matchedProps)
-        if (earlyFallback && earlyFallback.trim()) {
-          responseText = earlyFallback
+        // PEDIDO 2: com imóvel/lançamento em foco, o texto pronto de catálogo é
+        // PROIBIDO — regenera a resposta sobre o foco. Sem foco, mantém o catálogo.
+        const focoRegenEarly = regenerateAboutFocusProperty(
+          'A mensagem anterior usou uma frase pronta proibida e foi descartada.',
+        )
+        if (focoRegenEarly) {
+          responseText = focoRegenEarly
+        } else if (!hasImovelEmFoco()) {
+          const earlyFallback = generateCatalogFallbackMessage(matchedProps)
+          if (earlyFallback && earlyFallback.trim()) {
+            responseText = earlyFallback
+          }
         }
       }
 
@@ -6933,8 +7032,16 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
                         responseText = `Recebi sua solicitação sobre esse imóvel! Estou verificando os detalhes dele junto ao Mauro e já te retorno com as informações completas.`
                       }
                     } else {
-                      const catFb = generateCatalogFallbackMessage(matchedProps)
-                      if (catFb) responseText = catFb
+                      // PEDIDO 2: catálogo genérico só quando NÃO há imóvel/lançamento em foco.
+                      const focoRegenRej = regenerateAboutFocusProperty(
+                        'A resposta regenerada saiu inválida e precisa ser refeita focada no imóvel da conversa, respondendo à última pergunta do cliente.',
+                      )
+                      if (focoRegenRej) {
+                        responseText = focoRegenRej
+                      } else {
+                        const focoFixo = staticFocusMessage()
+                        if (focoFixo) responseText = focoFixo
+                      }
                     }
                   }
                 }
@@ -7570,6 +7677,24 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
             // Imóvel citado NÃO foi encontrado na base
             responseText = `${greeting}Recebi sua solicitação sobre esse imóvel! Estou verificando os detalhes e a disponibilidade atualizada dele junto ao Mauro e já te retorno com as informações completas. Um instante, por favor!`
           }
+        } else if (hasImovelEmFoco()) {
+          // PEDIDO 2 (dono, 12/12/2026): com imóvel/lançamento em foco, o texto
+          // pronto de catálogo é PROIBIDO — ele pega o 1º imóvel por ordem de preço
+          // e tira a Bia do assunto (causa raiz do desvio no SKY). Quando a resposta
+          // ficou vazia/curta demais após a remoção do trecho, regenera SOBRE o
+          // imóvel em foco, respondendo à última pergunta do cliente.
+          console.log(
+            `[AI_REPLY] [FOCO] customer ${customerId}: resposta reprovada/vazia com imóvel em foco — regenerando sobre o foco (texto de catálogo bloqueado).`,
+          )
+          const focoRegenMain = regenerateAboutFocusProperty(
+            'A resposta anterior foi descartada (vazia, repetida ou com trecho removido pela validação de imóveis).',
+          )
+          if (focoRegenMain) {
+            responseText = focoRegenMain
+          } else {
+            const focoFixo = staticFocusMessage()
+            if (focoFixo) responseText = focoFixo
+          }
         } else {
           console.log(
             `[AI_REPLY] Overriding with real catalog fallback for customer ${customerId} (canned=${cannedDetected}, similar=${isTooSimilar}, needsFallback=${needsCatalogFallback}).`,
@@ -7768,6 +7893,18 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
             responseText = `Sobre o imóvel ${pCode ? `*${pCode}*` : ''}${pTitle ? ` (${pTitle})` : ''}: ele está disponível por *${pPrice}*. Confira os detalhes em: ${pUrl}. Posso tirar alguma dúvida específica para você?`
           } else {
             responseText = `Recebi sua solicitação sobre esse imóvel! Estou verificando os detalhes dele junto ao Mauro e já te retorno com as informações completas.`
+          }
+        } else if (hasImovelEmFoco()) {
+          // PEDIDO 2: com imóvel/lançamento em foco, nunca texto de catálogo —
+          // regenera sobre o foco, respondendo à última pergunta do cliente.
+          const focoRegenFinal = regenerateAboutFocusProperty(
+            'A mensagem final usou uma frase pronta proibida e foi descartada.',
+          )
+          if (focoRegenFinal) {
+            responseText = focoRegenFinal
+          } else {
+            const focoFixo = staticFocusMessage()
+            if (focoFixo) responseText = focoFixo
           }
         } else {
           responseText = generateCatalogFallbackMessage(matchedProps)
