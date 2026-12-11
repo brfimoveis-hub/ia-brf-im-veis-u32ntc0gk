@@ -17,7 +17,12 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/provar', (e) => {
     if (isNaN(slot) || slot < 1) slot = 1
     if (slot > 30) slot = 30
 
-    var br = new Date(new Date().getTime() - 3 * 3600 * 1000)
+    // &dia=N testa um dia a frente (1 = amanha). Sem ele, hoje.
+    var maisDias = parseInt(String(q.get('dia') || '0'), 10)
+    if (isNaN(maisDias) || maisDias < 0) maisDias = 0
+    if (maisDias > 7) maisDias = 7
+
+    var br = new Date(new Date().getTime() - 3 * 3600 * 1000 + maisDias * 86400000)
     var p = function (n) {
       return String(n).padStart(2, '0')
     }
