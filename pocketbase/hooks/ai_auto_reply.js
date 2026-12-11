@@ -3286,6 +3286,87 @@ ${
           console.log(
             '[AI_REPLY] [FOCO ÚNICO] sliceForPropertyScan desativado para proteger o foco atual.',
           )
+          // ==========================================================
+          // 11/12/2026 — CORREÇÃO DA CAUSA RAIZ DO "ELA IGNORA O IMÓVEL QUE EU PEÇO"
+          //
+          // Medido na conversa real (11/12 19:48): o cliente pediu o imóvel de
+          // Jurerê DUAS vezes ("poderia me falar dele?", "O que vc tem em Jurerê")
+          // e a Bia respondeu o e-book do SKY nas duas.
+          //
+          // Causa: quando o cliente cita um BAIRRO do estoque, a mensagem vira
+          // "pedido específico" (detectedSpecificPropertyQuery = true) e a busca
+          // livre por localização é BLOQUEADA logo abaixo
+          // (matchedProps.length === 0 && !detectedSpecificPropertyQuery).
+          // Sem matchedProps e com targetSpecificProp já apontando para o imóvel
+          // da conversa (o SKY), o foco antigo sobrevivia ao pedido novo.
+          //
+          // Agora: bairro citado na mensagem ATUAL que existe no estoque define
+          // o foco e vence o imóvel antigo. Bairro citado = pedido novo.
+          // ==========================================================
+          try {
+            var nbMsg = String(incomingCustMsgText || '').toLowerCase()
+            if (nbMsg && !lastMsgSpecificPropertyRequested) {
+              var propsNb = $app.findRecordsByFilter('properties', 'is_active = true', '', 300, 0)
+              var bairrosAchados = []
+              var vistosNb = {}
+              for (var pnb = 0; pnb < propsNb.length; pnb++) {
+                var nbNome = String(propsNb[pnb].getString('neighborhood') || '').trim()
+                if (!nbNome || nbNome.length < 4) continue
+                if (vistosNb[nbNome.toLowerCase()]) continue
+                if (nbMsg.indexOf(nbNome.toLowerCase()) !== -1) {
+                  vistosNb[nbNome.toLowerCase()] = true
+                  bairrosAchados.push(nbNome)
+                }
+              }
+              if (bairrosAchados.length > 0) {
+                var doBairro = []
+                var idsBairro = {}
+                var baixos = []
+                for (var b1 = 0; b1 < bairrosAchados.length; b1++) {
+                  baixos.push(bairrosAchados[b1].toLowerCase())
+                }
+                for (var pb2 = 0; pb2 < propsNb.length; pb2++) {
+                  var nb2 = String(propsNb[pb2].getString('neighborhood') || '')
+                    .trim()
+                    .toLowerCase()
+                  if (!nb2) continue
+                  var casa = false
+                  for (var b2 = 0; b2 < baixos.length; b2++) {
+                    if (nb2 === baixos[b2]) {
+                      casa = true
+                      break
+                    }
+                  }
+                  if (!casa) continue
+                  if (idsBairro[propsNb[pb2].id]) continue
+                  idsBairro[propsNb[pb2].id] = true
+                  doBairro.push(propsNb[pb2])
+                }
+                if (doBairro.length > 0) {
+                  matchedProps = doBairro
+                  for (var kk in matchedIdsMap) delete matchedIdsMap[kk]
+                  for (var dbi = 0; dbi < doBairro.length; dbi++) {
+                    matchedIdsMap[doBairro[dbi].id] = true
+                  }
+                  targetSpecificProp = doBairro[0]
+                  detectedSpecificPropertyQuery = true
+                  matchedLaunch = null
+                  matchedPlaybook = null
+                  hasFreeSearchIntent = true
+                  console.log(
+                    '[AI_REPLY] [BAIRRO PEDIDO] ' +
+                      bairrosAchados.join('/') +
+                      ' -> ' +
+                      doBairro.length +
+                      ' imovel(is)',
+                  )
+                }
+              }
+            }
+          } catch (nbErr) {
+            console.warn('[AI_REPLY] Erro no foco por bairro: ' + String(nbErr))
+          }
+
           if (matchedProps.length > 0 && !targetSpecificProp) {
             targetSpecificProp = matchedProps[0]
           }
