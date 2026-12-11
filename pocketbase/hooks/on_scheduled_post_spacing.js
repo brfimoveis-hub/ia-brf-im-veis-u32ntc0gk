@@ -14,9 +14,10 @@
 onRecordCreate((e) => {
   var record = e.record
   var status = record.getString('status')
-  // AGENDA SKY (11/12/2026): a campanha roda de 30 em 30 minutos por decisão do
-  // dono. A trava de 1h abaixo é para post avulso, então a agenda é dispensada.
-  if (String(record.getString('created_by') || '') === 'sky-agenda-30') {
+  if (
+    String(record.getString('created_by') || '') === 'sky-agenda-30' ||
+    String(record.getString('created_by') || '') === 'terra-agenda-30'
+  ) {
     return e.next()
   }
   if (status === 'agendado') {
@@ -173,8 +174,10 @@ onRecordCreate((e) => {
 onRecordUpdate((e) => {
   var record = e.record
   var status = record.getString('status')
-  // AGENDA SKY (11/12/2026): mesma dispensa do create.
-  if (String(record.getString('created_by') || '') === 'sky-agenda-30') {
+  if (
+    String(record.getString('created_by') || '') === 'sky-agenda-30' ||
+    String(record.getString('created_by') || '') === 'terra-agenda-30'
+  ) {
     return e.next()
   }
   if (status === 'agendado') {
