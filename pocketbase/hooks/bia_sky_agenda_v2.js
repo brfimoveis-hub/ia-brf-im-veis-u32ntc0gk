@@ -277,11 +277,12 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
       if (secret) pf = '&appsecret_proof=' + $security.hs256(token, secret)
     } catch (_) {}
 
+    // agenda: campanhas ativas (SKY e TERRA). Cada criativo sabe o seu horario.
     var agenda = $app.findRecordsByFilter(
       'scheduled_posts',
-      "created_by = 'sky-agenda-30'",
+      'created_by = "sky-agenda-30" || created_by = "terra-agenda-30"',
       'scheduled_at',
-      60,
+      200,
       0,
     )
     if (!agenda.length) return loga('sky_pub_tick_erro', 'v2: agenda vazia')
