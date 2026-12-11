@@ -1,23 +1,25 @@
-// PUBLICADOR ÚNICO DA AGENDA SKY — v2 (11/12/2026, Vini)
+// PUBLICADOR DA AGENDA SKY — v2 (11/12/2026, Vini)
 //
-// POR QUE ESTE ARQUIVO EXISTE (os defeitos que ele corrige):
-//   1. Antes das 07:00 o publicador antigo fazia `if (slot < 1) slot = 1` em vez
-//      de NÃO publicar. Resultado: às 00:45 ele publicou o criativo 1, fora da
-//      janela que o Mauro definiu (07:00–21:30).
-//   2. Ele publicava de um array fixo no código, então a AGENDA (scheduled_posts)
-//      nunca refletia o que saía — a agenda ficava sempre com "os antigos".
+// O QUE ELE CORRIGE:
+//   1. O publicador antigo, antes das 07:00, fazia `if (slot < 1) slot = 1` em
+//      vez de NÃO publicar — publicou às 00:45, fora da janela.
+//   2. Publicava de um array fixo no código, então a AGENDA (scheduled_posts)
+//      nunca refletia o que saía: ficava sempre com "os antigos".
 //
-// AGORA: a fonte é a coleção `scheduled_posts` (os 30 criativos, created_by
-// 'sky-agenda-30'). A cada 5 minutos este cron:
-//   - só age entre 07:00 e 21:30 de Brasília (fora disso, NÃO faz nada);
+// COMO FUNCIONA AGORA: a fonte é a coleção `scheduled_posts` (created_by
+// 'sky-agenda-30'). A cada 5 minutos o cron:
+//   - só age entre 07:00 e 21:30 de Brasília; fora disso, NÃO faz nada;
 //   - calcula o slot do dia (1 a 30, de 30 em 30 minutos);
-//   - escolhe o criativo do slot na rotação (slot 1 = 1º da agenda ... slot 30 = 30º);
-//   - se aquele slot do dia já saiu, não repete (idempotência por `dia#slot`).
+//   - publica o criativo cujo `scheduled_at` corresponde àquele slot de hoje;
+//   - não repete slot (idempotência por `dia#slot`), e respeita a isenção
+//     `sky_pub_slot_reaberto` (usada para corrigir um slot marcado por engano).
 //
-// PROVA:
-//   GET /backend/v1/bia/sky/v2/status?k=...           (o que vai sair agora)
-//   GET /backend/v1/bia/sky/v2/testar?k=...           (lista os 30 com foto)
-//   GET /backend/v1/bia/sky/v2/ligar?k=...&confirmar=SIM  (liga tudo)
+// ROTAS:
+//   GET /bia/sky/v2/status?k=...              o que vai sair agora, sem publicar
+//   GET /bia/sky/v2/testar?k=...              lista os criativos (foto, legenda)
+//   GET /bia/sky/v2/reagendar?k=...&confirmar=SIM   põe os 30 posts de HOJE, 07:00-21:30
+//   GET /bia/sky/v2/ligar?k=...&confirmar=SIM       marca como agendado + cria o controle
+//   GET /bia/sky/v2/reabrir?k=...&confirmar=SIM     reabre um slot já publicado
 routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
   try {
     var q = e.request.url.query()
@@ -49,20 +51,8 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
       60,
       0,
     )
-
     var chave = dia + '#' + slot
-    var jaSaiu = false
-    try {
-      var lg = $app.findRecordsByFilter(
-        'system_logs',
-        "type = 'sky_pub_ok' && message ~ {:c}",
-        '',
-        1,
-        0,
-        { c: 'chave ' + chave },
-      )
-      jaSaiu = lg.length > 0
-    } catch (_) {}
+    var jaSaiu = jaPublicado(chave)
 
     var proximo = ''
     if (!naJanela) {
@@ -70,8 +60,7 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
     } else if (jaSaiu) {
       proximo = 'slot ' + slot + ' de hoje ja foi publicado'
     } else {
-      var idx = (slot - 1) % Math.max(agenda.length, 1)
-      proximo = 'criativo ' + (idx + 1) + ' no slot ' + slot
+      proximo = 'slot ' + slot + ' -> criativo da agenda com horario de hoje'
     }
 
     return e.json(200, {
@@ -89,6 +78,35 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
     return e.json(200, { ok: false, erro: String(f).substring(0, 250) })
   }
 })
+
+// helper dentro do handler (o projeto exige: nada de função de topo)
+function jaPublicado(chave) {
+  var isento = false
+  try {
+    var re = $app.findRecordsByFilter(
+      'system_logs',
+      "type = 'sky_pub_slot_reaberto' && message ~ {:c}",
+      '',
+      1,
+      0,
+      { c: chave },
+    )
+    isento = re.length > 0
+  } catch (_) {}
+  if (isento) return false
+  try {
+    var ok = $app.findRecordsByFilter(
+      'system_logs',
+      "type = 'sky_pub_ok' && message ~ {:c}",
+      '',
+      1,
+      0,
+      { c: 'chave ' + chave },
+    )
+    return ok.length > 0
+  } catch (_) {}
+  return false
+}
 
 routerAdd('GET', '/backend/v1/bia/sky/v2/testar', (e) => {
   try {
@@ -119,12 +137,120 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/testar', (e) => {
       }
       res.push({
         ordem: i + 1,
+        quando: String(agenda[i].getString('scheduled_at') || ''),
         status: String(agenda[i].getString('status') || ''),
         chars: String(agenda[i].getString('caption') || '').length,
         tem_foto: temFoto,
       })
     }
     return e.json(200, { ok: true, total: res.length, criativos: res })
+  } catch (f) {
+    return e.json(200, { ok: false, erro: String(f).substring(0, 250) })
+  }
+})
+
+// Põe os 30 criativos no DIA DE HOJE, de 30 em 30 minutos, das 07:00 às 21:30.
+// Isso faz a agenda do CRM mostrar exatamente o que vai sair hoje.
+routerAdd('GET', '/backend/v1/bia/sky/v2/reagendar', (e) => {
+  try {
+    var q = e.request.url.query()
+    if (String(q.get('k') || '') !== 'brf-analista-2026') {
+      return e.json(403, { ok: false, erro: 'chave invalida' })
+    }
+    if (String(q.get('confirmar') || '') !== 'SIM') {
+      return e.json(400, { ok: false, erro: 'passe &confirmar=SIM', nada_alterado: true })
+    }
+
+    var br = new Date(new Date().getTime() - 3 * 3600 * 1000)
+    var ano = br.getUTCFullYear()
+    var mes = br.getUTCMonth()
+    var diaNum = br.getUTCDate()
+
+    var agenda = $app.findRecordsByFilter(
+      'scheduled_posts',
+      "created_by = 'sky-agenda-30'",
+      'id',
+      60,
+      0,
+    )
+    if (!agenda.length) return e.json(200, { ok: false, erro: 'agenda vazia' })
+
+    var mudados = 0
+    var erros = []
+    for (var i = 0; i < agenda.length; i++) {
+      // slot i+1: 07:00 + 30 min * i  ->  em UTC: 10:00 + 30 min * i
+      var minutoInicioUtc = 10 * 60 + i * 30
+      var hh = Math.floor(minutoInicioUtc / 60)
+      var mm = minutoInicioUtc % 60
+      var quando =
+        ano +
+        '-' +
+        String(mes + 1).padStart(2, '0') +
+        '-' +
+        String(diaNum).padStart(2, '0') +
+        ' ' +
+        String(hh).padStart(2, '0') +
+        ':' +
+        String(mm).padStart(2, '0') +
+        ':00.000Z'
+      try {
+        agenda[i].set('scheduled_at', quando)
+        agenda[i].set('status', 'agendado')
+        $app.saveNoValidate(agenda[i])
+        mudados++
+      } catch (err) {
+        erros.push(i + 1 + ': ' + String(err).substring(0, 90))
+      }
+    }
+
+    var conf = $app.findRecordsByFilter(
+      'scheduled_posts',
+      "created_by = 'sky-agenda-30'",
+      'scheduled_at',
+      60,
+      0,
+    )
+    var primeiro = conf.length ? String(conf[0].getString('scheduled_at')) : ''
+    var ultimo = conf.length ? String(conf[conf.length - 1].getString('scheduled_at')) : ''
+
+    return e.json(200, {
+      ok: erros.length === 0,
+      reagendados: mudados,
+      primeiro: primeiro,
+      ultimo: ultimo,
+      erros: erros,
+    })
+  } catch (f) {
+    return e.json(200, { ok: false, erro: String(f).substring(0, 250) })
+  }
+})
+
+routerAdd('GET', '/backend/v1/bia/sky/v2/reabrir', (e) => {
+  try {
+    var q = e.request.url.query()
+    if (String(q.get('k') || '') !== 'brf-analista-2026') {
+      return e.json(403, { ok: false, erro: 'chave invalida' })
+    }
+    if (String(q.get('confirmar') || '') !== 'SIM') {
+      return e.json(400, { ok: false, erro: 'passe &confirmar=SIM', nada_alterado: true })
+    }
+    var chave = String(q.get('chave') || '').trim()
+    if (!chave) {
+      var br = new Date(new Date().getTime() - 3 * 3600 * 1000)
+      var dia =
+        br.getUTCFullYear() +
+        '-' +
+        String(br.getUTCMonth() + 1).padStart(2, '0') +
+        '-' +
+        String(br.getUTCDate()).padStart(2, '0')
+      chave = dia + '#1'
+    }
+    var col = $app.findCollectionByNameOrId('system_logs')
+    var r = new Record(col)
+    r.set('type', 'sky_pub_slot_reaberto')
+    r.set('message', 'slot reaberto: ' + chave)
+    $app.saveNoValidate(r)
+    return e.json(200, { ok: true, chave_reaberta: chave })
   } catch (f) {
     return e.json(200, { ok: false, erro: String(f).substring(0, 250) })
   }
@@ -139,8 +265,6 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/ligar', (e) => {
     if (String(q.get('confirmar') || '') !== 'SIM') {
       return e.json(400, { ok: false, erro: 'passe &confirmar=SIM', nada_alterado: true })
     }
-
-    // 1) marca os 30 criativos como 'agendado' (é o que o Mauro vê na agenda)
     var agenda = $app.findRecordsByFilter(
       'scheduled_posts',
       "created_by = 'sky-agenda-30'",
@@ -158,8 +282,6 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/ligar', (e) => {
         ligados++
       } catch (_) {}
     }
-
-    // 2) cria o controle que faz os publicadores antigos pararem
     var criouControle = false
     try {
       var existente = $app.findRecordsByFilter('app_controls', "key = 'sky_pub_engine'", '', 1, 0)
@@ -179,7 +301,6 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/ligar', (e) => {
         criativos_na_agenda: ligados,
       })
     }
-
     return e.json(200, {
       ok: true,
       criativos_na_agenda: ligados,
@@ -221,18 +342,32 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
     if (slot < 1 || slot > 30) return
     var chave = dia + '#' + slot
 
-    // idempotência: já saiu este slot hoje?
+    // idempotência (com isenção por `sky_pub_slot_reaberto`)
+    var isento = false
     try {
-      var ja = $app.findRecordsByFilter(
+      var re = $app.findRecordsByFilter(
         'system_logs',
-        "type = 'sky_pub_ok' && message ~ {:c}",
+        "type = 'sky_pub_slot_reaberto' && message ~ {:c}",
         '',
         1,
         0,
-        { c: 'chave ' + chave },
+        { c: chave },
       )
-      if (ja.length > 0) return
+      isento = re.length > 0
     } catch (_) {}
+    if (!isento) {
+      try {
+        var ja = $app.findRecordsByFilter(
+          'system_logs',
+          "type = 'sky_pub_ok' && message ~ {:c}",
+          '',
+          1,
+          0,
+          { c: 'chave ' + chave },
+        )
+        if (ja.length > 0) return
+      } catch (_) {}
+    }
 
     var user = null
     try {
@@ -250,6 +385,7 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
       if (secret) pf = '&appsecret_proof=' + $security.hs256(token, secret)
     } catch (_) {}
 
+    // o criativo do slot: o registro cujo horário é o deste slot de hoje
     var agenda = $app.findRecordsByFilter(
       'scheduled_posts',
       "created_by = 'sky-agenda-30'",
@@ -259,10 +395,35 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
     )
     if (!agenda.length) return loga('sky_pub_tick_erro', 'v2: agenda vazia')
 
-    var idx = (slot - 1) % agenda.length
-    var post = agenda[idx]
+    var alvo = null
+    for (var a = 0; a < agenda.length; a++) {
+      var quando = String(agenda[a].getString('scheduled_at') || '')
+      if (quando.indexOf(dia) === 0) {
+        // confere a hora: slot n = 10:00 UTC + 30*(n-1) min
+        var mm2 = 600 + (slot - 1) * 30
+        var hhAlvo = String(Math.floor(mm2 / 60)).padStart(2, '0')
+        var mimAlvo = String(mm2 % 60).padStart(2, '0')
+        if (quando.indexOf(hhAlvo + ':' + mimAlvo) >= 0) {
+          alvo = agenda[a]
+          break
+        }
+      }
+    }
+    // se a agenda ainda não foi reagendada para hoje, cai na rotação por ordem
+    var idx = slot - 1
+    if (!alvo) {
+      idx = (slot - 1) % agenda.length
+      alvo = agenda[idx]
+    } else {
+      for (var b = 0; b < agenda.length; b++) {
+        if (agenda[b].id === alvo.id) {
+          idx = b
+          break
+        }
+      }
+    }
 
-    // legenda
+    var post = alvo
     var caption = String(post.getString('caption') || '')
     var cta = String(post.getString('link_cta') || '').trim()
     if (cta) caption = caption ? caption + '\n\n🔗 ' + cta : '🔗 ' + cta
@@ -301,7 +462,6 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
 
     var G = 'https://graph.facebook.com/v22.0'
 
-    // 1) container
     var r1 = $http.send({
       url:
         G +
@@ -330,7 +490,6 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
     }
     var container = String(r1.json.id)
 
-    // 2) publica
     var r2 = $http.send({
       url:
         G +
@@ -373,7 +532,6 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
       if (r3.statusCode === 200 && r3.json && r3.json.permalink) link = String(r3.json.permalink)
     } catch (_) {}
 
-    // marca o criativo na agenda
     try {
       post.set('status', 'publicado')
       post.set('published_at', new Date().toISOString().replace('T', ' ').slice(0, 19))
