@@ -240,6 +240,39 @@ routerAdd('GET', '/backend/v1/bia/sky/publicar', (e) => {
     }
     var container = String(r1.json.id)
 
+    // ESPERA O CONTAINER FICAR PRONTO (11/12): publicar imediatamente devolve
+    // "Media ID is not available". Consulta o status ate FINISHED.
+    var estado = ''
+    for (var tent = 0; tent < 15; tent++) {
+      var rc = $http.send({
+        url:
+          G +
+          '/' +
+          encodeURIComponent(container) +
+          '?fields=status_code&access_token=' +
+          encodeURIComponent(token) +
+          pf,
+        method: 'GET',
+        timeout: 25,
+      })
+      if (rc.statusCode === 200 && rc.json && rc.json.status_code) {
+        estado = String(rc.json.status_code)
+        if (estado === 'FINISHED') break
+        if (estado === 'ERROR' || estado === 'EXPIRED') {
+          return e.json(200, { ok: false, etapa: 'container', erro: 'estado ' + estado })
+        }
+      }
+      var t0 = Date.now()
+      while (Date.now() - t0 < 2000) {}
+    }
+    if (estado !== 'FINISHED') {
+      return e.json(200, {
+        ok: false,
+        etapa: 'container',
+        erro: 'nao ficou pronto: ' + (estado || '?'),
+      })
+    }
+
     var r2 = $http.send({
       url:
         G +
