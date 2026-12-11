@@ -71,7 +71,7 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/status', (e) => {
       try {
         var ok = $app.findRecordsByFilter(
           'system_logs',
-          "type = 'sky_pub_ok' && message ~ {:c}",
+          "type = 'sky_pub_v2_ok' && message ~ {:c}",
           '',
           1,
           0,
@@ -371,7 +371,7 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
       try {
         var ja = $app.findRecordsByFilter(
           'system_logs',
-          "type = 'sky_pub_ok' && message ~ {:c}",
+          "type = 'sky_pub_v2_ok' && message ~ {:c}",
           '',
           1,
           0,
@@ -543,7 +543,7 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
       $app.saveNoValidate(post)
     } catch (_) {}
 
-    loga('sky_pub_ok', 'publicado slot ' + slot + ' criativo ' + (idx + 1) + ' chave ' + chave, {
+    loga('sky_pub_v2_ok', 'publicado slot ' + slot + ' criativo ' + (idx + 1) + ' chave ' + chave, {
       n: idx + 1,
       slot: slot,
       chave: chave,
