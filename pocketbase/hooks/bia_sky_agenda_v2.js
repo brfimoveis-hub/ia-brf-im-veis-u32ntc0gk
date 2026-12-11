@@ -386,6 +386,45 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
     }
     var container = String(r1.json.id)
 
+    // ESPERA O CONTAINER FICAR PRONTO (corrigido 11/12): o media_publish chamado
+    // imediatamente devolvia "Media ID is not available". A Meta precisa
+    // processar a imagem antes; consultamos o status até dar FINISHED.
+    var estado = ''
+    for (var tent = 0; tent < 15; tent++) {
+      var rc = $http.send({
+        url:
+          G +
+          '/' +
+          encodeURIComponent(container) +
+          '?fields=status_code&access_token=' +
+          encodeURIComponent(token) +
+          pf,
+        method: 'GET',
+        timeout: 25,
+      })
+      if (rc.statusCode === 200 && rc.json && rc.json.status_code) {
+        estado = String(rc.json.status_code)
+        if (estado === 'FINISHED') break
+        if (estado === 'ERROR' || estado === 'EXPIRED') {
+          return loga('sky_pub_tick_erro', 'v2 container estado ' + estado, {
+            slot: slot,
+            criativo: idx + 1,
+            chave: chave,
+          })
+        }
+      }
+      var t0 = Date.now()
+      while (Date.now() - t0 < 2000) {}
+    }
+    if (estado !== 'FINISHED') {
+      return loga('sky_pub_tick_erro', 'v2 container nao ficou pronto: ' + (estado || '?'), {
+        slot: slot,
+        criativo: idx + 1,
+        chave: chave,
+        container: container,
+      })
+    }
+
     var r2 = $http.send({
       url:
         G +
