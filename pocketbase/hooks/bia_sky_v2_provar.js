@@ -1,13 +1,12 @@
-// PROVA DO MOTOR v2 SEM ESPERAR AS 07:00 (11/12/2026, Vini)
+// PROVA DE UM SLOT DO MOTOR v2 SEM PUBLICAR (11/12/2026, Vini)
 //
 // GET /backend/v1/bia/sky/v2/provar?k=...&slot=5
 //
-// Roda a MESMA lógica do cron para o slot pedido, mas sem publicar de fato:
-// escolhe o criativo daquele slot de hoje, lê a foto (campo JSON em BYTES) e
-// cria o CONTAINER na Meta (que baixa a imagem e valida a legenda). Nada
-// aparece no perfil — o container expira sozinho.
+// Roda a MESMA seleção do cron para o slot pedido, lê a foto (campo JSON em
+// BYTES) e cria o CONTAINER na Meta — que baixa a imagem e valida a legenda.
+// Nada aparece no perfil: o container expira sozinho.
 //
-// Serve para provar, antes das 07:00, que o motor v2 vai conseguir publicar.
+// Serve para provar antes das 07:00 que o motor v2 vai conseguir publicar.
 routerAdd('GET', '/backend/v1/bia/sky/v2/provar', (e) => {
   try {
     var q = e.request.url.query()
@@ -19,12 +18,21 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/provar', (e) => {
     if (slot > 30) slot = 30
 
     var br = new Date(new Date().getTime() - 3 * 3600 * 1000)
-    var dia =
-      br.getUTCFullYear() +
+    var p = function (n) {
+      return String(n).padStart(2, '0')
+    }
+    var baseUtc = Date.UTC(br.getUTCFullYear(), br.getUTCMonth(), br.getUTCDate(), 10, 0, 0)
+    var alvoDate = new Date(baseUtc + (slot - 1) * 30 * 60 * 1000)
+    var alvoIso =
+      alvoDate.getUTCFullYear() +
       '-' +
-      String(br.getUTCMonth() + 1).padStart(2, '0') +
+      p(alvoDate.getUTCMonth() + 1) +
       '-' +
-      String(br.getUTCDate()).padStart(2, '0')
+      p(alvoDate.getUTCDate()) +
+      ' ' +
+      p(alvoDate.getUTCHours()) +
+      ':' +
+      p(alvoDate.getUTCMinutes())
 
     var us = $app.findRecordsByFilter('users', "email = 'brfimoveis@gmail.com'", '', 1, 0)
     if (!us || !us.length) return e.json(200, { ok: false, erro: 'usuario nao encontrado' })
@@ -46,20 +54,17 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/provar', (e) => {
     )
     if (!agenda.length) return e.json(200, { ok: false, erro: 'agenda vazia' })
 
-    var mmAlvo = 600 + (slot - 1) * 30
-    var hhAlvo = String(Math.floor(mmAlvo / 60)).padStart(2, '0')
-    var mimAlvo = String(mmAlvo % 60).padStart(2, '0')
-
     var post = null
     var idx = -1
     for (var a = 0; a < agenda.length; a++) {
       var quando = String(agenda[a].getString('scheduled_at') || '')
-      if (quando.indexOf(dia) === 0 && quando.indexOf(hhAlvo + ':' + mimAlvo) >= 0) {
+      if (quando.indexOf(alvoIso) === 0) {
         post = agenda[a]
         idx = a
         break
       }
     }
+    var achou = !!post
     if (!post) {
       idx = (slot - 1) % agenda.length
       post = agenda[idx]
@@ -116,7 +121,8 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/provar', (e) => {
 
     var out = {
       slot: slot,
-      horario_utc: hhAlvo + ':' + mimAlvo,
+      horario_alvo_utc: alvoIso,
+      achou_no_horario: achou,
       criativo: idx + 1,
       caption_chars: caption.length,
       foto_chars: url.length,
@@ -124,9 +130,7 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/provar', (e) => {
       nada_publicado: true,
     }
     if (r1.statusCode >= 200 && r1.statusCode < 300 && r1.json && r1.json.id) {
-      out.ok = true
       out.container_id = String(r1.json.id)
-      // consulta o estado do container
       var st = ''
       for (var t = 0; t < 8; t++) {
         var r2 = $http.send({
@@ -151,7 +155,7 @@ routerAdd('GET', '/backend/v1/bia/sky/v2/provar', (e) => {
       out.ok = st === 'FINISHED'
       out.veredito =
         st === 'FINISHED'
-          ? 'PROVADO: o motor v2 consegue publicar este slot. A Meta baixou a foto e aceitou a legenda.'
+          ? 'PROVADO: a Meta baixou a foto e aceitou a legenda neste slot.'
           : 'container criado, estado ' + (st || 'desconhecido')
     } else {
       out.ok = false
