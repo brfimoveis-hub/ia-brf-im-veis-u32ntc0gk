@@ -6709,7 +6709,7 @@ ${safePropertyContext}`
 Critérios essenciais e regras obrigatórias de avaliação:
 ${focusPropValidationInfo}
 1. VALIDAÇÃO DE PREÇO E DADOS: Valide sempre e exclusivamente contra o dossiê e cadastro do imóvel/lançamento em foco acima! NUNCA compare com tabela de outro lançamento nem com Vistage global quando o foco for outro imóvel.
-2. PEDIDO DE EBOOK/TABELA/MATERIAL: Se o cliente pediu ebook, tabela ou material do empreendimento, a Bia fornecer os valores "a partir de" vigentes e o link da página oficial é CORRETO e OBRIGATÓRIO. É expressamente PROIBIDO reprovar a Bia por entregar link oficial do lançamento/imóvel quando solicitado!
+2. PEDIDO DE EBOOK/TABELA/MATERIAL/LANDING PAGE: Se o cliente pediu ebook, tabela, material, landing page ou página do empreendimento (incl. link oficial em lancamentos.conectaimob.app.br), entregar esse material É A RESPOSTA CORRETA. Aprovar a resposta que entrega o material MESMO SEM os valores "a partir de" — é expressamente PROIBIDO reprovar a Bia por falta de valores "a partir de" quando o pedido era material/link; é expressamente PROIBIDO reprovar a Bia por entregar link oficial do lançamento/imóvel quando solicitado!
 3. PEDIDO DE VISITA É FECHAMENTO: A Bia tratar pedido de visita como fechamento e vitória é CORRETO e OBRIGATÓRIO (Art. 3 item 6 da Constituição v2.0). É expressamente PROIBIDO reprovar a Bia por confirmar visita/fechamento!
 3. Saudação e Apresentação: Exigir saudação temporal (Bom dia/Boa tarde/Boa noite) e apresentação "Bia, da BRF Imóveis" APENAS na primeiríssima mensagem da Bia (hoursSinceLastAiMsg >= 24 ou primeira interação: ${isFirstAiMessageOrAfter24h ? 'SIM, É PRIMEIRA MENSAGEM' : 'NÃO, É DIÁLOGO EM ANDAMENTO'}). Se a conversa já está no MEIO do diálogo (interação contínua, hoursSinceLastAiMsg < 24), é PROIBIDO reprovar por ausência de saudação ou por falta de apresentação "Bia, da BRF Imóveis". Diálogo contínuo DEVE ir direto ao ponto!
 4. Identificação padrão: "Bia, da BRF Imóveis" se ela for se apresentar na 1ª mensagem.
@@ -6779,6 +6779,23 @@ Motivos: <descreva sucintamente em 1 a 2 linhas o que corrigir>`
                 (temNumeroReal && (temCondicao || temNomeDoImovel)) ||
                 (temNomeDoImovel && temDadoImovel)
               )
+            }
+
+            // GUARDA 0.1 — 12/12/2026 (v0.0.1918): pedido de EBOOK/LANDING/MATERIAL do
+            // lançamento em foco. A resposta que ENTREGA o material (link oficial,
+            // ex.: lancamentos.conectaimob.app.br do SKY) é CORRETA MESMO SEM os
+            // valores "a partir de" — a Mãe IA não pode reprová-la só por falta de
+            // valores. Alucinação/link inválido continua sendo hard violation.
+            if (
+              !isApproved &&
+              isEbookOrTableRequested &&
+              matchedLaunch &&
+              /https?:\/\/\S*lancamentos\.conectaimob\.app\.br/i.test(responseText)
+            ) {
+              console.log(
+                '[AI_REPLY] [MÃE IA] Anulando reprovação: cliente pediu e-book/landing/material do lançamento em foco e a Bia entregou o material (link oficial) — falta de valores "a partir de" não reprova.',
+              )
+              isApproved = true
             }
 
             // CORREÇÃO 01/12/2026 (v0.0.1614):
@@ -7016,7 +7033,11 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
               const cleanUrl = rawUrl.toLowerCase().replace(/[\.,;:!\?]+$/, '')
 
               // ALLOWLIST: Legitimate non-property links (YouTube channel BRF, WhatsApp, social networks, PocketBase file downloads)
+              // 12/12/2026 (v0.0.1918): lancamentos.conectaimob.app.br é a página OFICIAL de lançamentos
+              // (ex.: landing do SKY - Agronômica). NÃO pode ser removida como "link desconhecido".
+              const isOfficialLaunchUrl = cleanUrl.includes('lancamentos.conectaimob.app.br/')
               const isAllowlistedUrl =
+                isOfficialLaunchUrl ||
                 cleanUrl.includes('/api/files/') ||
                 cleanUrl.includes('youtube.com/channel/uca2jsoitvtf8vkgwg65yh_g') ||
                 cleanUrl.includes('youtube.com/@maurofenglerbrf') ||
