@@ -202,7 +202,7 @@ cronAdd('cron_publish_scheduled_posts', '*/5 * * * *', () => {
   }
 
   // Publica no Instagram (fluxo oficial em 2 etapas). Retorna { success, postId?, permalink?, error?, expiredToken? }
-  function publishToInstagram(igBizId, token, caption, imageUrl) {
+  function publishToInstagram(igBizId, token, caption, imageUrl, proof) {
     if (!igBizId) {
       return {
         success: false,
@@ -230,7 +230,8 @@ cronAdd('cron_publish_scheduled_posts', '*/5 * * * *', () => {
           '&caption=' +
           encodeURIComponent(caption) +
           '&access_token=' +
-          encodeURIComponent(token),
+          encodeURIComponent(token) +
+          (proof || ''),
         method: 'POST',
         timeout: 60,
       })
@@ -262,7 +263,8 @@ cronAdd('cron_publish_scheduled_posts', '*/5 * * * *', () => {
           '/media_publish?creation_id=' +
           encodeURIComponent(creationId) +
           '&access_token=' +
-          encodeURIComponent(token),
+          encodeURIComponent(token) +
+          (proof || ''),
         method: 'POST',
         timeout: 30,
       })
@@ -287,7 +289,8 @@ cronAdd('cron_publish_scheduled_posts', '*/5 * * * *', () => {
             'https://graph.facebook.com/v22.0/' +
             encodeURIComponent(publishedMediaId) +
             '?fields=permalink&access_token=' +
-            encodeURIComponent(token),
+            encodeURIComponent(token) +
+            (proof || ''),
           method: 'GET',
           timeout: 10,
         })
@@ -357,6 +360,12 @@ cronAdd('cron_publish_scheduled_posts', '*/5 * * * *', () => {
     var tokenStatus = (user.getString('meta_token_status') || '').trim()
     var igBizId = (user.getString('meta_instagram_business_id') || '').trim()
     var igToken = pageToken || oauthUserToken
+    // CORREÇÃO 11/12: o app Meta exige appsecret_proof em TODA chamada do servidor.
+    var appSecret = (user.getString('meta_app_secret') || '').trim()
+    var igProof = ''
+    try {
+      if (appSecret && igToken) igProof = '&appsecret_proof=' + $security.hs256(igToken, appSecret)
+    } catch (_) {}
 
     var caption = buildFullCaption(post.getString('caption'), post.getString('link_cta'))
     var imageUrl = resolvePostImageUrl(post)
@@ -388,7 +397,7 @@ cronAdd('cron_publish_scheduled_posts', '*/5 * * * *', () => {
           post.set('fb_permalink', r.permalink || '')
         }
       } else {
-        r = publishToInstagram(igBizId, igToken, caption, imageUrl)
+        r = publishToInstagram(igBizId, igToken, caption, imageUrl, igProof)
         if (r.success) {
           post.set('ig_post_id', r.postId || '')
           post.set('ig_permalink', r.permalink || '')
