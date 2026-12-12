@@ -43,6 +43,7 @@ import PrivacyPolicy from './pages/PrivacyPolicy'
 import VistageLandingPage from './pages/VistageLandingPage'
 import VistageLandingPublic from './pages/VistageLandingPublic'
 import SkyLandingPublic from './pages/SkyLandingPublic'
+import ConfiguracoesCore from './pages/ConfiguracoesCore'
 
 const PageLoader = () => (
   <div className="flex h-[calc(100vh-4rem)] w-full items-center justify-center">
@@ -359,6 +360,18 @@ const router = createBrowserRouter([
                     <SettingsConnections />
                   </ErrorBoundary>
                 ),
+              },
+              {
+                path: 'configuracoes/*',
+                element: (
+                  <ErrorBoundary>
+                    <ConfiguracoesCore />
+                  </ErrorBoundary>
+                ),
+              },
+              {
+                path: 'configuracoes',
+                element: <Navigate to="/configuracoes/conexoes/meta-capi" replace />,
               },
               {
                 path: 'settings/ai',

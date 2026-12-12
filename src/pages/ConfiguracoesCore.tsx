@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate, Link, useLocation } from 'react-router-dom'
 import { MetaCapiConfig } from './MetaCapiConfig'
+import { MetaControlCopy } from './settings/MetaControlCopy'
 
 ConfiguracoesCore.displayName = 'ConfiguracoesCore'
 export default function ConfiguracoesCore() {
@@ -21,12 +22,19 @@ export default function ConfiguracoesCore() {
             >
               Configurações Meta CAPI
             </Link>
+            <Link
+              to="/configuracoes/meta"
+              className={`justify-start px-4 py-2 rounded-md flex items-center gap-2 ${location.pathname === '/configuracoes/meta' ? 'bg-muted font-bold' : 'hover:bg-transparent hover:underline'}`}
+            >
+              Cópia de Controle Meta
+            </Link>
           </nav>
         </aside>
         <div className="flex-1 lg:max-w-3xl">
           <Routes>
             <Route path="/" element={<Navigate to="meta-capi" replace />} />
             <Route path="meta-capi" element={<MetaCapiConfig />} />
+            <Route path="meta" element={<MetaControlCopy />} />
           </Routes>
         </div>
       </div>

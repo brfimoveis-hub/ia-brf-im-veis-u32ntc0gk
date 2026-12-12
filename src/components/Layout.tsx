@@ -20,6 +20,7 @@ import {
   Building2,
   Trash2,
   Printer,
+  Facebook,
 } from 'lucide-react'
 import { BiaAvatar } from '@/components/common/BiaAvatar'
 import { Button } from '@/components/ui/button'
@@ -66,6 +67,7 @@ export default function Layout() {
     { name: 'Cartas Meta', path: '/cartas', icon: Printer },
     { name: 'Conexões', path: '/settings/connections', icon: Activity },
     { name: 'Configurações de IA', path: '/settings/ai', icon: Sparkles },
+    { name: 'Cópia de Controle Meta', path: '/configuracoes/meta', icon: Facebook },
   ]
 
   const SidebarContent = () => (
