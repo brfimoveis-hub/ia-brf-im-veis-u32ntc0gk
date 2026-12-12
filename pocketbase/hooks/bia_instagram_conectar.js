@@ -12,48 +12,77 @@
 //   1) user token curto  -> /oauth/access_token (long-lived, ~60 dias)
 //   2) long-lived        -> /me/accounts (page access token, não expira)
 //   3) page             -> /{page}/?fields=instagram_business_account
-// Sem isso o token morre em 1 hora e a publicação para sem explicação.
+//
+// ⚠️ REGRA DO JSVM (corrigida em 12/12/2026): nenhuma função ou variável de
+// TOPO. O PocketBase executa cada callback em um pool separado e o QA recusa
+// publicar o projeto inteiro quando encontra. Era o caso da `_formConectar`,
+// que travou a publicação da versão 0.0.1969. Cada handler agora monta o seu
+// HTML inline.
 //
 // SEGURANÇA: o token é digitado no SEU navegador e vai direto para este pod.
 // Não passa pelo chat, não fica no histórico, não é gravado em log.
 // ============================================================================
 
-function _formConectar(msg, cor) {
-  var aviso = msg
-    ? '<div class="av" style="background:' + (cor || '#fee') + '">' + msg + '</div>'
-    : ''
-  return (
-    '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conectar Instagram</title>' +
-    '<style>' +
-    'body{font-family:-apple-system,Segoe UI,sans-serif;max-width:560px;margin:40px auto;padding:0 20px;color:#18181b}' +
-    'h1{font-size:20px;margin:0 0 6px}p.s{color:#71717a;font-size:13px;margin:0 0 20px}' +
-    'label{display:block;font-size:13px;font-weight:600;margin:18px 0 6px}' +
-    'textarea,input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d4d4d8;border-radius:8px;font-family:ui-monospace,monospace;font-size:12px}' +
-    'textarea{height:120px;resize:vertical}' +
-    'button{margin-top:20px;width:100%;padding:14px;background:#0f172a;color:#fff;border:0;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer}' +
-    '.av{padding:12px;border-radius:8px;font-size:13px;margin-bottom:16px;line-height:1.5}' +
-    '.ok{background:#dcfce7}.bad{background:#fee2e2}' +
-    '</style>' +
-    '<h1>Conectar o Instagram</h1>' +
-    '<p class="s">Cole aqui o token do Graph API Explorer. Ele é trocado por um token permanente e não fica no histórico do chat.</p>' +
-    aviso +
-    '<form method="POST" action="/backend/v1/bia/instagram/conectar">' +
-    '<label>Token de acesso (começa com EAA...)</label>' +
-    '<textarea name="token" required placeholder="EAAxxxxxxxxx..."></textarea>' +
-    '<label>ID da Página do Facebook</label>' +
-    '<input name="page_id" value="1401557100168686">' +
-    '<button type="submit">Conectar</button>' +
-    '</form>' +
-    '<p class="s" style="margin-top:18px">O token é usado uma vez para gerar o token permanente da Página. Não é gravado em log.</p>' +
-    '</html>'
-  )
-}
-
 routerAdd('GET', '/backend/v1/bia/instagram/conectar', (e) => {
-  return e.html(200, _formConectar(''))
+  return e.html(
+    200,
+    '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conectar Instagram</title>' +
+      '<style>' +
+      'body{font-family:-apple-system,Segoe UI,sans-serif;max-width:560px;margin:40px auto;padding:0 20px;color:#18181b}' +
+      'h1{font-size:20px;margin:0 0 6px}p.s{color:#71717a;font-size:13px;margin:0 0 20px}' +
+      'label{display:block;font-size:13px;font-weight:600;margin:18px 0 6px}' +
+      'textarea,input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d4d4d8;border-radius:8px;font-family:ui-monospace,monospace;font-size:12px}' +
+      'textarea{height:120px;resize:vertical}' +
+      'button{margin-top:20px;width:100%;padding:14px;background:#0f172a;color:#fff;border:0;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer}' +
+      '</style>' +
+      '<h1>Conectar o Instagram</h1>' +
+      '<p class="s">Cole aqui o token do Graph API Explorer. Ele é trocado por um token permanente e não fica no histórico do chat.</p>' +
+      '<form method="POST" action="/backend/v1/bia/instagram/conectar">' +
+      '<label>Token de acesso (começa com EAA...)</label>' +
+      '<textarea name="token" required placeholder="EAAxxxxxxxxx..."></textarea>' +
+      '<label>ID da Página do Facebook</label>' +
+      '<input name="page_id" value="1401557100168686">' +
+      '<button type="submit">Conectar</button>' +
+      '</form>' +
+      '<p class="s" style="margin-top:18px">O token é usado uma vez para gerar o token permanente da Página. Não é gravado em log.</p>' +
+      '</html>',
+  )
 })
 
 routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
+  // monta o formulário de novo com o aviso — inline, sem função de topo
+  function formCom(msg, cor) {
+    var aviso = msg
+      ? '<div class="av" style="background:' +
+        (cor || '#fee2e2') +
+        ';padding:12px;border-radius:8px;font-size:13px;margin-bottom:16px;line-height:1.5">' +
+        msg +
+        '</div>'
+      : ''
+    return (
+      '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conectar Instagram</title>' +
+      '<style>' +
+      'body{font-family:-apple-system,Segoe UI,sans-serif;max-width:560px;margin:40px auto;padding:0 20px;color:#18181b}' +
+      'h1{font-size:20px;margin:0 0 6px}p.s{color:#71717a;font-size:13px;margin:0 0 20px}' +
+      'label{display:block;font-size:13px;font-weight:600;margin:18px 0 6px}' +
+      'textarea,input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d4d4d8;border-radius:8px;font-family:ui-monospace,monospace;font-size:12px}' +
+      'textarea{height:120px;resize:vertical}' +
+      'button{margin-top:20px;width:100%;padding:14px;background:#0f172a;color:#fff;border:0;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer}' +
+      '.av{padding:12px;border-radius:8px;font-size:13px;margin-bottom:8px;line-height:1.5}' +
+      '</style>' +
+      '<h1>Conectar o Instagram</h1>' +
+      '<p class="s">Cole o token do Graph API Explorer. Ele é trocado por um token permanente e não fica no histórico do chat.</p>' +
+      aviso +
+      '<form method="POST" action="/backend/v1/bia/instagram/conectar">' +
+      '<label>Token de acesso (começa com EAA...)</label>' +
+      '<textarea name="token" required placeholder="EAAxxxxxxxxx..."></textarea>' +
+      '<label>ID da Página do Facebook</label>' +
+      '<input name="page_id" value="1401557100168686">' +
+      '<button type="submit">Conectar</button>' +
+      '</form></html>'
+    )
+  }
+
   var linhas = []
   function log(nome, ok, detalhe) {
     linhas.push(
@@ -76,24 +105,20 @@ routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
     var tokenCurto = String(body.token || '').trim()
     var pageId = String(body.page_id || '').trim() || '1401557100168686'
 
-    if (!tokenCurto) {
-      return e.html(400, _formConectar('Cole o token.', '#fee2e2'))
-    }
+    if (!tokenCurto) return e.html(400, formCom('Cole o token.'))
 
     var user = null
     try {
       var us = $app.findRecordsByFilter('users', "email != ''", '-created', 1, 0)
       if (us && us.length > 0) user = us[0]
     } catch (_) {}
-    if (!user) return e.html(400, _formConectar('Usuário não encontrado.', '#fee2e2'))
+    if (!user) return e.html(400, formCom('Usuário não encontrado.'))
 
     var appId = String(user.getString('meta_app_id') || '').trim()
     var appSecret = String(user.getString('meta_app_secret') || '').trim()
-    if (!appId || !appSecret) {
-      return e.html(400, _formConectar('App ID ou App Secret ausente no CRM.', '#fee2e2'))
-    }
+    if (!appId || !appSecret) return e.html(400, formCom('App ID ou App Secret ausente no CRM.'))
 
-    // ------------------------------------------- 1) token longo (60 dias)
+    // 1) token longo (60 dias)
     var tokenLongo = tokenCurto
     try {
       var r1 = $http.send({
@@ -122,7 +147,7 @@ routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
       log('Token de longa duração', false, String(err1).substring(0, 120))
     }
 
-    // ------------------------------------ 2) token da PÁGINA (permanente)
+    // 2) token da PÁGINA
     var pageToken = ''
     var pageNome = ''
     try {
@@ -163,7 +188,7 @@ routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
     if (!pageToken) {
       return e.html(
         400,
-        _formConectar(
+        formCom(
           linhas.join('') +
             '<div class="av" style="background:#fee2e2">Não consegui obter o token da Página. Confira se você é administrador da Página BRF Imóveis.</div>',
         ),
@@ -171,7 +196,7 @@ routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
     }
     log('Token da Página', true, 'obtido' + (pageNome ? ' (' + pageNome + ')' : ''))
 
-    // --------------------------- 3) conta do Instagram ligada à Página
+    // 3) conta do Instagram ligada à Página
     var igBizId = ''
     var igUser = ''
     try {
@@ -195,8 +220,7 @@ routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
       log('Instagram vinculado', false, String(err3).substring(0, 120))
     }
 
-    // ------------------------------------- 4) TESTE REAL: consultar a cota
-    var cota = 'nao testada'
+    // 4) TESTE REAL: cota de publicação
     var podePublicar = false
     if (igBizId) {
       try {
@@ -214,13 +238,15 @@ routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
         if (r4 && r4.statusCode === 200 && r4.json && r4.json.data && r4.json.data[0]) {
           var d0 = r4.json.data[0]
           podePublicar = true
-          cota =
+          log(
+            'Cota de publicação',
+            true,
             'usado ' +
-            d0.quota_usage +
-            ' de ' +
-            (d0.config ? d0.config.quota_total : '?') +
-            ' em 24h'
-          log('Cota de publicação', true, cota)
+              d0.quota_usage +
+              ' de ' +
+              (d0.config ? d0.config.quota_total : '?') +
+              ' em 24h',
+          )
         } else {
           var e4 = ''
           try {
@@ -233,7 +259,7 @@ routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
       }
     }
 
-    // ------------------------------------------------------------ gravar
+    // gravar
     try {
       user.set('meta_instagram_page_token', pageToken)
       user.set('meta_page_access_token', pageToken)
@@ -258,21 +284,21 @@ routerAdd('POST', '/backend/v1/bia/instagram/conectar', (e) => {
       )
     } catch (_) {}
 
-    var html =
+    return e.html(
+      200,
       '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conectado</title>' +
-      '<style>body{font-family:-apple-system,Segoe UI,sans-serif;max-width:560px;margin:40px auto;padding:0 20px;color:#18181b}' +
-      'h1{font-size:20px}.av{padding:12px;border-radius:8px;font-size:13px;margin-bottom:8px;line-height:1.5}' +
-      'a{display:block;margin-top:20px;text-align:center;padding:14px;background:#0f172a;color:#fff;border-radius:8px;text-decoration:none;font-weight:600}</style>' +
-      '<h1>' +
-      (podePublicar
-        ? '✅ Instagram conectado e PRONTO para publicar'
-        : '⚠️ Conectado, mas ainda falta algo') +
-      '</h1>' +
-      linhas.join('') +
-      '<a href="/backend/v1/bia/instagram/conectar">Voltar</a></html>'
-
-    return e.html(200, html)
+        '<style>body{font-family:-apple-system,Segoe UI,sans-serif;max-width:560px;margin:40px auto;padding:0 20px;color:#18181b}' +
+        'h1{font-size:20px}.av{padding:12px;border-radius:8px;font-size:13px;margin-bottom:8px;line-height:1.5}' +
+        'a{display:block;margin-top:20px;text-align:center;padding:14px;background:#0f172a;color:#fff;border-radius:8px;text-decoration:none;font-weight:600}</style>' +
+        '<h1>' +
+        (podePublicar
+          ? '✅ Instagram conectado e PRONTO para publicar'
+          : '⚠️ Conectado, mas ainda falta algo') +
+        '</h1>' +
+        linhas.join('') +
+        '<a href="/backend/v1/bia/instagram/conectar">Voltar</a></html>',
+    )
   } catch (fatal) {
-    return e.html(400, _formConectar('Erro: ' + String(fatal).substring(0, 200), '#fee2e2'))
+    return e.html(400, formCom('Erro: ' + String(fatal).substring(0, 200)))
   }
 })
