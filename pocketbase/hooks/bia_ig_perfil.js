@@ -2,13 +2,19 @@
 //
 // GET /backend/v1/bia/ig/perfil?k=brf-analista-2026
 //
-// Lê a bio do @brfimoveis: nome, biografia, site/link da bio e o que o
-// visitante vê antes de tocar em "Enviar mensagem".
+// Lê a bio do @brfimoveis: nome, biografia, site/link da bio e quantos
+// seguidores/posts tem. É o elo que liga o POST à BIA.
 //
-// POR QUE: o post do Instagram NÃO aceita link clicável na legenda. O
-// caminho que leva o cliente do post até a Bia é: legenda -> perfil ->
-// link da bio -> WhatsApp. Se a bio não tem o WhatsApp, o post chama e o
-// cliente não tem para onde ir.
+// POR QUE: o Instagram NÃO aceita link clicável na legenda de um post —
+// nenhum perfil tem isso. O caminho do cliente é:
+//     post (legenda com o convite) -> perfil -> botão "Enviar mensagem"
+//     ou o link da bio -> WhatsApp da Bia
+// Se a bio não leva ao WhatsApp nem tem mensagem direta ligada, o post
+// chama o cliente e não tem para onde mandá-lo.
+//
+// ⚠️ Corrigido em 12/12/2026: a versão anterior foi escrita com o operador
+// `filter(function(x){...})` dentro do e.json e o Hook falhou ao carregar
+// (404 na rota). Toda a lógica ficou em variáveis simples antes do retorno.
 routerAdd('GET', '/backend/v1/bia/ig/perfil', (e) => {
   try {
     var q = e.request.url.query()
@@ -21,6 +27,7 @@ routerAdd('GET', '/backend/v1/bia/ig/perfil', (e) => {
     var igId = String(us[0].getString('meta_instagram_business_id') || '').trim()
     var secret = String(us[0].getString('meta_app_secret') || '').trim()
     if (!token || !igId) return e.json(200, { ok: false, erro: 'credencial ausente' })
+
     var pf = ''
     try {
       if (secret) pf = '&appsecret_proof=' + $security.hs256(token, secret)
@@ -38,6 +45,7 @@ routerAdd('GET', '/backend/v1/bia/ig/perfil', (e) => {
       method: 'GET',
       timeout: 30,
     })
+
     if (r.statusCode < 200 || r.statusCode >= 300 || !r.json) {
       var erro = ''
       try {
@@ -45,9 +53,18 @@ routerAdd('GET', '/backend/v1/bia/ig/perfil', (e) => {
       } catch (_) {}
       return e.json(200, { ok: false, erro: erro.substring(0, 200), status: r.statusCode })
     }
+
     var bio = String(r.json.biography || '')
     var site = String(r.json.website || '')
-    var achouWa = site.indexOf('wa.me') !== -1 || site.indexOf('whatsapp') !== -1
+    var achouWa = false
+    if (site.indexOf('wa.me') !== -1) achouWa = true
+    if (site.indexOf('whatsapp') !== -1) achouWa = true
+    if (site.indexOf('99209') !== -1) achouWa = true
+
+    var veredito =
+      'ATENCAO: a bio NAO leva ao WhatsApp; o cliente que vem do post nao tem para onde ir'
+    if (achouWa) veredito = 'OK: a bio leva ao WhatsApp, o caminho do post ate a Bia esta fechado'
+
     return e.json(200, {
       ok: true,
       usuario: String(r.json.username || ''),
@@ -57,9 +74,7 @@ routerAdd('GET', '/backend/v1/bia/ig/perfil', (e) => {
       bio: bio,
       link_da_bio: site,
       link_da_bio_e_whatsapp: achouWa,
-      veredito: achouWa
-        ? 'a bio leva ao WhatsApp: o caminho do post ate a Bia esta fechado'
-        : 'ATENCAO: a bio NAO tem link de WhatsApp; o cliente que vem do post nao tem para onde ir',
+      veredito: veredito,
     })
   } catch (f) {
     return e.json(200, { ok: false, erro: String(f).substring(0, 250) })
