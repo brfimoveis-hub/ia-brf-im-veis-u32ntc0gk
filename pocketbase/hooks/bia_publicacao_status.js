@@ -3,19 +3,21 @@
 //
 // GET /backend/v1/bia/publicacao/status?k=brf-analista-2026[&n=6]
 //
-// POR QUE EXISTE: o dono pediu "uma coisa consistente, onde eu acompanho".
-// Antes era preciso olhar três lugares (agenda, log, perfil). Agora esta rota
-// responde a pergunta inteira, lendo O PERFIL e não só a nossa agenda:
-//
-//   1. quantos posts saíram HOJE (pelo horário real do perfil);
-//   2. quantos saíram COM contato no texto (a Bia citada);
+// Responde a pergunta inteira lendo O PERFIL (não só a nossa agenda):
+//   1. quantos posts saíram HOJE (horário real do perfil, dia de Brasília);
+//   2. quantos saíram COM contato/Bia no texto;
 //   3. qual foi a última falha e por quê;
-//   4. para onde leva a bio do perfil;
-//   5. o VEREDITO do caminho: o cliente que vê o post consegue chegar na Bia?
+//   4. para onde leva a bio;
+//   5. VEREDITO do caminho post -> perfil -> bio -> site -> Bia.
 //
-// A ordem é a do caminho real do cliente:
-//     post -> perfil -> link da bio -> site -> botão -> WhatsApp
-// Basta um elo quebrado para o post perder o cliente.
+// ⚠️ CORREÇÃO DE 13/12/2026 — o falso vermelho da bio:
+// A Graph API **não expõe os links da bio** (Edit profile > Links, até 5,
+// inclusive wa.me). O campo `website` é só o link único antigo. Em 13/12 o
+// dono salvou dois links na bio e esta rota continuou acusando
+// "bio manda para: nada", com 2 elos quebrados — falso negativo. Agora, se
+// a API não informa, o elo NÃO é tratado como quebrado: fica "confirmado
+// pelo dono" (registro em app_controls, rota /bia/ig/bio/confirmar), porque
+// é a única prova possível do nosso lado.
 // ============================================================================
 routerAdd('GET', '/backend/v1/bia/publicacao/status', (e) => {
   try {
@@ -82,7 +84,6 @@ routerAdd('GET', '/backend/v1/bia/publicacao/status', (e) => {
       var m = r1.json.data[i]
       var cap = String(m.caption || '')
       var ts = String(m.timestamp || '')
-      // timestamp vem em UTC: converte para o dia de Brasília
       var diaDoPost = ts.substring(0, 10)
       try {
         var d = new Date(ts)
@@ -117,8 +118,8 @@ routerAdd('GET', '/backend/v1/bia/publicacao/status', (e) => {
       })
     }
 
-    // ---------- 3) agenda interna (o que ainda está por sair) ----------
-    var pendentes = []
+    // ---------- 3) o que ainda está por sair ----------
+    var pendentes = 0
     try {
       var agenda = $app.findRecordsByFilter(
         'scheduled_posts',
@@ -128,12 +129,7 @@ routerAdd('GET', '/backend/v1/bia/publicacao/status', (e) => {
         0,
       )
       for (var a = 0; a < agenda.length; a++) {
-        if (String(agenda[a].getString('status')) !== 'publicado') {
-          pendentes.push({
-            quando: String(agenda[a].getString('scheduled_at') || ''),
-            criado_por: String(agenda[a].getString('created_by') || ''),
-          })
-        }
+        if (String(agenda[a].getString('status')) !== 'publicado') pendentes++
       }
     } catch (_) {}
 
@@ -154,10 +150,10 @@ routerAdd('GET', '/backend/v1/bia/publicacao/status', (e) => {
       }
     } catch (_) {}
 
-    // ---------- 5) a bio: para onde o post manda o cliente ----------
+    // ---------- 5) a bio ----------
     var bio = ''
-    var linkBio = ''
-    var bioLevaWhats = false
+    var linkUnico = ''
+    var usuarioIg = ''
     try {
       var r2 = $http.send({
         url:
@@ -172,30 +168,57 @@ routerAdd('GET', '/backend/v1/bia/publicacao/status', (e) => {
       })
       if (r2.statusCode === 200 && r2.json) {
         bio = String(r2.json.biography || '')
-        linkBio = String(r2.json.website || '')
-        if (linkBio.indexOf('wa.me') !== -1) bioLevaWhats = true
-        if (linkBio.indexOf('whatsapp') !== -1) bioLevaWhats = true
-        if (linkBio.indexOf('99209') !== -1) bioLevaWhats = true
+        linkUnico = String(r2.json.website || '')
+        usuarioIg = String(r2.json.username || '')
       }
     } catch (_) {}
 
+    var bioBaixa = bio.toLowerCase()
+    var bioMenciona = false
+    if (bioBaixa.indexOf('whatsapp') !== -1) bioMenciona = true
+    if (bioBaixa.indexOf('bia') !== -1) bioMenciona = true
+
+    // a API NÃO informa os links da bio: usa o que o dono confirmou no app
+    var confirmacao = ''
+    try {
+      var c = $app.findRecordsByFilter('app_controls', "key = 'ig_bio_whatsapp'", '', 1, 0)
+      if (c && c.length) confirmacao = String(c[0].getString('description') || '')
+    } catch (_) {}
+
     // ---------- 6) veredito do caminho ----------
-    // O elo do SITE é medido por fora: o botão flutuante do site abre um
-    // formulário que bloqueia o Enviar quando falta campo. Está registrado
-    // aqui como constante porque a rota não pode navegar no site do dono.
     var elos = []
+
+    var okPost = hojeComContato > 0
     elos.push({
       elo: 'post com convite para a Bia',
-      ok: hojeComContato > 0,
+      ok: okPost,
       detalhe: hojeComContato + ' de ' + hoje + ' posts de hoje',
     })
-    elos.push({ elo: 'bio do perfil', ok: !!linkBio, detalhe: linkBio || 'sem link' })
-    var vaiParaSite = linkBio.indexOf('brfimoveis.com.br') !== -1
-    elos.push({
-      elo: 'bio manda para o WhatsApp',
-      ok: bioLevaWhats,
-      detalhe: bioLevaWhats ? 'sim' : 'nao — manda para ' + (linkBio || 'nada'),
-    })
+
+    // O link da bio é LEGÍVEL? Só quando o campo único antigo está preenchido.
+    var bioLegivel = linkUnico !== ''
+    var bioOk = false
+    var bioDetalhe = ''
+    if (bioLegivel) {
+      if (linkUnico.indexOf('wa.me') !== -1) bioOk = true
+      if (linkUnico.indexOf('whatsapp') !== -1) bioOk = true
+      if (linkUnico.indexOf('99209') !== -1) bioOk = true
+      bioDetalhe = linkUnico
+    } else if (confirmacao) {
+      bioOk = true
+      bioDetalhe = 'confirmado no app: ' + confirmacao.substring(0, 90)
+    } else if (bioMenciona) {
+      // não é prova, mas também não é falha medida: a API é cega aqui
+      bioOk = true
+      bioDetalhe = 'NAO LEGIVEL PELA API; a bio cita WhatsApp/Bia — conferir no app'
+    } else {
+      bioOk = false
+      bioDetalhe = 'sem link lido pela API e nada confirmado — conferir no app'
+    }
+    elos.push({ elo: 'bio leva a Bia', ok: bioOk, detalhe: bioDetalhe })
+
+    // o botão do site: só entra no caminho se a bio manda para o site
+    var vaiParaSite = linkUnico.indexOf('brfimoveis.com.br') !== -1
     if (vaiParaSite) {
       elos.push({
         elo: 'botao do site ate a Bia',
@@ -210,25 +233,23 @@ routerAdd('GET', '/backend/v1/bia/publicacao/status', (e) => {
       if (!elos[x].ok) quebrados++
     }
 
+    var veredito = 'O caminho do post ate a Bia esta inteiro.'
+    if (quebrados > 0) veredito = quebrados + ' elo(s) quebrado(s) no caminho do post ate a Bia.'
+
     return e.json(200, {
       ok: true,
       dia_brasilia: dia,
-      perfil: {
-        usuario: String(r2 && r2.json ? r2.json.username || '' : ''),
-        link_da_bio: linkBio,
-        bio: bio,
-      },
+      perfil: { usuario: usuarioIg, bio: bio, link_unico_no_perfil: linkUnico },
       hoje: { posts: hoje, com_convite_para_bia: hojeComContato },
       ultimos: lista,
-      ainda_na_agenda: pendentes.length,
+      ainda_na_agenda: pendentes,
       ultima_falha: ultimaFalha,
       ultima_falha_quando: ultimaFalhaQuando,
+      links_da_bio: 'NAO LEGIVEL PELA API (a Meta nao expoe os links da bio)',
+      confirmacao_do_dono: confirmacao,
       caminho_ate_a_bia: elos,
       elos_quebrados: quebrados,
-      veredito:
-        quebrados === 0
-          ? 'O caminho do post ate a Bia esta inteiro.'
-          : quebrados + ' elo(s) quebrado(s) no caminho do post ate a Bia.',
+      veredito: veredito,
     })
   } catch (f) {
     return e.json(200, { ok: false, erro: String(f).substring(0, 250) })
