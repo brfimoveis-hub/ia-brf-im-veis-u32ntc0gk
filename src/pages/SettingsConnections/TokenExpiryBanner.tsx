@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button'
 import pb from '@/lib/pocketbase/client'
 import { useAuth } from '@/hooks/use-auth'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 interface SystemHealthToken {
   status?: string
@@ -50,15 +51,7 @@ const REFRESH_INTERVAL_MS = 5 * 60 * 1000
 
 const formatExpiryDate = (iso?: string) => {
   if (!iso) return ''
-  const d = new Date(iso)
-  if (isNaN(d.getTime())) return ''
-  return d.toLocaleString('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+  return formatDateTimeBr(iso)
 }
 
 /**

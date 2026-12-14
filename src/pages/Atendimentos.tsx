@@ -184,6 +184,15 @@ function ChannelBadge({ channel }: { channel?: string }) {
 // do Mauro pode estar em outro fuso/idioma e exibir errado. Fixar o fuso garante
 // que o horário mostrado bata com a hora real da conversa.
 const TZ_BR = 'America/Sao_Paulo'
+const WEEKDAY_IDX: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+}
 
 function parseBrParts(d: Date) {
   // Extrai as partes de data/hora JÁ convertidas para o fuso de São Paulo
@@ -234,7 +243,7 @@ function formatRelativeTime(dateString: string) {
   if (brDateString(date) === brDateString(new Date(now.getTime() - 86400000))) return 'Ontem'
   if (diffHours < 24 * 7) {
     const days = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
-    return days[date.getDay()]
+    return days[WEEKDAY_IDX[parseBrParts(date).weekday.slice(0, 3)] ?? 0]
   }
   const p = parseBrParts(date)
   return `${p.day}/${p.month}`
@@ -276,7 +285,7 @@ function formatDayDivider(dateString: string) {
       'SEXTA-FEIRA',
       'SÁBADO',
     ]
-    return days[date.getDay()]
+    return days[WEEKDAY_IDX[p.weekday.slice(0, 3)] ?? 0]
   }
 
   return date

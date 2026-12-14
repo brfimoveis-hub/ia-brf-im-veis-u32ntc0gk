@@ -92,6 +92,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { MaestroPanel } from '@/components/configuracoes/MaestroPanel'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 import { RegrasVigentesCard } from '@/components/settings/RegrasVigentesCard'
 import { RegrasHistoricoCard } from '@/components/settings/RegrasHistoricoCard'
 import {
@@ -153,18 +154,7 @@ function formatBytes(bytes?: number): string {
 
 function formatDate(dateStr?: string): string {
   if (!dateStr) return ''
-  try {
-    const d = new Date(dateStr)
-    return d.toLocaleDateString('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return dateStr
-  }
+  return formatDateTimeBr(dateStr)
 }
 
 function getFileIcon(name: string, mime?: string) {

@@ -8,6 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
+import { formatDateBr } from '@/lib/datetime-br'
 import {
   scanMetaAssets,
   updateAssetCleanupStatus,
@@ -897,7 +898,7 @@ export default function FaxinaAtivosMeta() {
                         <>
                           <span>•</span>
                           <span className="text-green-700 font-medium">
-                            Limpo em {new Date(asset.cleaned_at).toLocaleDateString('pt-BR')}
+                            Limpo em {formatDateBr(asset.cleaned_at)}
                           </span>
                         </>
                       )}

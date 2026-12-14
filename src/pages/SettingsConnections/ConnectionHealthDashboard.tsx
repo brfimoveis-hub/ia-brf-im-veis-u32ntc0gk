@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { runHealthCheck, type ConnectionHealthResult } from '@/services/connection-health'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 import { useToast } from '@/hooks/use-toast'
 
 export function ConnectionHealthDashboard() {
@@ -95,7 +96,7 @@ export function ConnectionHealthDashboard() {
             {lastCheck && (
               <span className="text-xs text-muted-foreground flex items-center gap-1">
                 <Clock className="h-3 w-3" />
-                {new Date(lastCheck).toLocaleString('pt-BR')}
+                {formatDateTimeBr(lastCheck)}
               </span>
             )}
             <Button onClick={() => runCheck()} disabled={checking}>
@@ -141,7 +142,7 @@ export function ConnectionHealthDashboard() {
                 {r.timestamp && (
                   <p className="text-xs text-muted-foreground flex items-center gap-1">
                     <Clock className="h-3 w-3" />
-                    Última verificação: {new Date(r.timestamp).toLocaleString('pt-BR')}
+                    Última verificação: {formatDateTimeBr(r.timestamp)}
                   </p>
                 )}
                 <Button

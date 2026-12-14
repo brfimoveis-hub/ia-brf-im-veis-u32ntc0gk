@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Loader2, ScrollText, Eye } from 'lucide-react'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 export function IntegrationLogs() {
   const [logs, setLogs] = useState<SystemLog[]>([])
@@ -39,7 +40,7 @@ export function IntegrationLogs() {
     loadLogs()
   })
 
-  const formatDate = (d: string) => new Date(d).toLocaleString('pt-BR')
+  const formatDate = (d: string) => formatDateTimeBr(d)
 
   return (
     <Card>

@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { RefreshCw, Scale, AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 /**
  * Card "Regras vigentes" — lê o REGISTRO ÚNICO DE REGRAS (chaves em app_controls)
@@ -161,7 +162,7 @@ export function RegrasVigentesCard() {
             </div>
             <p className="text-[11px] text-muted-foreground pt-1">
               Canônico: Bia 24h/7d · campanha 8h-18h seg-sáb BRT. Leitura de{' '}
-              {formatDateTimeBr(regras._meta?.generated_at || Date.now())}.
+              {formatDateTimeBr(regras._meta?.generated_at || String(Date.now()))}.
             </p>
           </>
         ) : null}

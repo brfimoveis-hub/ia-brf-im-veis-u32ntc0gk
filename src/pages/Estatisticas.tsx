@@ -48,6 +48,7 @@ import {
   BookOpen,
 } from 'lucide-react'
 import { BiaLearningsReviewPanel } from '@/components/chat/BiaLearningsReviewPanel'
+import { formatDateBr } from '@/lib/datetime-br'
 
 Estatisticas.displayName = 'Estatisticas'
 export default function Estatisticas() {
@@ -609,7 +610,7 @@ export default function Estatisticas() {
                           <TableCell className="font-medium text-slate-900">
                             <div>{camp.name}</div>
                             <div className="text-[11px] text-slate-400">
-                              {new Date(camp.created).toLocaleDateString('pt-BR')}
+                              {formatDateBr(camp.created)}
                             </div>
                           </TableCell>
                           <TableCell className="text-xs text-slate-600">

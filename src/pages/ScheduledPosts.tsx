@@ -90,6 +90,7 @@ import { DRIVE_FOLDERS_DATA } from '@/data/vistage-drive-content'
 import { formatStorageBytes } from '@/services/ai_knowledge_storage'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { appendBiaPostSignature } from '@/lib/bia-post-signature'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 export default function ScheduledPosts() {
   const { user } = useAuth()
@@ -1086,7 +1087,7 @@ export default function ScheduledPosts() {
                           <span className="text-xs text-slate-500 flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5" />
                             {post.scheduled_at
-                              ? new Date(post.scheduled_at).toLocaleString('pt-BR')
+                              ? formatDateTimeBr(post.scheduled_at)
                               : 'Data não definida'}
                           </span>
                           {post.expand?.launch && (

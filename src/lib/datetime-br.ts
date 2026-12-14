@@ -193,6 +193,24 @@ export function formatRelativeBr(input: Date | string): string {
   return formatDateBr(d).slice(0, 5)
 }
 
+/** Tempo decorrido estilo date-fns ("há 5 minutos", "há 2 horas", "há 3 dias") em Brasília. */
+export function formatDistanceToNowBr(input: Date | string): string {
+  const d = normalizeDate(input)
+  if (!d) return ''
+  const secs = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000))
+  if (secs < 60) return 'agora mesmo'
+  const mins = Math.floor(secs / 60)
+  if (mins < 60) return `há ${mins} minuto${mins === 1 ? '' : 's'}`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `há ${hours} hora${hours === 1 ? '' : 's'}`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `há ${days} dia${days === 1 ? '' : 's'}`
+  const months = Math.floor(days / 30)
+  if (months < 12) return `há ${months} ${months === 1 ? 'mês' : 'meses'}`
+  const years = Math.floor(days / 365)
+  return `há ${years} ano${years === 1 ? '' : 's'}`
+}
+
 /** Divisor de dia estilo chat: "HOJE" / "ONTEM" / dia da semana / data longa, em Brasília. */
 export function formatDayDividerBr(input: Date | string): string {
   const d = normalizeDate(input)

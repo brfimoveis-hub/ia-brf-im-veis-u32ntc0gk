@@ -4,6 +4,7 @@ import { useRealtime } from '@/hooks/use-realtime'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
 import { formatDisplayPhone } from '@/lib/meta-format'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
@@ -335,9 +336,7 @@ export function MetaWhatsAppPanel() {
                     {lastTestAt ? (
                       <div className="flex items-center gap-1 mt-2 text-xs text-green-600">
                         <Clock className="h-3 w-3" />
-                        <span>
-                          Último teste bem-sucedido: {new Date(lastTestAt).toLocaleString('pt-BR')}
-                        </span>
+                        <span>Último teste bem-sucedido: {formatDateTimeBr(lastTestAt)}</span>
                       </div>
                     ) : null}
                   </AlertDescription>{' '}
@@ -399,7 +398,7 @@ export function MetaWhatsAppPanel() {
                     {lastTestAt ? (
                       <div className="flex items-center gap-1 mt-2 text-xs">
                         <Clock className="h-3 w-3" />
-                        <span>Último teste: {new Date(lastTestAt).toLocaleString('pt-BR')}</span>
+                        <span>Último teste: {formatDateTimeBr(lastTestAt)}</span>
                       </div>
                     ) : null}
                     {testError ? (

@@ -15,7 +15,7 @@ import { toast } from 'sonner'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
-import { formatDateLongBr } from '@/lib/datetime-br'
+import { formatDateBr, formatMonthYearBr } from '@/lib/datetime-br'
 
 export function DominiosConfig() {
   const { user } = useAuth()
@@ -89,7 +89,7 @@ export function DominiosConfig() {
             </div>
             {user?.created && (
               <span className="text-xs font-normal text-muted-foreground whitespace-nowrap">
-                Criado em {formatDateLongBr(user.created)}
+                Criado em {formatMonthYearBr(user.created)} ({formatDateBr(user.created)})
               </span>
             )}
           </div>

@@ -13,6 +13,7 @@ import {
   AlertCircle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 import { Badge } from '@/components/ui/badge'
 import { StatusTrafficLight } from './StatusTrafficLight'
 import { runHealthCheck } from '@/services/connection-health'
@@ -329,7 +330,7 @@ export function VerifiableConnectionCard({
           {lastCheck ? (
             <span className="text-xs text-muted-foreground flex items-center gap-1">
               <Clock className="h-3 w-3" />
-              {new Date(lastCheck).toLocaleString('pt-BR')}
+              {formatDateTimeBr(lastCheck)}
             </span>
           ) : (
             <span />

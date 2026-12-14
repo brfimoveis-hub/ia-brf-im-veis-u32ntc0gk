@@ -1228,6 +1228,34 @@ onRecordAfterCreateSuccess(function (e) {
         } catch (_) {}
       }
 
+      // CORREÇÃO 14/12 (crash "ReferenceError: metaWhatsappToken is not defined" no
+      // gatilho do ebook Vistage / opt-out / escalonamento): esses blocos rodam ANTES
+      // da resolução de credenciais que ficava mais abaixo (~8680). Resolve aqui, no
+      // MESMO padrão do bloco principal (userRecord -> fallback users com token).
+      let metaWhatsappToken = userRecord
+        ? userRecord.getString('meta_whatsapp_access_token') || ''
+        : ''
+      let metaPhoneId = userRecord
+        ? userRecord.getString('meta_whatsapp_phone_number_id') || ''
+        : ''
+      if (!metaWhatsappToken || !metaPhoneId) {
+        try {
+          const usersWithMetaEarly = $app.findRecordsByFilter(
+            'users',
+            "meta_whatsapp_access_token != '' && meta_whatsapp_phone_number_id != ''",
+            '-created',
+            1,
+            0,
+          )
+          if (usersWithMetaEarly && usersWithMetaEarly.length > 0) {
+            if (!metaWhatsappToken)
+              metaWhatsappToken = usersWithMetaEarly[0].getString('meta_whatsapp_access_token')
+            if (!metaPhoneId)
+              metaPhoneId = usersWithMetaEarly[0].getString('meta_whatsapp_phone_number_id')
+          }
+        } catch (_) {}
+      }
+
       let customer = safeFindRecordById('customers', customerId) || customerInitialCheck
       if (!customer) {
         console.log(
@@ -8678,9 +8706,11 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
         console.warn(`[AI_REPLY] CRM status update non-fatal error: ${String(crmErr)}`)
       }
 
-      // Resolve WhatsApp Meta credentials
-      let metaToken = userRecord ? userRecord.getString('meta_whatsapp_access_token') : ''
-      let metaPhoneId = userRecord ? userRecord.getString('meta_whatsapp_phone_number_id') : ''
+      // Resolve WhatsApp Meta credentials (metaWhatsappToken/metaPhoneId já resolvidos
+      // no TOPO do handler — correção 14/12 do crash "metaWhatsappToken is not defined";
+      // aqui mantemos os aliases legados para NÃO desconfigurar o que funciona)
+      let metaToken = metaWhatsappToken || ''
+      // (metaPhoneId já resolvido no topo — sem redeclaração, alias legado mantido)
       // APPSECRET_PROOF (v0.0.1455): secret para o rito provado no app Meta "BRF Imóveis 2"
       // (meta_app_secret → meta_instagram_app_secret → env META_APP_SECRET), igual ao
       // rito de connection_health_check.js / cron_bia_persistence.js / brf_urgency_handover.js.
@@ -8697,6 +8727,7 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
       } catch (waProofErr) {
         console.warn(`[AI_REPLY] WhatsApp proof secret load failed: ${String(waProofErr)}`)
       }
+      // (metaWhatsappProofParam já existe no topo do handler, linha ~763 — sem redeclaração)
       function waProofSuffix(accessToken) {
         return waProofSecret
           ? '?appsecret_proof=' + $security.hs256(String(accessToken), waProofSecret)
@@ -8714,10 +8745,14 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
           )
           if (usersWithMeta.length > 0) {
             metaToken = usersWithMeta[0].getString('meta_whatsapp_access_token')
-            metaPhoneId = usersWithMeta[0].getString('meta_whatsapp_phone_number_id')
+            if (!metaPhoneId) {
+              metaPhoneId = usersWithMeta[0].getString('meta_whatsapp_phone_number_id')
+            }
           }
         } catch (_) {}
       }
+      // Alias legado: mantém metaWhatsappToken atualizado (mesma resolução que o topo)
+      metaWhatsappToken = metaToken
 
       let cleanPhone = customerPhone.replace(/\D/g, '')
       if (cleanPhone.length === 10 || cleanPhone.length === 11) {
