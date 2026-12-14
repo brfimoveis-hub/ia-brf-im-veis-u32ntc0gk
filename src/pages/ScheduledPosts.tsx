@@ -26,6 +26,8 @@ import {
   UploadCloud,
   X,
   Share2,
+  Pin,
+  PinOff,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -79,6 +81,8 @@ import {
   getUserMinInterval,
   saveUserMinInterval,
   formatIntervalDescription,
+  setPostPinned,
+  sortPostsWithPinnedFirst,
 } from '@/services/scheduled_posts'
 import { getLaunches, type Launch } from '@/services/launches'
 import { DRIVE_FOLDERS_DATA } from '@/data/vistage-drive-content'
@@ -206,6 +210,45 @@ export default function ScheduledPosts() {
   const postsWithWarning = useMemo(() => {
     return getPostsWithSpacingWarning(posts, minIntervalMinutes)
   }, [posts, minIntervalMinutes])
+
+  // Posts fixados primeiro (mais recentemente fixado no topo), demais na
+  // ordenação padrão por data. Persistido no banco (pinned/pinned_at).
+  const sortedPosts = useMemo(() => sortPostsWithPinnedFirst(posts), [posts])
+
+  // Fixar / desafixar post — persiste no banco e otimiza a UI
+  const handleTogglePin = async (post: ScheduledPost) => {
+    const next = !post.pinned
+    // Atualização otimista: o card reage na hora (ordenado no topo ou volta)
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === post.id
+          ? { ...p, pinned: next, pinned_at: next ? new Date().toISOString() : '' }
+          : p,
+      ),
+    )
+    try {
+      const updated = await setPostPinned(post.id, next)
+      setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, ...updated } : p)))
+      toast({
+        title: next ? 'Post fixado! 📌' : 'Post desafixado',
+        description: next
+          ? 'Ele agora aparece no topo da agenda.'
+          : 'Ele voltou para a posição normal da lista.',
+      })
+    } catch (err) {
+      // Reverter otimista em caso de erro
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === post.id ? { ...p, pinned: !!post.pinned, pinned_at: post.pinned_at } : p,
+        ),
+      )
+      toast({
+        title: 'Erro ao fixar post',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      })
+    }
+  }
 
   // Inicializar data padrão (amanhã 11:00) ao abrir para novo post
   const openNewPostModal = (defaultDate?: Date) => {
@@ -928,7 +971,10 @@ export default function ScheduledPosts() {
                               </span>
                             </div>
                             <div className="flex items-center justify-between text-[10px] text-slate-400">
-                              <span>
+                              <span className="flex items-center gap-0.5">
+                                {post.pinned && (
+                                  <Pin className="w-2.5 h-2.5 text-amber-600 fill-current" />
+                                )}
                                 {post.scheduled_at?.split(' ')[1]?.slice(0, 5) || '11:00'}
                               </span>
                               {postsWithWarning.has(post.id) && (
@@ -976,12 +1022,16 @@ export default function ScheduledPosts() {
               </Button>
             </Card>
           ) : (
-            posts.map((post) => {
+            sortedPosts.map((post) => {
               const imgUrl = getPostImageUrl(post)
               return (
                 <Card
                   key={post.id}
-                  className="bg-white border-slate-200 hover:border-slate-300 transition-all shadow-xs"
+                  className={`bg-white hover:border-slate-300 transition-all shadow-xs ${
+                    post.pinned
+                      ? 'border-amber-400 ring-1 ring-amber-200 bg-amber-50/40'
+                      : 'border-slate-200'
+                  }`}
                 >
                   <CardContent className="p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                     {/* Thumbnail + Detalhes */}
@@ -1001,6 +1051,14 @@ export default function ScheduledPosts() {
 
                       <div className="space-y-1 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
+                          {post.pinned && (
+                            <Badge
+                              className="text-xs bg-amber-500 hover:bg-amber-500 text-white gap-1 font-medium"
+                              title="Post fixado no topo da agenda"
+                            >
+                              <Pin className="w-3 h-3 fill-current" /> Fixado
+                            </Badge>
+                          )}
                           {getStatusBadge(post.status)}
                           {postsWithWarning.has(post.id) && (
                             <Badge
@@ -1110,6 +1168,23 @@ export default function ScheduledPosts() {
                           </Button>
                         </>
                       )}
+
+                      {/* Fixar / Desafixar */}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleTogglePin(post)}
+                        aria-label={post.pinned ? 'Desafixar post' : 'Fixar post'}
+                        aria-pressed={!!post.pinned}
+                        className={`h-8 w-8 ${
+                          post.pinned
+                            ? 'text-amber-600 hover:text-amber-700 hover:bg-amber-100'
+                            : 'text-slate-400 hover:text-amber-600'
+                        }`}
+                        title={post.pinned ? 'Desafixar post' : 'Fixar post no topo'}
+                      >
+                        <Pin className={`w-4 h-4 ${post.pinned ? 'fill-current' : ''}`} />
+                      </Button>
 
                       {/* Duplicar */}
                       <Button

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T15:38:30.048Z",
+  "generatedAt": "2026-12-14T17:01:49.742Z",
   "collections": [
     {
       "name": "users",
@@ -2596,9 +2596,21 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "pinned",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pinned_at",
+          "type": "date",
+          "required": false,
+          "system": false
         }
       ],
-      "indexes": []
+      "indexes": ["CREATE INDEX `idx_scheduled_posts_pin` ON `scheduled_posts` (pinned)"]
     },
     {
       "name": "follow_ups_scheduled",

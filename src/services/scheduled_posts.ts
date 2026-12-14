@@ -26,6 +26,8 @@ export interface ScheduledPost {
   meta_media_id?: string
   meta_permalink?: string
   image_urls?: string[]
+  pinned?: boolean
+  pinned_at?: string
   created?: string
   updated?: string
   expand?: {
@@ -63,6 +65,8 @@ export interface UpdateScheduledPostPayload {
   image_urls?: string[]
   error_message?: string
   published_at?: string
+  pinned?: boolean
+  pinned_at?: string
 }
 
 export interface InstagramPublishStatusResponse {
@@ -339,6 +343,48 @@ export async function updateScheduledPost(
 
   return await pb.collection('scheduled_posts').update<ScheduledPost>(id, cleanData, {
     expand: 'launch',
+  })
+}
+
+/**
+ * Fixa (ou desafixa) um post da agenda. Fixado = pinned=true + pinned_at agora,
+ * persistido no banco (campo novo da coleção scheduled_posts).
+ */
+export async function setPostPinned(id: string, pinned: boolean): Promise<ScheduledPost> {
+  return await updateScheduledPost(id, {
+    pinned,
+    pinned_at: pinned ? new Date().toISOString() : '',
+  })
+}
+
+/**
+ * Ordena a lista de posts da agenda: fixados primeiro (mais recentemente fixado
+ * primeiro), depois a ordenação atual (padrão -scheduled_at, mais novo primeiro).
+ */
+export function sortPostsWithPinnedFirst(
+  posts: ScheduledPost[],
+  sort = '-scheduled_at',
+): ScheduledPost[] {
+  const dir = sort.startsWith('-') ? -1 : 1
+  const field = sort.replace(/^-/, '') || 'scheduled_at'
+  const valueOf = (p: ScheduledPost): number => {
+    if (field === 'created' || field === 'updated') {
+      return new Date(p[field] || 0).getTime() || 0
+    }
+    return parseDateToMs(p.scheduled_at) || 0
+  }
+
+  return [...posts].sort((a, b) => {
+    const pinnedA = !!a.pinned
+    const pinnedB = !!b.pinned
+    if (pinnedA !== pinnedB) return pinnedA ? -1 : 1
+    if (pinnedA && pinnedB) {
+      // Entre fixados: o mais recentemente fixado primeiro
+      const atA = new Date(a.pinned_at || 0).getTime() || 0
+      const atB = new Date(b.pinned_at || 0).getTime() || 0
+      if (atA !== atB) return atB - atA
+    }
+    return dir * (valueOf(a) - valueOf(b))
   })
 }
 
