@@ -399,7 +399,9 @@ export default function ScheduledPosts() {
       setIsSaving(true)
       if (editingPost) {
         await updateScheduledPost(editingPost.id, {
-          launch: selectedLaunchId !== 'none' ? selectedLaunchId : undefined,
+          // Ao limpar o lançamento ("Nenhum"), envia string vazia para de fato
+          // remover a relação no PocketBase (undefined não altera o campo).
+          launch: selectedLaunchId !== 'none' ? selectedLaunchId : '',
           caption: trimmedCaption,
           scheduled_at: fullScheduledAt,
           status: postStatus,
