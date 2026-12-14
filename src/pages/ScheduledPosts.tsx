@@ -84,6 +84,7 @@ import { getLaunches, type Launch } from '@/services/launches'
 import { DRIVE_FOLDERS_DATA } from '@/data/vistage-drive-content'
 import { formatStorageBytes } from '@/services/ai_knowledge_storage'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
+import { appendBiaPostSignature } from '@/lib/bia-post-signature'
 
 export default function ScheduledPosts() {
   const { user } = useAuth()
@@ -291,7 +292,12 @@ export default function ScheduledPosts() {
         biaTone,
       )
       if (res.success && res.caption) {
-        setCaption(res.caption)
+        // Assinatura PADRÃO da Bia: toda legenda GERADA por ela já sai assinada, com
+        // chamado ao WhatsApp dela no final (posts de lançamento citam o empreendimento).
+        // Legendas manuais nunca passam por aqui.
+        const launchName =
+          res.launch_used || launches.find((l) => l.id === selectedLaunchId)?.name || null
+        setCaption(appendBiaPostSignature(res.caption, launchName))
         toast({
           title: 'Legenda gerada pela Bia! ✨',
           description: res.launch_used
