@@ -472,6 +472,11 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
       post.set('published_at', new Date().toISOString().replace('T', ' ').slice(0, 19))
       post.set('ig_post_id', mid)
       post.set('ig_permalink', link)
+      // 14/12/2026: campos que EXISTEM na coleção (ig_* não existem e eram
+      // descartados pelo saveNoValidate) — é o que a tela /posts lê para
+      // montar o "Ver no Instagram".
+      post.set('meta_media_id', mid)
+      post.set('meta_permalink', link)
       $app.saveNoValidate(post)
     } catch (_) {}
 
