@@ -41,6 +41,7 @@ import { cn, formatPhone } from '@/lib/utils'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { STAGES } from './types'
+import { formatDateBr, formatTimeBr, formatDateTimeBr } from '@/lib/datetime-br'
 import {
   Select,
   SelectContent,
@@ -449,9 +450,7 @@ export function CustomerDetailDrawer({
                     </div>
                     <div className="space-y-1">
                       <span className="text-xs text-muted-foreground">Criado em</span>
-                      <p className="text-sm font-medium">
-                        {new Date(customer.created).toLocaleDateString()}
-                      </p>
+                      <p className="text-sm font-medium">{formatDateBr(customer.created)}</p>
                     </div>
                   </div>
 
@@ -480,7 +479,7 @@ export function CustomerDetailDrawer({
                         <span className="text-muted-foreground block mb-0.5">Oferecido em</span>
                         <span className="font-medium">
                           {customer.credit_analysis_offered_at
-                            ? new Date(customer.credit_analysis_offered_at).toLocaleString('pt-BR')
+                            ? formatDateTimeBr(customer.credit_analysis_offered_at)
                             : '—'}
                         </span>
                       </div>
@@ -488,9 +487,7 @@ export function CustomerDetailDrawer({
                         <span className="text-muted-foreground block mb-0.5">Consentido em</span>
                         <span className="font-medium">
                           {customer.credit_analysis_consented_at
-                            ? new Date(customer.credit_analysis_consented_at).toLocaleString(
-                                'pt-BR',
-                              )
+                            ? formatDateTimeBr(customer.credit_analysis_consented_at)
                             : '—'}
                         </span>
                       </div>
@@ -653,10 +650,7 @@ export function CustomerDetailDrawer({
                               </p>
                               <div className="flex items-center justify-end gap-1 mt-1 -mb-1">
                                 <span className="text-[10px] text-muted-foreground opacity-80">
-                                  {new Date(msg.created).toLocaleTimeString([], {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}
+                                  {formatTimeBr(msg.created)}
                                 </span>
                                 {msg.channel === 'instagram' ? (
                                   <span className="text-[9px] font-semibold text-pink-600 dark:text-pink-400">

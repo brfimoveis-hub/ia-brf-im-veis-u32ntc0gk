@@ -48,6 +48,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Label } from '@/components/ui/label'
 import { toast } from '@/hooks/use-toast'
 import { BiaMaeChat } from './BiaMaeChat'
+import { formatDateBr } from '@/lib/datetime-br'
 
 interface LaunchDetailProps {
   launch: Launch
@@ -982,7 +983,7 @@ export function LaunchDetail({ launch: initialLaunch, onBack, onUpdated }: Launc
                               {fileItem.file_size
                                 ? `${(fileItem.file_size / (1024 * 1024)).toFixed(2)} MB`
                                 : 'Arquivo'}{' '}
-                              • Enviado em {new Date(fileItem.created).toLocaleDateString('pt-BR')}
+                              • Enviado em {formatDateBr(fileItem.created)}
                             </span>
                           </div>
                         </div>

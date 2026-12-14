@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { RefreshCw, ScrollText } from 'lucide-react'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 export function RemarketingLogsCard() {
   const [logs, setLogs] = useState<any[]>([])
@@ -78,7 +79,7 @@ export function RemarketingLogsCard() {
                       {(log.type || '').replace(/_/g, ' ')}
                     </Badge>
                     <span className="text-xs text-muted-foreground">
-                      {new Date(log.created).toLocaleString()}
+                      {formatDateTimeBr(log.created)}
                     </span>
                   </div>
                   <p className={isErr ? 'text-red-600 dark:text-red-400' : 'text-foreground/90'}>

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
+import { formatTimeSecBr } from '@/lib/datetime-br'
 
 // Texto EXATO do convite, palavras do Mauro — constante imutável
 export const CONVITE_TEXTO_MAURO =
@@ -521,11 +522,7 @@ export function ConviteLandingPanel() {
                           {isFail ? 'Falha envio' : isMetaGuarded ? 'Meta 24h guarda' : 'Sucesso'}
                         </Badge>
                         <span className="text-[10px] text-muted-foreground font-mono">
-                          {new Date(log.created).toLocaleTimeString('pt-BR', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            second: '2-digit',
-                          })}
+                          {formatTimeSecBr(log.created)}
                         </span>
                       </div>
                       <p className="text-foreground leading-snug">{log.message}</p>

@@ -22,8 +22,7 @@ import {
   AlertCircle,
   RefreshCw,
 } from 'lucide-react'
-import { format } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
+import { formatDateTimeShortBr } from '@/lib/datetime-br'
 
 export default function EmailCampaignDetail() {
   const { campaignId } = useParams<{ campaignId: string }>()
@@ -254,7 +253,7 @@ export default function EmailCampaignDetail() {
                             </td>
                             <td className="p-3 text-red-600 text-xs">{d.error_message || '—'}</td>
                             <td className="p-3 text-muted-foreground text-xs">
-                              {format(new Date(d.created), 'dd/MM HH:mm', { locale: ptBR })}
+                              {formatDateTimeShortBr(d.created)}
                             </td>
                           </tr>
                         )

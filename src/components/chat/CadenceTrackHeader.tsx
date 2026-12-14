@@ -19,6 +19,14 @@ import {
 import type { Customer } from '@/services/customers'
 import { CadenceStepCircle } from '@/components/chat/CadenceStepCircle'
 import { getCustomerCadenceAttempts, type CadenceAttempt } from '@/services/cadence_attempts'
+import {
+  formatDateBr,
+  formatTimeBr,
+  formatDateTimeShortBr,
+  formatEstimatedBr,
+  formatWeekdayAbbrBr,
+  brDateKey,
+} from '@/lib/datetime-br'
 
 // Definição visual dos degraus da régua de retomada/persistência
 export const CADENCE_STEPS_CONFIG = [
@@ -83,7 +91,7 @@ function formatNextDateHuman(dateString?: string, lastFollowUpAt?: string): stri
       if (!Number.isNaN(last.getTime())) {
         // Estima próximo (+2 a +30 dias)
         const est = new Date(last.getTime() + 2 * 24 * 60 * 60 * 1000)
-        return `Est. ${est.toLocaleDateString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`
+        return formatEstimatedBr(est)
       }
     }
     return 'Aguardando agendamento'
@@ -94,13 +102,11 @@ function formatNextDateHuman(dateString?: string, lastFollowUpAt?: string): stri
 
   const now = new Date()
   const isPast = d.getTime() <= now.getTime()
-  const isToday = d.toDateString() === now.toDateString()
+  const isToday = brDateKey(d) === brDateKey(now)
 
-  const tomorrow = new Date()
-  tomorrow.setDate(now.getDate() + 1)
-  const isTomorrow = d.toDateString() === tomorrow.toDateString()
+  const isTomorrow = brDateKey(d) === brDateKey(new Date(now.getTime() + 86400000))
 
-  const timeStr = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  const timeStr = formatTimeBr(d)
 
   if (isPast) {
     return `Na fila para envio (${timeStr})`
@@ -115,11 +121,11 @@ function formatNextDateHuman(dateString?: string, lastFollowUpAt?: string): stri
   // Próximos dias da semana
   const daysDiff = Math.round((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
   if (daysDiff < 7) {
-    const weekday = d.toLocaleDateString('pt-BR', { weekday: 'short' })
+    const weekday = formatWeekdayAbbrBr(d)
     return `${weekday.charAt(0).toUpperCase() + weekday.slice(1)} às ${timeStr}`
   }
 
-  return `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${timeStr}`
+  return `${formatDateBr(d).slice(0, 5)} às ${timeStr}`
 }
 
 interface CadenceTrackHeaderProps {
@@ -386,13 +392,8 @@ export function CadenceTrackHeader({
                       </div>
                       <span className="shrink-0 text-[9px] opacity-75">
                         {att.next_attempt_at
-                          ? `Próx: ${new Date(att.next_attempt_at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
-                          : new Date(att.created).toLocaleDateString('pt-BR', {
-                              day: '2-digit',
-                              month: '2-digit',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                          ? `Próx: ${formatDateTimeShortBr(att.next_attempt_at)}`
+                          : formatDateTimeShortBr(att.created)}
                       </span>
                     </div>
                   )
@@ -419,12 +420,7 @@ export function CadenceTrackHeader({
                 <span className="text-slate-500 dark:text-slate-400 mr-1">Último disparo:</span>
                 <span className="font-medium text-slate-900 dark:text-white">
                   {customer.last_follow_up_at
-                    ? new Date(customer.last_follow_up_at).toLocaleDateString('pt-BR', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
+                    ? formatDateTimeShortBr(customer.last_follow_up_at)
                     : 'Ainda não realizado'}
                 </span>
               </div>

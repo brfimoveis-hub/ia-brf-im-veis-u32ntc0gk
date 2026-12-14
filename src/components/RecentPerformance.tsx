@@ -9,9 +9,8 @@ import {
   CarouselPrevious,
 } from '@/components/ui/carousel'
 import { useRealtime } from '@/hooks/use-realtime'
-import { formatDistanceToNow } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
 import { Bot, Clock, User, Activity } from 'lucide-react'
+import { formatDistanceToNowBr } from '@/lib/datetime-br'
 import pb from '@/lib/pocketbase/client'
 
 interface ActivityItem {
@@ -155,9 +154,7 @@ export function RecentPerformance() {
 
                     <div className="flex items-center text-xs text-muted-foreground gap-1.5 border-t pt-3">
                       <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-                      <span className="truncate">
-                        {formatDistanceToNow(activity.updatedAt, { addSuffix: true, locale: ptBR })}
-                      </span>
+                      <span className="truncate">{formatDistanceToNowBr(activity.updatedAt)}</span>
                     </div>
                   </div>
                 </CardContent>

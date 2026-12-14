@@ -9,6 +9,7 @@ import { runAllDiagnostics, type DiagnosticResult } from '@/services/diagnostics
 import { getMetaLogs, type SystemLog } from '@/services/system_logs'
 import { useDashboardRealtimeEvent } from '@/components/dashboard/dashboard-realtime'
 import { cn } from '@/lib/utils'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 export function IntegrityDiagnostics() {
   const [isRunning, setIsRunning] = useState(false)
@@ -184,7 +185,7 @@ export function IntegrityDiagnostics() {
                         {log.type}
                       </Badge>
                       <span className="text-xs text-muted-foreground">
-                        {new Date(log.created).toLocaleString('pt-BR')}
+                        {formatDateTimeBr(log.created)}
                       </span>
                     </div>
                     <p className="text-sm break-words">{log.message}</p>

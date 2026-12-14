@@ -33,8 +33,7 @@ import {
   Search,
   Download,
 } from 'lucide-react'
-import { format } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 import { toast } from 'sonner'
 import { useAutoRetry } from '@/hooks/use-auto-retry'
 import { exportCampaignsToCSV } from '@/lib/csv-export'
@@ -368,7 +367,7 @@ export default function EmailMarketing() {
                         {c.failure_count || 0}
                       </td>
                       <td className="p-3 text-muted-foreground hidden lg:table-cell">
-                        {format(new Date(c.created), 'dd/MM/yyyy HH:mm', { locale: ptBR })}
+                        {formatDateTimeBr(c.created)}
                       </td>
                       <td className="p-3">
                         <div className="flex justify-end gap-1">

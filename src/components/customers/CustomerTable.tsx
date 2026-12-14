@@ -22,8 +22,7 @@ import { MoreHorizontal, Edit, Trash2, RefreshCw, X, Mail } from 'lucide-react'
 import { Customer } from '@/services/customers'
 import { PHASES } from './constants'
 import { cn, formatPhone } from '@/lib/utils'
-import { format } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
+import { formatDateBr } from '@/lib/datetime-br'
 import { RemarketingSyncModal } from './RemarketingSyncModal'
 import { BulkEmailModal } from './BulkEmailModal'
 import { CustomerDetailDrawer } from './CustomerDetailDrawer'
@@ -307,9 +306,7 @@ export function CustomerTable({
                       } else if (col.key === 'name') {
                         val = lead.name && lead.name.trim() !== '' ? lead.name : 'Sem nome'
                       } else if (col.key === 'last_sent_at') {
-                        val = lead.last_sent_at
-                          ? format(new Date(lead.last_sent_at), 'dd/MM/yyyy', { locale: ptBR })
-                          : '—'
+                        val = lead.last_sent_at ? formatDateBr(lead.last_sent_at) : '—'
                       }
                       const isSourceCol = col.key === 'source'
                       const isIg =

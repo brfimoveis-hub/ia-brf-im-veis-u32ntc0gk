@@ -1,7 +1,6 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Bot, User, UserCircle } from 'lucide-react'
-import { formatDistanceToNow } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
+import { formatDistanceToNowBr } from '@/lib/datetime-br'
 
 export function ActivityMonitor({ conversations }: { conversations: any[] }) {
   return (
@@ -43,7 +42,7 @@ export function ActivityMonitor({ conversations }: { conversations: any[] }) {
                     <p className="text-sm text-muted-foreground truncate">{conv.content}</p>
                   </div>
                   <div className="text-xs text-muted-foreground whitespace-nowrap">
-                    {formatDistanceToNow(new Date(conv.created), { addSuffix: true, locale: ptBR })}
+                    {formatDistanceToNowBr(conv.created)}
                   </div>
                 </div>
               )

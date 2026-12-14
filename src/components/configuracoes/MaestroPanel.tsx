@@ -30,6 +30,7 @@ import {
   runMaestroCycle,
   TIPO_LABELS,
 } from '@/services/bia_maestro'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 function formatCiclo(ciclo: string): string {
   const [y, m, d] = ciclo.split('-')
@@ -73,10 +74,7 @@ function InsightCard({ insight }: { insight: MaestroInsight }) {
           </Badge>
         </div>
         <CardDescription className="text-xs">
-          Gravado em{' '}
-          {insight.created
-            ? new Date(insight.created.replace(' ', 'T') + 'Z').toLocaleString('pt-BR')
-            : '—'}
+          Gravado em {insight.created ? formatDateTimeBr(insight.created) : '—'}
         </CardDescription>
       </CardHeader>
       <CardContent className="px-4 pb-4 pt-0 space-y-3">

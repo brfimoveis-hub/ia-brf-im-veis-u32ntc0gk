@@ -40,6 +40,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { formatPhone } from '@/lib/utils'
+import { formatDateTimeBr, formatTimeBr } from '@/lib/datetime-br'
 import { format } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 
@@ -416,9 +417,7 @@ export function WhatsAppCampaignHistory() {
                         </div>
 
                         <span className="text-muted-foreground">
-                          {camp.created
-                            ? format(new Date(camp.created), 'dd/MM/yyyy HH:mm', { locale: ptBR })
-                            : '—'}
+                          {camp.created ? formatDateTimeBr(camp.created) : '—'}
                         </span>
                       </div>
                     </div>
@@ -444,10 +443,8 @@ export function WhatsAppCampaignHistory() {
                           <p className="text-[11px] text-muted-foreground flex items-center gap-1 pt-1">
                             <Clock className="h-3 w-3 text-primary" />
                             Próximo lote agendado para:{' '}
-                            <strong>
-                              {new Date(camp.next_batch_at).toLocaleTimeString('pt-BR')}
-                            </strong>{' '}
-                            (intervalo configurado: {camp.batch_interval_minutes || 5} min)
+                            <strong>{formatTimeBr(camp.next_batch_at)}</strong> (intervalo
+                            configurado: {camp.batch_interval_minutes || 5} min)
                           </p>
                         )}
                       </div>

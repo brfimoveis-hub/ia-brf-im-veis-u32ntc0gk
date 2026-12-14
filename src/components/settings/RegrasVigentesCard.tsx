@@ -161,7 +161,7 @@ export function RegrasVigentesCard() {
             </div>
             <p className="text-[11px] text-muted-foreground pt-1">
               Canônico: Bia 24h/7d · campanha 8h-18h seg-sáb BRT. Leitura de{' '}
-              {new Date(regras._meta?.generated_at || Date.now()).toLocaleString('pt-BR')}.
+              {formatDateTimeBr(regras._meta?.generated_at || Date.now())}.
             </p>
           </>
         ) : null}

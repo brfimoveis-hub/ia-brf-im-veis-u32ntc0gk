@@ -3,6 +3,7 @@ import { PHASES } from './constants'
 import { Card } from '@/components/ui/card'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { formatPhone, cn } from '@/lib/utils'
+import { formatDateBr } from '@/lib/datetime-br'
 import { Clock, Play, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CustomerDetailDrawer } from './CustomerDetailDrawer'
@@ -153,12 +154,7 @@ export function CustomerKanban({
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <div className="flex items-center gap-1" title="Criado em">
                         <Clock className="h-3 w-3" />
-                        <span>
-                          {new Date(lead.created).toLocaleDateString('pt-BR', {
-                            day: '2-digit',
-                            month: 'short',
-                          })}
-                        </span>
+                        <span>{formatDateBr(lead.created).slice(0, 5)}</span>
                       </div>
                     </div>
                     {lead.tags && lead.tags.length > 0 && (

@@ -60,6 +60,7 @@ import {
   type SystemLog,
 } from '@/services/system_logs'
 import { cn } from '@/lib/utils'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 export function DiagnosticCenter() {
   const { user } = useAuth()
@@ -1019,7 +1020,7 @@ export function DiagnosticCenter() {
                     return (
                       <TableRow key={log.id}>
                         <TableCell className="text-xs text-muted-foreground font-mono whitespace-nowrap">
-                          {new Date(log.created).toLocaleString('pt-BR')}
+                          {formatDateTimeBr(log.created)}
                         </TableCell>
                         <TableCell className="text-xs font-medium">{source}</TableCell>
                         <TableCell>

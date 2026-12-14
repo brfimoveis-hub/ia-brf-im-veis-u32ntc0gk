@@ -25,8 +25,7 @@ import { Search, ChevronLeft, ChevronRight, Loader2, CheckCheck, X, Download } f
 import { CUSTOMER_STATUSES } from '@/services/remarketing'
 import { exportCustomersToCSV } from '@/lib/csv-export'
 import { formatPhone } from '@/lib/utils'
-import { format } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
+import { formatDateBr } from '@/lib/datetime-br'
 
 const LEAD_PROFILES = ['Investidor', 'Morador', 'Primeiro Imóvel', 'Veranista']
 const PAGE_SIZE = 50
@@ -296,9 +295,7 @@ export function RemarketingCustomerTable({
                       {c.lead_profile || '-'}
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      {c.last_sent_at
-                        ? format(new Date(c.last_sent_at), 'dd/MM/yyyy', { locale: ptBR })
-                        : '—'}
+                      {c.last_sent_at ? formatDateBr(c.last_sent_at) : '—'}
                     </TableCell>
                   </TableRow>
                 )

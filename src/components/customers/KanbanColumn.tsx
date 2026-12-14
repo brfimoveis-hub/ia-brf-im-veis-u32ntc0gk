@@ -17,8 +17,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { formatPhone } from '@/lib/utils'
-import { format } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
+import { formatDateBr } from '@/lib/datetime-br'
 import pb from '@/lib/pocketbase/client'
 import { toast } from 'sonner'
 import { buildStageFilter, combineFilters } from '@/lib/customer-filters'
@@ -44,12 +43,12 @@ interface KanbanColumnProps {
   unregisterHandle: (stage: string) => void
 }
 
-function formatDateSafe(dateStr: string | undefined | null, fmt: string): string {
+function formatDateSafe(dateStr: string | undefined | null): string {
   if (!dateStr) return '--/--'
   try {
     const d = new Date(dateStr)
     if (isNaN(d.getTime())) return '--/--'
-    return format(d, fmt, { locale: ptBR })
+    return formatDateBr(d).slice(0, 5)
   } catch {
     return '--/--'
   }
@@ -389,7 +388,7 @@ export function KanbanColumn({
                 <div className="flex items-center justify-between mt-1 pt-2 border-t border-border/50 text-[10px] text-muted-foreground">
                   <div className="flex items-center gap-1">
                     <Calendar className="h-3 w-3" />
-                    {formatDateSafe(customer.created, 'dd/MM')}
+                    {formatDateSafe(customer.created)}
                   </div>
                   {customer.source && (
                     <Badge

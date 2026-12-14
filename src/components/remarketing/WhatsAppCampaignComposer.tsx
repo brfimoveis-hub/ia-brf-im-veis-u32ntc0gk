@@ -48,6 +48,7 @@ import {
 } from '@/services/whatsapp_campaigns'
 import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
+import { formatDateBr, formatTimeBr } from '@/lib/datetime-br'
 
 interface WhatsAppCampaignComposerProps {
   selectedCount: number
@@ -184,8 +185,7 @@ export function WhatsAppCampaignComposer({
 
     try {
       const res = await sendWhatsAppCampaign({
-        name:
-          campaignName.trim() || `Campanha WhatsApp - ${new Date().toLocaleDateString('pt-BR')}`,
+        name: campaignName.trim() || `Campanha WhatsApp - ${formatDateBr(new Date())}`,
         segment: segmentName.trim() || 'Remarketing Geral',
         message: message.trim(),
         template_name: templateName.trim() || undefined,
@@ -845,10 +845,8 @@ export function WhatsAppCampaignComposer({
                 <Clock className="h-3.5 w-3.5 text-primary" />
                 <span>
                   Próximo lote programado para:{' '}
-                  <strong>
-                    {new Date(campaignProgress.nextBatchAt).toLocaleTimeString('pt-BR')}
-                  </strong>{' '}
-                  (automático via agendador ou clique para disparar agora)
+                  <strong>{formatTimeBr(campaignProgress.nextBatchAt)}</strong> (automático via
+                  agendador ou clique para disparar agora)
                 </span>
               </div>
             )}

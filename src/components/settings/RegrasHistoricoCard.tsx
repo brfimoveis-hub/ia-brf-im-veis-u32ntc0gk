@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { AlertTriangle, History, RefreshCw } from 'lucide-react'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 import { LABELS as LABELS_VIGENTES } from '@/components/settings/RegrasVigentesCard'
 
 /**
@@ -232,7 +233,7 @@ export function RegrasHistoricoCard() {
                       {sourceMeta.label}
                     </Badge>
                     <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                      {new Date(item.created).toLocaleString('pt-BR')}
+                      {formatDateTimeBr(item.created)}
                     </span>
                     {item.changed_by ? (
                       <span className="text-[11px] text-muted-foreground/70 whitespace-nowrap">

@@ -1,8 +1,7 @@
 import { type EmailDelivery } from '@/services/email_campaigns'
 import { Badge } from '@/components/ui/badge'
 import { MailOpen, MousePointerClick, Star } from 'lucide-react'
-import { format } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
+import { formatDateTimeBr } from '@/lib/datetime-br'
 
 interface Props {
   deliveries: EmailDelivery[]
@@ -64,9 +63,7 @@ export function CampaignInteractions({ deliveries, engagedCustomerIds }: Props) 
                 <td className="p-3 text-center hidden lg:table-cell">{d.open_count || 0}</td>
                 <td className="p-3 text-center hidden lg:table-cell">{d.click_count || 0}</td>
                 <td className="p-3 text-muted-foreground text-xs">
-                  {lastInteraction
-                    ? format(new Date(lastInteraction), 'dd/MM/yyyy HH:mm', { locale: ptBR })
-                    : '—'}
+                  {lastInteraction ? formatDateTimeBr(lastInteraction) : '—'}
                 </td>
                 <td className="p-3 text-center">
                   {isEngaged ? (
