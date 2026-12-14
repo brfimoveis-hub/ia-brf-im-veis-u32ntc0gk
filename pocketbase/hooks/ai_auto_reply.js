@@ -10240,6 +10240,232 @@ IMPORTANTE: envie EXCLUSIVAMENTE a mensagem para o cliente (em tom caloroso, con
         console.warn(`[CREDIT_FLOW] Erro no fluxo de análise de crédito: ${String(creditFlowErr)}`)
       }
 
+      // ======================================================================
+      // GATILHO DE PROMESSA DE RETORNO (14/12) — separado do escalonamento
+      // estrutural (v0.0.1440). Detecta na RESPOSTA já aprovada da Bia
+      // promessas do tipo "vou ver/conferir/confirmar com gerente/Mauro/
+      // corretor/equipe e (te/lhe) retorno". NÃO pausa a Bia (sem ai_paused —
+      // regra do dono: o atendimento continua 24h em todos os canais).
+      // Notifica o Mauro no WhatsApp 5548999728050 com o mesmo formato do
+      // escalonamento (resumo + pergunta do cliente). Dedup por conversa:
+      // no máx. 1 notificação a cada 24h. Roda DEPOIS do envio ao cliente:
+      // falha aqui só loga warn, nunca derruba o fluxo.
+      // ======================================================================
+      try {
+        var prText = String(responseText || '')
+        if (prText.length > 20) {
+          var prHasAction =
+            /\b(?:vou|vamos|irei)\s+(?:ver|verificar|conferir|consultar|confirmar|checar|validar|levantar|olhar|falar|conversar|perguntar|combinar|alinh\w*)\b/i.test(
+              prText,
+            )
+          var prHasTarget =
+            /\b(?:gerente|mauro|corretor(?:\s+respons\w*)?|equipe|diretoria|engenharia|comercial|respons\w+\s+(?:do\s+)?(?:empreendimento|lan\w+))\b/i.test(
+              prText,
+            )
+          var prHasReturn =
+            /\b(?:assim\s+que\s+(?:eu\s+)?(?:tiver|conseguir|souber|saber|der|fechar)|(?:te|lhe)\s+(?:retorno|aviso|respondo|mando|trago)|vou\s+(?:te\s+)?(?:retornar|avisar|responder)|retornarei|retorno\s+em\s+seguida|j[aá]\s+te\s+(?:dou|aviso|digo|trago)|(?:te|lhe)\s+dou\s+um\s+retorno|dou\s+um\s+retorno|entro\s+em\s+contato|entrarei\s+em\s+contato)\b/i.test(
+              prText,
+            )
+          var prTriggered =
+            (prHasAction && prHasReturn) ||
+            (prHasAction && prHasTarget) ||
+            (prHasTarget && prHasReturn)
+
+          var prCustPhoneDigits = (customer.getString('phone') || '').replace(/\D/g, '')
+          var prSelfMauro =
+            prCustPhoneDigits === '5548999728050' || prCustPhoneDigits.endsWith('48999728050')
+
+          if (prTriggered && prSelfMauro) {
+            console.log(
+              '[AI_REPLY][PROMESSA_RETORNO] Conversa já é com o próprio Mauro — detecção registrada, sem notificar (customer=' +
+                customerId +
+                ')',
+            )
+          } else if (prTriggered) {
+            var prSnippet = ''
+            try {
+              var prM = prText.match(
+                /\b(?:assim\s+que\s+(?:eu\s+)?(?:tiver|conseguir|souber|saber|der|fechar)|(?:te|lhe)\s+(?:retorno|aviso|respondo|mando|trago)|vou\s+(?:te\s+)?(?:retornar|avisar|responder)|retornarei)/i,
+              )
+              if (prM && prM.index >= 0) {
+                prSnippet = prText.substring(Math.max(0, prM.index - 140), prM.index + 140)
+              } else {
+                prSnippet = prText.substring(0, 260)
+              }
+            } catch (_) {}
+
+            // Dedup: no máx. 1 notificação por conversa a cada 24h
+            var prAlready = false
+            try {
+              var prSince = new Date(now.getTime() - 24 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .substring(0, 19)
+              var prPrev = $app.findRecordsByFilter(
+                'system_logs',
+                "type = 'bia_promessa_retorno' && payload ~ '" +
+                  customerId +
+                  "' && created > '" +
+                  prSince +
+                  "'",
+                '-created',
+                1,
+                0,
+              )
+              if (prPrev && prPrev.length > 0) prAlready = true
+            } catch (prDedupErr) {
+              console.warn('[AI_REPLY][PROMESSA_RETORNO] Aviso no dedup 24h: ' + String(prDedupErr))
+            }
+
+            if (prAlready) {
+              console.log(
+                '[AI_REPLY][PROMESSA_RETORNO] Dedup 24h: Mauro já notificado nesta conversa nas últimas 24h — sem nova notificação (customer=' +
+                  customerId +
+                  ')',
+              )
+            } else {
+              // Resumo da conversa (mesmo formato do escalonamento estrutural)
+              var prSummaryLines = []
+              try {
+                var prRecent = $app.findRecordsByFilter(
+                  'conversations',
+                  "customer_id = '" + customerId + "'",
+                  '-created',
+                  6,
+                  0,
+                )
+                for (var prI = prRecent.length - 1; prI >= 0; prI--) {
+                  var prWho = prRecent[prI].getString('sender') === 'ai' ? 'Bia' : 'Cliente'
+                  prSummaryLines.push(
+                    prWho + ': ' + (prRecent[prI].getString('content') || '').substring(0, 120),
+                  )
+                }
+              } catch (prSumErr) {
+                console.warn(
+                  '[AI_REPLY][PROMESSA_RETORNO] Aviso ao montar resumo: ' + String(prSumErr),
+                )
+              }
+
+              // Notificação ao Mauro — MESMO caminho de credenciais do fluxo de
+              // crédito (metaToken/metaPhoneId + waProofSuffix + callMetaWithRetry),
+              // sem variável nova de token.
+              var prNotifyOk = false
+              if (metaToken && metaPhoneId) {
+                try {
+                  var prNotifyText =
+                    '[PROMESSA DE RETORNO BIA]\nA Bia prometeu ao cliente consultar/verificar e retornar. Ninguém foi acionado ainda.\n\nCliente: ' +
+                    (customer.getString('name') || '') +
+                    ' (' +
+                    prCustPhoneDigits +
+                    ')\nÚltima mensagem do cliente: "' +
+                    String(e.record.getString('content') || '').substring(0, 200) +
+                    '"\nTrecho da resposta da Bia: "...' +
+                    prSnippet +
+                    '..."\n\nResumo:\n' +
+                    prSummaryLines.join('\n').substring(0, 900) +
+                    '\n\nA Bia NÃO foi pausada — o atendimento continua automático até você assumir.'
+                  var prSendRes = callMetaWithRetry(
+                    'https://graph.facebook.com/v21.0/' +
+                      metaPhoneId +
+                      '/messages' +
+                      waProofSuffix(metaToken),
+                    'POST',
+                    {
+                      Authorization: 'Bearer ' + metaToken,
+                      'Content-Type': 'application/json',
+                    },
+                    JSON.stringify({
+                      messaging_product: 'whatsapp',
+                      to: '5548999728050',
+                      type: 'text',
+                      text: { body: prNotifyText },
+                    }),
+                  )
+                  prNotifyOk = !!(
+                    prSendRes &&
+                    prSendRes.statusCode >= 200 &&
+                    prSendRes.statusCode < 300
+                  )
+                  console.log(
+                    '[AI_REPLY][PROMESSA_RETORNO] Notificação ao Mauro (5548999728050): status=' +
+                      (prSendRes ? prSendRes.statusCode : 'none') +
+                      ' ok=' +
+                      prNotifyOk +
+                      ' customer=' +
+                      customerId,
+                  )
+                } catch (prSendErr) {
+                  console.warn(
+                    '[AI_REPLY][PROMESSA_RETORNO] Falha ao notificar Mauro (não fatal): ' +
+                      String(prSendErr),
+                  )
+                }
+              } else {
+                console.warn(
+                  '[AI_REPLY][PROMESSA_RETORNO] Credenciais Meta ausentes — notificação não enviada (customer=' +
+                    customerId +
+                    ')',
+                )
+              }
+
+              // Tag leve 'promessa_retorno' (NUNCA ai_paused — Bia segue 24h)
+              try {
+                var prCustFresh = safeFindRecordById('customers', customerId)
+                if (prCustFresh) {
+                  var prTags = []
+                  var prRawTags = prCustFresh.get('tags')
+                  if (Array.isArray(prRawTags))
+                    prTags = prRawTags.filter(function (t) {
+                      return typeof t === 'string'
+                    })
+                  if (prTags.indexOf('promessa_retorno') === -1) prTags.push('promessa_retorno')
+                  prCustFresh.set('tags', prTags)
+                  $app.saveNoValidate(prCustFresh)
+                }
+              } catch (prTagErr) {
+                console.warn(
+                  '[AI_REPLY][PROMESSA_RETORNO] Aviso ao gravar tag: ' + String(prTagErr),
+                )
+              }
+
+              // Registro em system_logs (é a base do dedup de 24h)
+              try {
+                var prLog = new Record($app.findCollectionByNameOrId('system_logs'))
+                prLog.set('user_id', userId || '')
+                prLog.set('type', 'bia_promessa_retorno')
+                prLog.set(
+                  'message',
+                  prNotifyOk
+                    ? 'Bia prometeu retorno ao cliente — Mauro notificado no WhatsApp (5548999728050)'
+                    : 'Bia prometeu retorno ao cliente — notificação ao Mauro NÃO entregue',
+                )
+                prLog.set(
+                  'details',
+                  JSON.stringify({
+                    customer_id: customerId,
+                    customer_name: customer.getString('name') || '',
+                    customer_phone: prCustPhoneDigits,
+                    channel: conversationChannel,
+                    detected_snippet: prSnippet.substring(0, 280),
+                    mauro_notified: prNotifyOk,
+                    bia_paused: false,
+                  }),
+                )
+                prLog.set('payload', JSON.stringify({ customer_id: customerId }))
+                $app.saveNoValidate(prLog)
+              } catch (prLogErr) {
+                console.warn('[AI_REPLY][PROMESSA_RETORNO] Erro ao gravar log: ' + String(prLogErr))
+              }
+            }
+          }
+        }
+      } catch (prOuterErr) {
+        console.warn(
+          '[AI_REPLY][PROMESSA_RETORNO] Erro seguro no gatilho de promessa de retorno: ' +
+            String(prOuterErr),
+        )
+      }
+
       console.log(`[AI_REPLY] Completed processing for customer=${customerId}`)
     } catch (err) {
       console.error(`[AI_REPLY] Top-level error for customer ${customerId}: ${String(err)}`)
