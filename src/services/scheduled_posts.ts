@@ -505,6 +505,31 @@ export async function getInstagramPostStatus(): Promise<InstagramPublishStatusRe
 }
 
 /**
+ * Normaliza e resolve o link público do post no Instagram.
+ * O publicador grava ig_post_id/ig_permalink (podendo o permalink vir relativo,
+ * ex.: "/p/ABC123/"); os campos legados meta_media_id/meta_permalink são usados
+ * como fallback para registros antigos. Retorna '' quando não há link.
+ */
+export function getInstagramPostLink(
+  post: Pick<ScheduledPost, 'ig_post_id' | 'ig_permalink' | 'meta_media_id' | 'meta_permalink'>,
+): string {
+  const raw = post.ig_permalink || post.meta_permalink || ''
+  const id = post.ig_post_id || post.meta_media_id || ''
+  if (!raw && !id) return ''
+  if (raw) {
+    if (/^https?:\/\//i.test(raw)) return raw
+    const path = raw.startsWith('/') ? raw : `/${raw}`
+    return `https://www.instagram.com${path}`
+  }
+  // Sem permalink, monta a partir do shortcode da mídia (mid terminado em _accid → pega só o código)
+  const shortcode = String(id).split('_')[0]
+  if (shortcode && shortcode.length >= 8 && /^[A-Za-z0-9_-]+$/.test(shortcode)) {
+    return `https://www.instagram.com/p/${shortcode}/`
+  }
+  return ''
+}
+
+/**
  * Constrói URL pública de visualização de imagem de post ou de lançamento
  */
 export function getPostImageUrl(post: ScheduledPost, imageIndex = 0): string {

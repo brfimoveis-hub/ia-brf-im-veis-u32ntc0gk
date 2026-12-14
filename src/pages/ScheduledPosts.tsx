@@ -74,6 +74,7 @@ import {
   suggestPostCaptionWithBia,
   getInstagramPostStatus,
   getPostImageUrl,
+  getInstagramPostLink,
   getLaunchImageUrl,
   InstagramPublishStatusResponse,
   checkPostSpacingConflict,
@@ -986,7 +987,20 @@ export default function ScheduledPosts() {
                                 </span>
                               )}
                               {post.status === 'publicado' ? (
-                                <span className="text-emerald-600 font-medium">Publicado</span>
+                                getInstagramPostLink(post) ? (
+                                  <a
+                                    href={getInstagramPostLink(post)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="text-emerald-600 font-medium hover:text-pink-600 hover:underline flex items-center gap-0.5"
+                                    title="Abrir a publicação real no Instagram"
+                                  >
+                                    <Instagram className="w-2.5 h-2.5" /> Publicado
+                                  </a>
+                                ) : (
+                                  <span className="text-emerald-600 font-medium">Publicado</span>
+                                )
                               ) : post.status === 'falhou' ? (
                                 <span className="text-rose-600 font-medium">Falhou</span>
                               ) : (
@@ -1099,6 +1113,31 @@ export default function ScheduledPosts() {
                           </p>
                         )}
 
+                        {post.status === 'publicado' &&
+                          (() => {
+                            const igLink = getInstagramPostLink(post)
+                            return igLink ? (
+                              <a
+                                href={igLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs text-pink-600 hover:text-pink-700 underline underline-offset-2 flex items-center gap-1 font-medium w-fit"
+                                title="Abrir a publicação real no Instagram"
+                              >
+                                <Instagram className="w-3 h-3 flex-shrink-0" />
+                                Ver no Instagram
+                              </a>
+                            ) : (
+                              <span
+                                className="text-xs text-slate-400 flex items-center gap-1 w-fit"
+                                title="Publicado, mas o link do Instagram não foi registrado para este post"
+                              >
+                                <Instagram className="w-3 h-3 flex-shrink-0" />
+                                Publicado sem link do Instagram
+                              </span>
+                            )
+                          })()}
+
                         {post.status === 'falhou' && post.error_message && (
                           <p className="text-xs text-rose-600 bg-rose-50 p-1.5 rounded border border-rose-200">
                             <strong>Motivo:</strong> {post.error_message}
@@ -1137,6 +1176,25 @@ export default function ScheduledPosts() {
                           title="Baixar imagem original para postar"
                         >
                           <Download className="w-3.5 h-3.5" /> Foto
+                        </Button>
+                      )}
+
+                      {/* Ver publicação real no Instagram */}
+                      {post.status === 'publicado' && getInstagramPostLink(post) && (
+                        <Button
+                          asChild
+                          variant="outline"
+                          size="sm"
+                          className="text-xs gap-1 border-pink-200 text-pink-600 hover:bg-pink-50 hover:text-pink-700"
+                        >
+                          <a
+                            href={getInstagramPostLink(post)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Abrir a publicação real no Instagram"
+                          >
+                            <Instagram className="w-3.5 h-3.5" /> Ver no Instagram
+                          </a>
                         </Button>
                       )}
 
