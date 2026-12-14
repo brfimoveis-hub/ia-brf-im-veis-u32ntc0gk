@@ -1087,50 +1087,59 @@ cronAdd('process_remarketing_batches_cron', '* * * * *', () => {
   // next_batch_at provisório ANTES de qualquer envio — quem correr primeiro
   // reserva a janela; a segunda entrada sai pelo gate 'aguardando_next_batch'
   // (log regua_gate), nunca há remessa dupla no mesmo minuto.
+  // CORREÇÃO 15/12 (dono): o require de cron_bia_persistence.js (3600+ linhas)
+  // devolvia "GoError: Invalid module" TODO MINUTO — provado em system_logs
+  // type='regua_gate' motivo='require_falhou'. O handler da régua 12-A saiu
+  // daí para o módulo pequeno regua_12a_handler.js (valores canônicos v20
+  // intocados: guarda next_batch_at, segundo 1-59, tamanho 1-12, intervalo
+  // 15-50 min, janela 8h-18h, teto 120/dia). FALLBACK de transporte: se o
+  // require do módulo falhar, tenta o globalThis (mesmo rito já provado em
+  // regua_automation_control.js) — a régua nunca fica sem transporte.
+  var __reguaExecutou = false
   try {
-    const __reguaMod = require(`${__hooks}/cron_bia_persistence.js`)
+    var __reguaMod = require(`${__hooks}/regua_12a_handler.js`)
     if (__reguaMod && typeof __reguaMod.__regua12AHandler === 'function') {
       __reguaMod.__regua12AHandler()
-    } else {
-      // carga do módulo não devolveu o handler (ordem de carga/falha de
-      // avaliação): registra a ausência 1x por minuto — visível, nunca mudo.
-      try {
-        const __missCol = $app.findCollectionByNameOrId('system_logs')
-        const __missRec = new Record(__missCol)
-        __missRec.set('type', 'regua_gate')
-        __missRec.set('message', '[12A] gate: handler nao_carregado (require sem handler)')
-        __missRec.set('payload', JSON.stringify({ tipo: 'regua_gate', motivo: 'nao_carregado' }))
-        $app.saveNoValidate(__missRec)
-      } catch (_) {}
+      __reguaExecutou = true
     }
-  } catch (__bridgeErr) {
-    // require falhou (ex.: erro de sintaxe no módulo): registra a causa
-    // 1x por minuto em system_logs — prova em vez de silêncio.
+  } catch (__reqErrMod) {
     try {
       const __errCol = $app.findCollectionByNameOrId('system_logs')
       const __errRec = new Record(__errCol)
       __errRec.set('type', 'regua_gate')
       __errRec.set(
         'message',
-        '[12A] gate: falha no require do handler: ' + String(__bridgeErr).substring(0, 300),
+        '[12A] gate: falha no require do handler (modulo pequeno): ' +
+          String(__reqErrMod).substring(0, 300),
       )
       __errRec.set(
         'payload',
         JSON.stringify({
           tipo: 'regua_gate',
-          motivo: 'require_falhou',
-          erro: String(__bridgeErr).substring(0, 300),
+          motivo: 'require_falhou_modulo',
+          erro: String(__reqErrMod).substring(0, 300),
         }),
       )
       $app.saveNoValidate(__errRec)
     } catch (_) {}
-    $app
-      .logger()
-      .error(
-        '[12A] falha na ponte process_remarketing_batches_cron -> regua',
-        'error',
-        String(__bridgeErr),
-      )
+  }
+  if (!__reguaExecutou && typeof globalThis.__regua12AHandler === 'function') {
+    try {
+      globalThis.__regua12AHandler()
+      __reguaExecutou = true
+    } catch (_) {}
+  }
+  if (!__reguaExecutou) {
+    // Nem o require do módulo pequeno nem o globalThis trouxeram o handler:
+    // registra a ausência 1x por minuto — visível, nunca mudo.
+    try {
+      const __missCol = $app.findCollectionByNameOrId('system_logs')
+      const __missRec = new Record(__missCol)
+      __missRec.set('type', 'regua_gate')
+      __missRec.set('message', '[12A] gate: handler nao_carregado (require sem handler)')
+      __missRec.set('payload', JSON.stringify({ tipo: 'regua_gate', motivo: 'nao_carregado' }))
+      $app.saveNoValidate(__missRec)
+    } catch (_) {}
   }
 
   // TRAVA GLOBAL DE PAUSA MANUAL (app_controls: regua_automations_active)
