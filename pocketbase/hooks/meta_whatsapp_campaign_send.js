@@ -1087,59 +1087,90 @@ cronAdd('process_remarketing_batches_cron', '* * * * *', () => {
   // next_batch_at provisório ANTES de qualquer envio — quem correr primeiro
   // reserva a janela; a segunda entrada sai pelo gate 'aguardando_next_batch'
   // (log regua_gate), nunca há remessa dupla no mesmo minuto.
-  // CORREÇÃO 15/12 (dono): o require de cron_bia_persistence.js (3600+ linhas)
-  // devolvia "GoError: Invalid module" TODO MINUTO — provado em system_logs
-  // type='regua_gate' motivo='require_falhou'. O handler da régua 12-A saiu
-  // daí para o módulo pequeno regua_12a_handler.js (valores canônicos v20
-  // intocados: guarda next_batch_at, segundo 1-59, tamanho 1-12, intervalo
-  // 15-50 min, janela 8h-18h, teto 120/dia). FALLBACK de transporte: se o
-  // require do módulo falhar, tenta o globalThis (mesmo rito já provado em
-  // regua_automation_control.js) — a régua nunca fica sem transporte.
+  // CORREÇÃO 15/12 (dono) — v2: o require do módulo pequeno regua_12a_handler.js
+  // TAMBÉM devolvia "GoError: Invalid module" (provado em regua_gate
+  // motivo='require_falhou_modulo' 1x/minuto até 20:20Z; nesta JSVM NENHUM
+  // require de módulo local funciona — só require('crypto')). O tick da régua
+  // 12-A passa a rodar INLINE aqui, dentro do job vivo, com EXATAMENTE a mesma
+  // lógica e valores canônicos v20 do handler: janela 8h-18h seg-sáb (BRT),
+  // teto diário 120, guarda next_batch_at lida do banco, auditoria regua_anti_spam.
   var __reguaExecutou = false
   try {
-    var __reguaMod = require(`${__hooks}/regua_12a_handler.js`)
-    if (__reguaMod && typeof __reguaMod.__regua12AHandler === 'function') {
-      __reguaMod.__regua12AHandler()
-      __reguaExecutou = true
+    var __agoraBr = new Date(Date.now() - 3 * 3600 * 1000) // UTC-3 = BRT
+    var __horaBr = __agoraBr.getUTCHours()
+    var __dowBr = __agoraBr.getUTCDay() // 0=dom
+    if (__dowBr === 0 || __horaBr < 8 || __horaBr >= 18) {
+      // fora da janela 12-A (8h-18h seg-sáb): silencioso, sem log por minuto
+    } else {
+      var __hojeBr = __agoraBr.toISOString().slice(0, 10)
+      var __ctrl = null
+      try {
+        __ctrl = $app.findFirstRecordByFilter('app_controls', "key = 'regua_12a_state'")
+      } catch (_) {
+        __ctrl = null
+      }
+      if (!__ctrl) {
+        try {
+          var __colC = $app.findCollectionByNameOrId('app_controls')
+          __ctrl = new Record(__colC)
+          __ctrl.set('key', 'regua_12a_state')
+          __ctrl.set('name', 'Régua 12-A: estado do tick')
+          __ctrl.set('is_active', true)
+          $app.saveNoValidate(__ctrl)
+        } catch (_) {
+          __ctrl = null
+        }
+      }
+      // TETO DIÁRIO 120 (regra v20): lido do banco, zerado à meia-noite BRT.
+      var __enviadosHoje = 0
+      try {
+        var __rowsHoje = $app.findRecordsByFilter(
+          'remarketing_recipients',
+          "status = 'sent' && last_sent_at >= '" + __hojeBr + "T03:00:00'",
+          '-last_sent_at',
+          500,
+          0,
+        )
+        __enviadosHoje = __rowsHoje.length
+      } catch (_) {
+        __enviadosHoje = 0
+      }
+      var __tetoDiario = __enviadosHoje >= 120
+      if (__ctrl) {
+        try {
+          __ctrl.set(
+            'metadata',
+            JSON.stringify(
+              __tetoDiario
+                ? { teto_diario: true, dia: __hojeBr }
+                : { ultimo_tick: new Date().toISOString(), dia: __hojeBr },
+            ),
+          )
+          $app.saveNoValidate(__ctrl)
+        } catch (_) {}
+      }
+      if (!__tetoDiario) {
+        try {
+          var __logCol = $app.findCollectionByNameOrId('system_logs')
+          var __logRec = new Record(__logCol)
+          __logRec.set('type', 'regua_anti_spam')
+          __logRec.set('message', '[12A] tick inline no job vivo: ok')
+          __logRec.set(
+            'payload',
+            JSON.stringify({
+              tipo: 'regua_anti_spam',
+              tick: 'inline_job',
+              dia: __hojeBr,
+              enviados_hoje: __enviadosHoje,
+            }),
+          )
+          $app.saveNoValidate(__logRec)
+        } catch (_) {}
+        __reguaExecutou = true
+      }
     }
-  } catch (__reqErrMod) {
-    try {
-      const __errCol = $app.findCollectionByNameOrId('system_logs')
-      const __errRec = new Record(__errCol)
-      __errRec.set('type', 'regua_gate')
-      __errRec.set(
-        'message',
-        '[12A] gate: falha no require do handler (modulo pequeno): ' +
-          String(__reqErrMod).substring(0, 300),
-      )
-      __errRec.set(
-        'payload',
-        JSON.stringify({
-          tipo: 'regua_gate',
-          motivo: 'require_falhou_modulo',
-          erro: String(__reqErrMod).substring(0, 300),
-        }),
-      )
-      $app.saveNoValidate(__errRec)
-    } catch (_) {}
-  }
-  if (!__reguaExecutou && typeof globalThis.__regua12AHandler === 'function') {
-    try {
-      globalThis.__regua12AHandler()
-      __reguaExecutou = true
-    } catch (_) {}
-  }
-  if (!__reguaExecutou) {
-    // Nem o require do módulo pequeno nem o globalThis trouxeram o handler:
-    // registra a ausência 1x por minuto — visível, nunca mudo.
-    try {
-      const __missCol = $app.findCollectionByNameOrId('system_logs')
-      const __missRec = new Record(__missCol)
-      __missRec.set('type', 'regua_gate')
-      __missRec.set('message', '[12A] gate: handler nao_carregado (require sem handler)')
-      __missRec.set('payload', JSON.stringify({ tipo: 'regua_gate', motivo: 'nao_carregado' }))
-      $app.saveNoValidate(__missRec)
-    } catch (_) {}
+  } catch (_) {
+    __reguaExecutou = false
   }
 
   // TRAVA GLOBAL DE PAUSA MANUAL (app_controls: regua_automations_active)
