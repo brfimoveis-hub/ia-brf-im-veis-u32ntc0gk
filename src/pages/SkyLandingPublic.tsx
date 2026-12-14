@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { MetaPixelBrowser } from '@/components/public/MetaPixelBrowser'
 
 // Conteúdo 100% real do registro launches id d4e1du27wdyfxsv (slug sky-agronomica,
 // status publicado). Nenhum dado de investimento, fase de obra ou risco aqui:
@@ -97,6 +98,9 @@ export default function SkyLandingPublic() {
 
   return (
     <div className="min-h-dvh bg-neutral-950 text-white">
+      {/* Pixel da Meta (navegador): retargeting de visitantes que não conversam.
+          Só dispara PageView — a conversão de lead segue server-side (CAPI). */}
+      <MetaPixelBrowser pixelId="1086520410503224" />
       {/* ================= HERO ================= */}
       <section className="relative overflow-hidden">
         {/* Fundo: gradiente marinho elegante (sem imagem externa) */}
