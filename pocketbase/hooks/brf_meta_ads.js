@@ -462,6 +462,8 @@ routerAdd(
       status: 'PAUSED',
       promoted_object: {
         page_id: pageId,
+        // Fixa o WhatsApp da Bia como destino do anúncio (5548992098050).
+        whatsapp_phone_number: whatsappNumber,
       },
       targeting: {
         age_min: minAge,
@@ -502,13 +504,11 @@ routerAdd(
     // 3. Criar Ad Creative
     var createdCreativeId = ''
     try {
-      var waLink =
-        'https://wa.me/' +
-        whatsappNumber +
-        '?text=' +
-        encodeURIComponent(
-          'Olá Bia! Vi o anúncio no Instagram/Facebook e gostaria de mais informações.',
-        )
+      // Formato CTWA canônico da Meta (docs "Ads that Click to WhatsApp"):
+      // link = https://api.whatsapp.com/send (a Meta roteia pelo número do
+      // promoted_object.whatsapp_phone_number) — wa.me/NUMERO?text= no criativo
+      // faz o roteamento depender do link cru e pode abrir conversa errada.
+      var waLink = 'https://api.whatsapp.com/send'
       var creativePayload = {
         name: campaignName + ' - Criativo WhatsApp',
         object_story_spec: {
@@ -521,6 +521,7 @@ routerAdd(
             call_to_action: {
               type: 'WHATSAPP_MESSAGE',
               value: {
+                link: waLink,
                 app_destination: 'WHATSAPP',
               },
             },
