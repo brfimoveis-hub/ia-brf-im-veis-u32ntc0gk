@@ -61,7 +61,7 @@ export interface TrafegoData {
   estrutura: EstruturaCampanha
 }
 
-const vazio = <T,>(v: unknown, base: T): T => {
+const vazio = <T>(v: unknown, base: T): T => {
   if (!v || typeof v !== 'object') return base
   return { ...(base as object), ...(v as object) } as T
 }
@@ -122,8 +122,7 @@ export const carregarDados = (): TrafegoData => {
       faixaMax: typeof parsed.faixaMax === 'number' ? parsed.faixaMax : 900000,
       nichos: Array.isArray(parsed.nichos)
         ? parsed.nichos.filter(
-            (n): n is Nicho =>
-              !!n && typeof n.id === 'string' && typeof n.nicho === 'string',
+            (n): n is Nicho => !!n && typeof n.id === 'string' && typeof n.nicho === 'string',
           )
         : [],
       copy: vazio(parsed.copy, base.copy),
@@ -143,7 +142,10 @@ export const penalidadeTicket = (ticket: number, min: number, max: number): numb
   ticket >= min && ticket <= max ? 0 : 1
 
 export const calcularScore = (n: Nicho, min: number, max: number): number =>
-  Math.max(0, n.potencial - penalidadeConcorrencia(n.concorrencia) - penalidadeTicket(n.ticket, min, max))
+  Math.max(
+    0,
+    n.potencial - penalidadeConcorrencia(n.concorrencia) - penalidadeTicket(n.ticket, min, max),
+  )
 
 /** R$ formatado por aritmética manual — padrão _brl do projeto (nunca toLocaleString numérico) */
 export const brl = (v: number): string => {

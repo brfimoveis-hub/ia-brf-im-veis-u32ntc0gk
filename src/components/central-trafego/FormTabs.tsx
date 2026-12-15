@@ -11,7 +11,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import type { CentralTrafegoApi, Diagnostico, CopyData, EstruturaCampanha } from '@/hooks/use-central-trafego'
+import type {
+  CentralTrafegoApi,
+  Diagnostico,
+  CopyData,
+  EstruturaCampanha,
+} from '@/hooks/use-central-trafego'
 import { brl } from '@/hooks/use-central-trafego'
 
 const numFrom = (v: string) => {
@@ -166,7 +171,9 @@ export const DiagnosticoTab = ({ api }: { api: CentralTrafegoApi }) => {
             <Select
               name="orcamentoSituacao"
               value={d.orcamentoSituacao}
-              onValueChange={(v) => set({ orcamentoSituacao: v as Diagnostico['orcamentoSituacao'] })}
+              onValueChange={(v) =>
+                set({ orcamentoSituacao: v as Diagnostico['orcamentoSituacao'] })
+              }
             >
               <SelectTrigger id={`${uid}-orcamento`}>
                 <SelectValue />
@@ -317,9 +324,7 @@ export const CopyTab = ({ api }: { api: CentralTrafegoApi }) => {
                   {l}
                 </p>
               ))}
-              {c.empreendimento && (
-                <p className="mt-3 text-sm font-medium">{c.empreendimento}</p>
-              )}
+              {c.empreendimento && <p className="mt-3 text-sm font-medium">{c.empreendimento}</p>}
             </div>
           )}
         </CardContent>
@@ -415,7 +420,9 @@ export const EstruturaTab = ({ api }: { api: CentralTrafegoApi }) => {
           label="Etapas da campanha"
           value={e.etapas}
           onChange={(v) => set({ etapas: v })}
-          placeholder={'1. Públicos frios (vídeo institucional)\n2. Remarketing 7 dias (oferta)\n3. Retargeting de cadastro'}
+          placeholder={
+            '1. Públicos frios (vídeo institucional)\n2. Remarketing 7 dias (oferta)\n3. Retargeting de cadastro'
+          }
           textarea
         />
         <TextField

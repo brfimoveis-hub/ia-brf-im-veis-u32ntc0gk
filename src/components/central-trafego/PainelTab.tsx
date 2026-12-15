@@ -89,7 +89,8 @@ const PainelTab = ({ api, onIrPara }: Props) => {
               <p className="mt-1 text-sm">
                 {data.nichos.length > 0 ? (
                   <>
-                    {data.nichos.length} nicho(s) · faixa {brl(data.faixaMin)} – {brl(data.faixaMax)}
+                    {data.nichos.length} nicho(s) · faixa {brl(data.faixaMin)} –{' '}
+                    {brl(data.faixaMax)}
                   </>
                 ) : (
                   <span className="text-muted-foreground">nenhum nicho cadastrado</span>

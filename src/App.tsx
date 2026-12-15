@@ -28,6 +28,7 @@ import LaunchLanding from './pages/LaunchLanding'
 import FaxinaAtivosMeta from './pages/FaxinaAtivosMeta'
 import ScheduledPosts from './pages/ScheduledPosts'
 import CartasMeta from './pages/CartasMeta'
+import Trafego from './pages/Trafego'
 
 import EmailMarketing from './pages/EmailMarketing'
 import EmailCampaignDetail from './pages/EmailCampaignDetail'
@@ -282,6 +283,14 @@ const router = createBrowserRouter([
                 element: (
                   <ErrorBoundary>
                     <CartasMeta />
+                  </ErrorBoundary>
+                ),
+              },
+              {
+                path: 'trafego',
+                element: (
+                  <ErrorBoundary>
+                    <Trafego />
                   </ErrorBoundary>
                 ),
               },

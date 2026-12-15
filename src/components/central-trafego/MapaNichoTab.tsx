@@ -9,7 +9,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { Trash2, Plus, Award, Info } from 'lucide-react'
 import { useId } from 'react'
 import {
@@ -217,7 +224,9 @@ const MapaNichoTab = ({ api, formNicho, setFormNicho, onSalvarNicho }: Props) =>
                       <TableCell className="font-medium">{n.nicho || '—'}</TableCell>
                       <TableCell>{n.bairro || '—'}</TableCell>
                       <TableCell>
-                        <span className={ticketFora(n.ticket) ? 'font-semibold text-amber-700' : ''}>
+                        <span
+                          className={ticketFora(n.ticket) ? 'font-semibold text-amber-700' : ''}
+                        >
                           {brl(n.ticket)}
                         </span>
                       </TableCell>
@@ -319,8 +328,8 @@ const MapaNichoTab = ({ api, formNicho, setFormNicho, onSalvarNicho }: Props) =>
           {ranking.length !== nichosComScore.length && ranking.length > 0 && (
             <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
               <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
-              {nichosComScore.length - ranking.length} linha(s) sem potencial preenchido ficaram fora
-              do ranking.
+              {nichosComScore.length - ranking.length} linha(s) sem potencial preenchido ficaram
+              fora do ranking.
             </p>
           )}
           {ranking.length > 0 && (

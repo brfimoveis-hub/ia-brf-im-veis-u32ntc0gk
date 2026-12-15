@@ -21,6 +21,7 @@ import {
   Trash2,
   Printer,
   Facebook,
+  DollarSign,
 } from 'lucide-react'
 import { BiaAvatar } from '@/components/common/BiaAvatar'
 import { Button } from '@/components/ui/button'
@@ -60,6 +61,7 @@ export default function Layout() {
     { name: 'Agenda de Posts', path: '/posts', icon: Megaphone },
     { name: 'Estatísticas', path: '/estatisticas', icon: BarChart3 },
     { name: 'Anúncios', path: '/anuncios', icon: Megaphone },
+    { name: 'Central de Tráfego Imobiliário', path: '/trafego', icon: DollarSign },
     { name: 'Clientes', path: '/customers', icon: Users },
     { name: 'Email Marketing', path: '/email-marketing', icon: Mail },
     { name: 'Remarketing', path: '/settings/remarketing', icon: Target },
