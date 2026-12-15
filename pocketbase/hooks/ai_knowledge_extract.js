@@ -5,6 +5,69 @@
  * auto-classificação de empreendimento e desativação automática de tabelas antigas.
  * Nota: Toda lógica fica inline dentro do callback para evitar problemas de escopo no Goja/PocketBase.
  */
+
+/**
+ * bytes -> string UTF-8. String.fromCharCode por byte embola acentos
+ * ("Agronômica" viraria "AgronÃ´mica") e estragaria o casamento no RAG.
+ */
+function kbUtf8Decode(bytes) {
+  let out = ''
+  let i = 0
+  while (i < bytes.length) {
+    const b = bytes[i]
+    if (b < 0x80) {
+      out += String.fromCharCode(b)
+      i += 1
+    } else if (b >> 5 === 0x6) {
+      out += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i + 1] & 0x3f))
+      i += 2
+    } else if (b >> 4 === 0xe) {
+      out += String.fromCharCode(((b & 0xf) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f))
+      i += 3
+    } else {
+      out += String.fromCharCode(
+        ((b & 0x7) << 18) | ((bytes[i + 1] & 0x3f) << 12) | ((bytes[i + 2] & 0x3f) << 6) | (bytes[i + 3] & 0x3f),
+      )
+      i += 4
+    }
+  }
+  return out
+}
+
+/**
+ * HTML -> texto puro do corpo. Landings salvas como artifact trazem milhares
+ * de linhas de CSS/JS do shell (<head>/<style>/<script>) ANTES do conteúdo;
+ * sem o strip, o RAG indexa CSS/JS e a busca volta vazia. Mantém o texto real
+ * do body, uma linha por bloco, pronto para chunking/RAG.
+ */
+function kbHtmlToText(raw) {
+  let html = String(raw || '')
+  html = html.replace(/<head[\s\S]*?<\/head\s*>/gi, ' ')
+  html = html.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1\s*>/gi, ' ')
+  html = html.replace(/<!--[\s\S]*?-->/g, ' ')
+  html = html.replace(
+    /<\/(p|div|section|article|header|footer|main|nav|h[1-6]|li|tr|table|ul|ol|blockquote|figcaption|button|label|select|option|form)\s*>/gi,
+    '\n',
+  )
+  html = html.replace(/<br\s*\/?>/gi, '\n')
+  html = html.replace(/<[^>]+>/g, ' ')
+  html = html
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+  html = html
+    .split('\n')
+    .map(function (l) {
+      return l.replace(/\s+/g, ' ').trim()
+    })
+    .filter(Boolean)
+    .join('\n')
+  return html.trim()
+}
+
 onRecordAfterCreateSuccess((e) => {
   try {
     const record = e.record
@@ -86,6 +149,32 @@ onRecordAfterCreateSuccess((e) => {
         }
       } catch (txtErr) {
         console.warn('[AI_KNOWLEDGE_FILES] Text fetch error: ' + String(txtErr))
+      }
+    }
+
+    // 2b. HTML (.html/.htm): lê o arquivo e extrai o texto real da página.
+    // Sem este ramo, landings/artifacts HTML ficam com extracted_text vazio e
+    // qualquer busca RAG sobre eles volta vazia (fallback "consultando TOC").
+    const isHtml = lowerName.endsWith('.html') || lowerName.endsWith('.htm')
+    if (!extractedMarkdown && isHtml) {
+      try {
+        const pbUrlH = $os.getenv('PB_INSTANCE_URL') || 'http://127.0.0.1:8090'
+        const fileUrlH =
+          pbUrlH + '/api/files/' + record.collectionId + '/' + record.id + '/' + fileName
+        const fileResH = $http.send({ url: fileUrlH, method: 'GET', timeout: 15 })
+        if (fileResH && fileResH.statusCode === 200 && fileResH.body) {
+          const textH = kbHtmlToText(kbUtf8Decode(fileResH.body))
+          if (textH) {
+            extractedMarkdown = textH
+            console.log(
+              '[AI_KNOWLEDGE_FILES] HTML extraído: ' + originalName + ' len=' + textH.length,
+            )
+          }
+        }
+      } catch (htmlErr) {
+        console.warn(
+          '[AI_KNOWLEDGE_FILES] HTML extract error (não-bloqueante): ' + String(htmlErr),
+        )
       }
     }
 
@@ -280,6 +369,8 @@ onRecordAfterCreateSuccess((e) => {
         detectedEnterprise = 'Viva Balneário Estreito'
       } else if (combinedInspection.indexOf('essenzia') !== -1) {
         detectedEnterprise = 'Essenzia Canasvieiras'
+      } else if (combinedInspection.indexOf('sky') !== -1) {
+        detectedEnterprise = 'SKY Agronômica'
       } else if (
         combinedInspection.indexOf('terr') !== -1 ||
         combinedInspection.indexOf('jurere') !== -1
@@ -512,6 +603,31 @@ onRecordAfterUpdateSuccess((e) => {
       }
     }
 
+    // 2b-update. HTML (.html/.htm): mesma extração do create, para reprocessar
+    // registros antigos (basta salvar/reimportar o arquivo no painel).
+    const isHtmlU = lowerName.endsWith('.html') || lowerName.endsWith('.htm')
+    if (!extractedMarkdown && isHtmlU) {
+      try {
+        const pbUrlHU = $os.getenv('PB_INSTANCE_URL') || 'http://127.0.0.1:8090'
+        const fileUrlHU =
+          pbUrlHU + '/api/files/' + record.collectionId + '/' + record.id + '/' + fileName
+        const fileResHU = $http.send({ url: fileUrlHU, method: 'GET', timeout: 15 })
+        if (fileResHU && fileResHU.statusCode === 200 && fileResHU.body) {
+          const textHU = kbHtmlToText(kbUtf8Decode(fileResHU.body))
+          if (textHU) {
+            extractedMarkdown = textHU
+            console.log(
+              '[AI_KNOWLEDGE_FILES] HTML extraído em update: ' + originalName + ' len=' + textHU.length,
+            )
+          }
+        }
+      } catch (htmlErrU) {
+        console.warn(
+          '[AI_KNOWLEDGE_FILES] HTML extract error em update (não-bloqueante): ' + String(htmlErrU),
+        )
+      }
+    }
+
     // Auto-classificação caso property_id ou enterprise estejam em branco
     let detectedPropertyId = (record.getString('property_id') || '').trim()
     let detectedEnterprise = (record.getString('enterprise') || '').trim()
@@ -578,6 +694,7 @@ onRecordAfterUpdateSuccess((e) => {
               { term: 'villa dos açores', code: 'LM280', defaultName: 'Villa dos Açores' },
               { term: 'villa dos acores', code: 'LM280', defaultName: 'Villa dos Açores' },
               { term: 'viva trindade', code: 'LM328', defaultName: 'Viva Trindade' },
+              { term: 'sky', code: 'LM347', defaultName: 'SKY Agronômica' },
               { term: 'neo continente', code: '', defaultName: 'Neo Continente' },
               { term: 'colinas de são pedro', code: '', defaultName: 'Colinas de São Pedro' },
               { term: 'colinas de sao pedro', code: '', defaultName: 'Colinas de São Pedro' },
@@ -812,6 +929,7 @@ routerAdd('POST', '/backend/v1/ai-knowledge/auto-organize', (c) => {
 
         if (!currentPropId) {
           const keyTerms = [
+            'sky',
             'vistage',
             'viva balneário',
             'viva balneario',
@@ -858,6 +976,7 @@ routerAdd('POST', '/backend/v1/ai-knowledge/auto-organize', (c) => {
 
       if (!currentEnterprise) {
         if (combined.indexOf('vistage') !== -1) currentEnterprise = 'Vistage Residence'
+        else if (combined.indexOf('sky') !== -1) currentEnterprise = 'SKY Agronômica'
         else if (combined.indexOf('viva trindade') !== -1) currentEnterprise = 'Viva Trindade'
         else if (
           combined.indexOf('solar plaza') !== -1 ||
