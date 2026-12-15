@@ -2,7 +2,7 @@
 // Portagem fiel do HTML anexado ("Central de Tráfego Imobiliário-28b2a.html"):
 // 5 abas, persistência só no navegador (chaves "ctd-*"), nenhum dado externo.
 import { useCallback, useEffect, useState } from 'react'
-import './trafego.css'
+import '@/components/trafego/trafego.css'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
