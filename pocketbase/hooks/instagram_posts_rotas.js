@@ -25,13 +25,23 @@ routerAdd(
   'POST',
   '/backend/v1/posts/{id}/publish_now',
   (e) => {
-    function buildFullCaption(caption, linkCta) {
+    // CTA POR CANAL (15/12/2026): o Instagram NUNCA torna URL de legenda
+    // clicável — para qualquer conta, sem exceção. Anexar "🔗 wa.me" na
+    // legenda do IG era um link morto (relato do dono no post do SKY). Lá, a
+    // legenda direciona ao canal clicável (link da bio / botão de WhatsApp do
+    // perfil). No Facebook a URL É clicável e mantém o wa.me canônico da Bia.
+    function buildFullCaption(caption, linkCta, canal) {
       var full = (caption || '').trim()
-      var cta = (linkCta || '').trim()
-      if (cta) {
-        full = full ? full + '\n\n' + '🔗 Saiba mais: ' + cta : '🔗 Saiba mais: ' + cta
+      var cta = (linkCta || 'https://wa.me/5548992098050').trim()
+      if (!cta) cta = 'https://wa.me/5548992098050'
+      var complemento
+      if (canal === 'instagram') {
+        complemento =
+          '📲 Toque no link da bio ou no botão de WhatsApp do perfil para falar com a Bia.'
+      } else {
+        complemento = '🔗 Saiba mais: ' + cta
       }
-      return full
+      return full ? full + '\n\n' + complemento : complemento
     }
 
     function resolvePostImageUrl(postRecord) {
@@ -324,7 +334,6 @@ routerAdd(
     }
 
     var channels = getChannels(post)
-    var caption = buildFullCaption(post.getString('caption'), post.getString('link_cta'))
     var imageUrl = resolvePostImageUrl(post)
     var anySuccess = false
     var errors = []
@@ -334,6 +343,10 @@ routerAdd(
       var channel = channels[c]
       if (channel === 'facebook' && post.getString('fb_post_id')) continue
       if (channel === 'instagram' && post.getString('ig_post_id')) continue
+
+      // legenda POR CANAL: no Instagram a URL solta não é clicável — o CTA
+      // vira o direcionamento à bio/botão; no Facebook mantém o wa.me.
+      var caption = buildFullCaption(post.getString('caption'), post.getString('link_cta'), channel)
 
       var r
       if (channel === 'facebook') {

@@ -320,9 +320,17 @@ cronAdd('sky_agenda_v2', '*/5 * * * *', () => {
       post = agenda[idx]
     }
 
-    var caption = String(post.getString('caption') || '')
-    var cta = String(post.getString('link_cta') || '').trim()
-    if (cta) caption = caption ? caption + '\n\n🔗 ' + cta : '🔗 ' + cta
+    // CTA POR CANAL (15/12/2026): o Instagram NUNCA torna URL de legenda
+    // clicável — anexar "🔗 https://wa.me/..." aqui era um link morto que o
+    // cliente não conseguia abrir (relato do dono no post do SKY). Link
+    // clicável no IG só existe na bio, no botão de WhatsApp do perfil, em
+    // Stories ou em anúncio. Então, no IG, a legenda DIRECIONA ao canal
+    // clicável em vez de soltar a URL. No Facebook a URL é clicável e segue.
+    // (se este motor um dia publicar no Facebook, anexar lá '🔗 ' + link_cta,
+    // que É clicável na plataforma do FB.)
+    caption =
+      caption +
+      '\n\n📲 Toque no link da bio ou no botão de WhatsApp do perfil para falar com a Bia.'
 
     // foto: o campo JSON volta como BYTES neste JSVM
     var bruto = post.get('image_urls')

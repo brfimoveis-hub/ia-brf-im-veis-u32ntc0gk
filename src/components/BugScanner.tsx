@@ -37,6 +37,8 @@ export function resolveComponentFromPath(pathname: string): string {
   if (cleanPath === '/anuncios' || cleanPath.startsWith('/anuncios/')) return 'Anuncios'
   if (cleanPath === '/faxina-meta' || cleanPath.startsWith('/faxina-meta/'))
     return 'FaxinaAtivosMeta'
+  if (cleanPath === '/trafego' || cleanPath.startsWith('/trafego/')) return 'Trafego'
+  if (cleanPath === '/cartas' || cleanPath.startsWith('/cartas/')) return 'CartasMeta'
   if (cleanPath.startsWith('/email-marketing/') && cleanPath !== '/email-marketing')
     return 'EmailCampaignDetail'
   if (cleanPath === '/email-marketing' || cleanPath.startsWith('/email-marketing/'))

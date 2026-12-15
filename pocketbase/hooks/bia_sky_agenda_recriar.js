@@ -251,7 +251,11 @@ routerAdd('GET', '/backend/v1/bia/sky/agenda/recriar', (e) => {
         rec.set('created_by', 'sky-agenda-30')
         rec.set('status', 'agendado')
         rec.set('scheduled_at', d.q)
+        // CTA do IG SEM URL solta (15/12/2026): o Instagram nunca torna
+        // legenda clicável; o CTA direciona ao link da bio / botão de
+        // WhatsApp do perfil. A numeração da Bia fica na bio e no anúncio.
         rec.set('caption', d.c)
+        rec.set('link_cta', 'https://wa.me/5548992098050')
         rec.set('image_urls', [FOTOS[d.f]])
         rec.set('attempt_count', 0)
         rec.set('error_message', '')
@@ -262,6 +266,41 @@ routerAdd('GET', '/backend/v1/bia/sky/agenda/recriar', (e) => {
         erros.push('post ' + d.n + ': ' + String(err).substring(0, 120))
       }
     }
+
+    // ================= CONFEITO: corrige o CTA dos posts PENDENTES ==========
+    // Os posts que ainda vão sair receberam, na criação, o anexo
+    // "🔗 https://wa.me/..." — link morto no Instagram (a plataforma nunca
+    // torna URL de legenda clicável). Este trecho idempotente remove o anexo
+    // do caption e grava o CTA novo, que direciona à bio/botão do perfil.
+    var corrigidos = 0
+    try {
+      var pendentes = $app.findRecordsByFilter(
+        'scheduled_posts',
+        "created_by = 'sky-agenda-30' && status != 'publicado' && status != 'cancelado'",
+        '',
+        200,
+        0,
+      )
+      var URLMORTA = 'https://wa.me/5548992098050'
+      var CTA_NOVO =
+        '📲 Toque no link da bio ou no botão de WhatsApp do perfil para falar com a Bia.'
+      for (var w = 0; w < pendentes.length; w++) {
+        var cap = String(pendentes[w].getString('caption') || '')
+        if (cap.indexOf(URLMORTA) === -1 && cap.indexOf('🔗 https://wa.me') === -1) continue
+        var limpo = cap
+          .split('\n')
+          .filter(function (ln) {
+            var t = ln.trim()
+            return t.indexOf('https://wa.me/') === -1 && t.indexOf('🔗 Saiba mais') === -1
+          })
+          .join('\n')
+          .trim()
+        pendentes[w].set('caption', limpo + '\n\n' + CTA_NOVO)
+        pendentes[w].set('link_cta', URLMORTA) // fica no registro p/ FB e anúncios
+        $app.saveNoValidate(pendentes[w])
+        corrigidos++
+      }
+    } catch (_) {}
 
     // prova: relê do banco
     var conf = []
@@ -290,6 +329,7 @@ routerAdd('GET', '/backend/v1/bia/sky/agenda/recriar', (e) => {
       ok: erros.length === 0 && conf.length === POSTS.length,
       apagados_antes: antes,
       criados: criados,
+      cta_ig_corrigidos: corrigidos,
       relidos: conf.length,
       agendados: agendados,
       com_foto: comFotoConf,
