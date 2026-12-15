@@ -6,68 +6,6 @@
  * Nota: Toda lógica fica inline dentro do callback para evitar problemas de escopo no Goja/PocketBase.
  */
 
-/**
- * bytes -> string UTF-8. String.fromCharCode por byte embola acentos
- * ("Agronômica" viraria "AgronÃ´mica") e estragaria o casamento no RAG.
- */
-function kbUtf8Decode(bytes) {
-  let out = ''
-  let i = 0
-  while (i < bytes.length) {
-    const b = bytes[i]
-    if (b < 0x80) {
-      out += String.fromCharCode(b)
-      i += 1
-    } else if (b >> 5 === 0x6) {
-      out += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i + 1] & 0x3f))
-      i += 2
-    } else if (b >> 4 === 0xe) {
-      out += String.fromCharCode(((b & 0xf) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f))
-      i += 3
-    } else {
-      out += String.fromCharCode(
-        ((b & 0x7) << 18) | ((bytes[i + 1] & 0x3f) << 12) | ((bytes[i + 2] & 0x3f) << 6) | (bytes[i + 3] & 0x3f),
-      )
-      i += 4
-    }
-  }
-  return out
-}
-
-/**
- * HTML -> texto puro do corpo. Landings salvas como artifact trazem milhares
- * de linhas de CSS/JS do shell (<head>/<style>/<script>) ANTES do conteúdo;
- * sem o strip, o RAG indexa CSS/JS e a busca volta vazia. Mantém o texto real
- * do body, uma linha por bloco, pronto para chunking/RAG.
- */
-function kbHtmlToText(raw) {
-  let html = String(raw || '')
-  html = html.replace(/<head[\s\S]*?<\/head\s*>/gi, ' ')
-  html = html.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1\s*>/gi, ' ')
-  html = html.replace(/<!--[\s\S]*?-->/g, ' ')
-  html = html.replace(
-    /<\/(p|div|section|article|header|footer|main|nav|h[1-6]|li|tr|table|ul|ol|blockquote|figcaption|button|label|select|option|form)\s*>/gi,
-    '\n',
-  )
-  html = html.replace(/<br\s*\/?>/gi, '\n')
-  html = html.replace(/<[^>]+>/g, ' ')
-  html = html
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-  html = html
-    .split('\n')
-    .map(function (l) {
-      return l.replace(/\s+/g, ' ').trim()
-    })
-    .filter(Boolean)
-    .join('\n')
-  return html.trim()
-}
-
 onRecordAfterCreateSuccess((e) => {
   try {
     const record = e.record
@@ -155,6 +93,75 @@ onRecordAfterCreateSuccess((e) => {
     // 2b. HTML (.html/.htm): lê o arquivo e extrai o texto real da página.
     // Sem este ramo, landings/artifacts HTML ficam com extracted_text vazio e
     // qualquer busca RAG sobre eles volta vazia (fallback "consultando TOC").
+    // ATENÇÃO (scoping JSVM): as funções vêm DEFINIDAS AQUI DENTRO do callback —
+    // declarações top-level não são visíveis dentro de callbacks no Goja.
+    /**
+     * bytes -> string UTF-8. String.fromCharCode por byte embola acentos
+     * ("Agronômica" viraria "AgronÃ´mica") e estragaria o casamento no RAG.
+     */
+    function kbUtf8Decode(bytes) {
+      let out = ''
+      let i = 0
+      while (i < bytes.length) {
+        const b = bytes[i]
+        if (b < 0x80) {
+          out += String.fromCharCode(b)
+          i += 1
+        } else if (b >> 5 === 0x6) {
+          out += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i + 1] & 0x3f))
+          i += 2
+        } else if (b >> 4 === 0xe) {
+          out += String.fromCharCode(
+            ((b & 0xf) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f),
+          )
+          i += 3
+        } else {
+          out += String.fromCharCode(
+            ((b & 0x7) << 18) |
+              ((bytes[i + 1] & 0x3f) << 12) |
+              ((bytes[i + 2] & 0x3f) << 6) |
+              (bytes[i + 3] & 0x3f),
+          )
+          i += 4
+        }
+      }
+      return out
+    }
+
+    /**
+     * HTML -> texto puro do corpo. Landings salvas como artifact trazem milhares
+     * de linhas de CSS/JS do shell (<head>/<style>/<script>) ANTES do conteúdo;
+     * sem o strip, o RAG indexa CSS/JS e a busca volta vazia. Mantém o texto real
+     * do body, uma linha por bloco, pronto para chunking/RAG.
+     */
+    function kbHtmlToText(raw) {
+      let html = String(raw || '')
+      html = html.replace(/<head[\s\S]*?<\/head\s*>/gi, ' ')
+      html = html.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1\s*>/gi, ' ')
+      html = html.replace(/<!--[\s\S]*?-->/g, ' ')
+      html = html.replace(
+        /<\/(p|div|section|article|header|footer|main|nav|h[1-6]|li|tr|table|ul|ol|blockquote|figcaption|button|label|select|option|form)\s*>/gi,
+        '\n',
+      )
+      html = html.replace(/<br\s*\/?>/gi, '\n')
+      html = html.replace(/<[^>]+>/g, ' ')
+      html = html
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+      html = html
+        .split('\n')
+        .map(function (l) {
+          return l.replace(/\s+/g, ' ').trim()
+        })
+        .filter(Boolean)
+        .join('\n')
+      return html.trim()
+    }
+
     const isHtml = lowerName.endsWith('.html') || lowerName.endsWith('.htm')
     if (!extractedMarkdown && isHtml) {
       try {
@@ -172,9 +179,7 @@ onRecordAfterCreateSuccess((e) => {
           }
         }
       } catch (htmlErr) {
-        console.warn(
-          '[AI_KNOWLEDGE_FILES] HTML extract error (não-bloqueante): ' + String(htmlErr),
-        )
+        console.warn('[AI_KNOWLEDGE_FILES] HTML extract error (não-bloqueante): ' + String(htmlErr))
       }
     }
 
@@ -605,6 +610,72 @@ onRecordAfterUpdateSuccess((e) => {
 
     // 2b-update. HTML (.html/.htm): mesma extração do create, para reprocessar
     // registros antigos (basta salvar/reimportar o arquivo no painel).
+    // ATENÇÃO (scoping JSVM): funções duplicadas AQUI DENTRO do callback de
+    // update — declarações top-level não são visíveis em callbacks no Goja,
+    // e require de módulo local lança 'Invalid module' neste projeto.
+    /**
+     * bytes -> string UTF-8 (duplicada inline por causa do scoping da JSVM).
+     */
+    function kbUtf8DecodeU(bytes) {
+      let out = ''
+      let i = 0
+      while (i < bytes.length) {
+        const b = bytes[i]
+        if (b < 0x80) {
+          out += String.fromCharCode(b)
+          i += 1
+        } else if (b >> 5 === 0x6) {
+          out += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i + 1] & 0x3f))
+          i += 2
+        } else if (b >> 4 === 0xe) {
+          out += String.fromCharCode(
+            ((b & 0xf) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f),
+          )
+          i += 3
+        } else {
+          out += String.fromCharCode(
+            ((b & 0x7) << 18) |
+              ((bytes[i + 1] & 0x3f) << 12) |
+              ((bytes[i + 2] & 0x3f) << 6) |
+              (bytes[i + 3] & 0x3f),
+          )
+          i += 4
+        }
+      }
+      return out
+    }
+
+    /**
+     * HTML -> texto puro do corpo (duplicada inline por causa do scoping da JSVM).
+     */
+    function kbHtmlToTextU(raw) {
+      let html = String(raw || '')
+      html = html.replace(/<head[\s\S]*?<\/head\s*>/gi, ' ')
+      html = html.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1\s*>/gi, ' ')
+      html = html.replace(/<!--[\s\S]*?-->/g, ' ')
+      html = html.replace(
+        /<\/(p|div|section|article|header|footer|main|nav|h[1-6]|li|tr|table|ul|ol|blockquote|figcaption|button|label|select|option|form)\s*>/gi,
+        '\n',
+      )
+      html = html.replace(/<br\s*\/?>/gi, '\n')
+      html = html.replace(/<[^>]+>/g, ' ')
+      html = html
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+      html = html
+        .split('\n')
+        .map(function (l) {
+          return l.replace(/\s+/g, ' ').trim()
+        })
+        .filter(Boolean)
+        .join('\n')
+      return html.trim()
+    }
+
     const isHtmlU = lowerName.endsWith('.html') || lowerName.endsWith('.htm')
     if (!extractedMarkdown && isHtmlU) {
       try {
@@ -613,11 +684,14 @@ onRecordAfterUpdateSuccess((e) => {
           pbUrlHU + '/api/files/' + record.collectionId + '/' + record.id + '/' + fileName
         const fileResHU = $http.send({ url: fileUrlHU, method: 'GET', timeout: 15 })
         if (fileResHU && fileResHU.statusCode === 200 && fileResHU.body) {
-          const textHU = kbHtmlToText(kbUtf8Decode(fileResHU.body))
+          const textHU = kbHtmlToTextU(kbUtf8DecodeU(fileResHU.body))
           if (textHU) {
             extractedMarkdown = textHU
             console.log(
-              '[AI_KNOWLEDGE_FILES] HTML extraído em update: ' + originalName + ' len=' + textHU.length,
+              '[AI_KNOWLEDGE_FILES] HTML extraído em update: ' +
+                originalName +
+                ' len=' +
+                textHU.length,
             )
           }
         }
