@@ -1689,7 +1689,15 @@ function handleMetaWhatsAppWebhookPost(e) {
               (it.list_reply && it.list_reply.title) ||
               '[Interação Recebida]'
           } else {
-            content = '[' + (msg.type || 'Mensagem') + ' Recebida]'
+            // 15/12: marcador legível (era '[unsupported Recebida]') — sticker,
+            // enquete, visualização única, mensagem apagada e reação chegam sem
+            // corpo decodificável na Cloud API. O tipo original da Meta fica
+            // preservado entre colchetes para auditoria.
+            var unsupportedType = msg.type || 'desconhecido'
+            content =
+              '📎 O cliente enviou um tipo de mensagem que o WhatsApp não permite ler (figurinha, enquete ou mensagem apagada) — peça que reenvie como texto [tipo Meta: ' +
+              unsupportedType +
+              ']'
           }
           if (!content) continue
 
@@ -3053,7 +3061,13 @@ function handleMetaWhatsAppWebhookPostWithPathUser(e) {
               (it.list_reply && it.list_reply.title) ||
               '[Interação Recebida]'
           } else {
-            content = '[' + (msg.type || 'Mensagem') + ' Recebida]'
+            // 15/12: mesmo marcador legível do 1º bloco (era '[unsupported Recebida]'),
+            // com o tipo original da Meta preservado.
+            var unsupportedTypeSecond = msg.type || 'desconhecido'
+            content =
+              '📎 O cliente enviou um tipo de mensagem que o WhatsApp não permite ler (figurinha, enquete ou mensagem apagada) — peça que reenvie como texto [tipo Meta: ' +
+              unsupportedTypeSecond +
+              ']'
           }
           if (!content) continue
 

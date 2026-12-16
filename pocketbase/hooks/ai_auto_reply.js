@@ -1038,7 +1038,9 @@ onRecordAfterCreateSuccess(function (e) {
           incomingText,
         ) ||
         /^\s*\d{4,8}\s*[-:]?\s*(?:c[oó]digo|code|é o|is your)\b/i.test(incomingText) ||
-        incomingText === '[unsupported Recebida]' ||
+        // NOTA (15/12): o marcador de tipo não decodificável (sticker/enquete/apagada) NÃO
+        // entra nesta guarda — ele é tratado pelo bloco dedicado [UNSUPPORTED] logo abaixo,
+        // que cancela o fluxo normal E manda a mensagem única de reenvio (dedup 24h + janela).
         incomingText.includes(
           'este número é exclusivo para comunicados e novidades, sem atendimento humano',
         )
@@ -1097,6 +1099,207 @@ onRecordAfterCreateSuccess(function (e) {
         console.log(
           `[AI_REPLY] [ANTI-BOT] Mensagem de verificação, auto-resposta ou robô detectada para customer=${customerId} (name="${checkCustName}"). Resposta automática cancelada.`,
         )
+        return e.next()
+      }
+
+      // =====================================================================
+      // MENSAGEM ÚNICA DA BIA PARA TIPO NÃO LÍVEL (15/12) — sticker, enquete,
+      // visualização única, mensagem apagada e reação chegam como o marcador
+      // legível gravado pelo webhook. Regras do dono:
+      // 1) a Bia NÃO responde pelo fluxo normal (o guard acima já cancelou);
+      // 2) ela manda UMA mensagem educada pedindo reenvio em texto;
+      // 3) DEDUP: no máx. 1 mensagem por contato a cada 24h (mesmo padrão do
+      //    gatilho PROMESSA DE RETORNO — dedup via system_logs.bia_unsupported_reply);
+      // 4) janela de envio 8h-18h (fuso America/Sao_Paulo, UTC-3): fora dela
+      //    NÃO envia — apenas registra o pedido no log;
+      // 5) tudo não-bloqueante: erro aqui só loga warn e devolve e.next().
+      // =====================================================================
+      var __isUnsupportedMarker =
+        incomingText === '[unsupported Recebida]' ||
+        (incomingText.indexOf('WhatsApp não permite ler') !== -1 &&
+          incomingText.indexOf('peça que reenvie como texto') !== -1)
+      if (__isUnsupportedMarker) {
+        console.log(
+          `[AI_REPLY][UNSUPPORTED] Marcador de tipo não-lível detectado (customer=${customerId}) — fluxo normal cancelado, avaliando mensagem única de reenvio.`,
+        )
+        try {
+          // DEDUP 24h — mesmo mecanismo do gatilho PROMESSA DE RETORNO:
+          // procura registro bia_unsupported_reply nas últimas 24h deste contato.
+          var __unsDedupSince = new Date(now.getTime() - 24 * 3600 * 1000)
+            .toISOString()
+            .replace('T', ' ')
+            .substring(0, 19)
+          var __unsPrev = $app.findRecordsByFilter(
+            'system_logs',
+            "type = 'bia_unsupported_reply' && payload ~ '" +
+              customerId +
+              "' && created > '" +
+              __unsDedupSince +
+              "'",
+            '-created',
+            1,
+            0,
+          )
+          if (__unsPrev && __unsPrev.length > 0) {
+            console.log(
+              `[AI_REPLY][UNSUPPORTED] Dedup 24h: cliente já recebeu o pedido de reenvio nas últimas 24h — sem repetir (customer=${customerId}).`,
+            )
+          } else {
+            // Janela de envio 8h-18h seg-sáb (fuso America/Sao_Paulo via UTC-3,
+            // padrão dos hooks do projeto — sem Intl na JSVM). Fora da janela:
+            // NÃO envia, apenas registra que houve pedido pendente.
+            var __unsBrHour = new Date(now.getTime() - 3 * 3600 * 1000).getUTCHours()
+            var __unsBrDow = new Date(now.getTime() - 3 * 3600 * 1000).getUTCDay()
+            var __unsInWindow = __unsBrDow !== 0 && __unsBrHour >= 8 && __unsBrHour < 18
+            var __unsSent = false
+            if (!__unsInWindow) {
+              console.log(
+                `[AI_REPLY][UNSUPPORTED] Fora da janela 8h-18h (hora BR=${__unsBrHour}, dow=${__unsBrDow}) — pedido de reenvio apenas registrado, sem envio (customer=${customerId}).`,
+              )
+            } else {
+              // Credenciais resolvidas LOCALMENTE (padrão da resolução antecipada do
+              // handler): metaWhatsappToken/metaPhoneId são 'let' declarados só mais
+              // abaixo (~1395) — referenciá-los aqui seria TDZ/ReferenceError na JSVM.
+              var __unsToken = customerInitialCheck
+                ? customerInitialCheck.getString('meta_whatsapp_access_token') || ''
+                : ''
+              var __unsPhoneId = customerInitialCheck
+                ? customerInitialCheck.getString('meta_whatsapp_phone_number_id') || ''
+                : ''
+              if (!__unsToken || !__unsPhoneId) {
+                try {
+                  var __unsUserRec = userId ? safeFindRecordById('users', userId) : null
+                  if (__unsUserRec) {
+                    if (!__unsToken)
+                      __unsToken = __unsUserRec.getString('meta_whatsapp_access_token') || ''
+                    if (!__unsPhoneId)
+                      __unsPhoneId = __unsUserRec.getString('meta_whatsapp_phone_number_id') || ''
+                  }
+                } catch (_) {}
+              }
+              if (!__unsToken || !__unsPhoneId) {
+                try {
+                  var __unsUsers = $app.findRecordsByFilter(
+                    'users',
+                    "meta_whatsapp_access_token != '' && meta_whatsapp_phone_number_id != ''",
+                    '-created',
+                    1,
+                    0,
+                  )
+                  if (__unsUsers && __unsUsers.length > 0) {
+                    if (!__unsToken)
+                      __unsToken = __unsUsers[0].getString('meta_whatsapp_access_token')
+                    if (!__unsPhoneId)
+                      __unsPhoneId = __unsUsers[0].getString('meta_whatsapp_phone_number_id')
+                  }
+                } catch (_) {}
+              }
+              if (__unsToken && __unsPhoneId) {
+                var __unsText =
+                  'Oi! Recebi sua mensagem, mas não consegui abrir por aqui 😊 Pode reenviar como texto, por favor? Assim consigo te ajudar direitinho!'
+                var __unsRes = callMetaWithRetry(
+                  'https://graph.facebook.com/v21.0/' +
+                    __unsPhoneId +
+                    '/messages' +
+                    metaWhatsappProofParam(__unsToken),
+                  'POST',
+                  {
+                    Authorization: 'Bearer ' + __unsToken,
+                    'Content-Type': 'application/json',
+                  },
+                  JSON.stringify(
+                    (function () {
+                      var __unsDigits = (customerInitialCheck.getString('phone') || '').replace(
+                        /\D/g,
+                        '',
+                      )
+                      if (__unsDigits.length === 10 || __unsDigits.length === 11) {
+                        __unsDigits = '55' + __unsDigits
+                      }
+                      return {
+                        messaging_product: 'whatsapp',
+                        to: __unsDigits,
+                        type: 'text',
+                        text: { body: __unsText },
+                      }
+                    })(),
+                  ),
+                )
+                __unsSent = !!(__unsRes && __unsRes.statusCode >= 200 && __unsRes.statusCode < 300)
+                console.log(
+                  '[AI_REPLY][UNSUPPORTED] Pedido de reenvio enviado à Meta: status=' +
+                    (__unsRes ? __unsRes.statusCode : 'none') +
+                    ' ok=' +
+                    __unsSent +
+                    ' customer=' +
+                    customerId,
+                )
+                if (__unsSent) {
+                  // Grava a resposta como mensagem 'ai' na conversa (padrão do motor)
+                  try {
+                    var __unsConv = new Record($app.findCollectionByNameOrId('conversations'))
+                    __unsConv.set('user_id', userId || '')
+                    __unsConv.set('customer_id', customerId)
+                    __unsConv.set('sender', 'ai')
+                    __unsConv.set('content', __unsText)
+                    __unsConv.set('channel', conversationChannel || 'whatsapp')
+                    $app.save(__unsConv)
+                  } catch (__unsConvErr) {
+                    console.warn(
+                      '[AI_REPLY][UNSUPPORTED] Aviso ao gravar conversa do pedido de reenvio: ' +
+                        String(__unsConvErr),
+                    )
+                  }
+                }
+              } else {
+                console.warn(
+                  '[AI_REPLY][UNSUPPORTED] Credenciais Meta ausentes — pedido de reenvio não enviado (customer=' +
+                    customerId +
+                    ')',
+                )
+              }
+
+              // Log de ação (base do dedup 24h) — gravado SEMPRE, enviado ou não,
+              // para que fora da janela o registro exista e o pedido não se perca.
+              try {
+                var __unsLog = new Record($app.findCollectionByNameOrId('system_logs'))
+                __unsLog.set('user_id', userId || '')
+                __unsLog.set('type', 'bia_unsupported_reply')
+                __unsLog.set(
+                  'message',
+                  __unsSent
+                    ? 'Bia pediu reenvio em texto após mensagem não-lível (sticker/enquete/apagada) — enviado'
+                    : !__unsInWindow
+                      ? 'Bia detectou mensagem não-lível — pedido de reenvio registrado FORA da janela 8h-18h (não enviado)'
+                      : 'Bia detectou mensagem não-lível — pedido de reenvio NÃO enviado (sem credenciais ou falha no envio)',
+                )
+                __unsLog.set(
+                  'details',
+                  JSON.stringify({
+                    customer_id: customerId,
+                    customer_phone: customerInitialCheck.getString('phone') || '',
+                    channel: conversationChannel || 'whatsapp',
+                    sent: __unsSent,
+                    in_window: __unsInWindow,
+                    br_hour: __unsBrHour,
+                  }),
+                )
+                __unsLog.set('payload', JSON.stringify({ customer_id: customerId }))
+                $app.saveNoValidate(__unsLog)
+              } catch (__unsLogErr) {
+                console.warn(
+                  '[AI_REPLY][UNSUPPORTED] Erro ao gravar log bia_unsupported_reply: ' +
+                    String(__unsLogErr),
+                )
+              }
+            }
+          }
+        } catch (__unsOuterErr) {
+          console.warn(
+            '[AI_REPLY][UNSUPPORTED] Erro seguro no pedido de reenvio (não fatal): ' +
+              String(__unsOuterErr),
+          )
+        }
         return e.next()
       }
 
