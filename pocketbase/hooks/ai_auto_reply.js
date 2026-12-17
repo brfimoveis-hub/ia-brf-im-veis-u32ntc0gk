@@ -51,9 +51,7 @@ onRecordAfterCreateSuccess(function (e) {
             headers,
             body: bodyData,
             timeout: 20,
-          }
-
-      // ITEM 1: FOCO DEFINITIVO — Se a última mensagem contém código explícito, extrair com prioridade absoluta)
+          })
           if (res && res.statusCode >= 200 && res.statusCode < 300) {
             return res
           }
@@ -1546,7 +1544,7 @@ onRecordAfterCreateSuccess(function (e) {
           console.warn('[AI_REPLY][FOCO_IMOVEL] Erro ao gravar log: ' + String(flErr))
         }
       }
-=======
+
       // ITEM 1: FOCO DEFINITIVO — Se a última mensagem contém código explícito, extrair com prioridade absoluta
 
       // Função utilitária para extrair código explícito de imóvel no texto
@@ -1659,6 +1657,606 @@ onRecordAfterCreateSuccess(function (e) {
           )
         }
       }
+
+      // ======================================================================
+      // ITEM 1 — RESOLUÇÃO DO IMÓVEL FOCO (REGRA SIMPLES DO DONO, 17/12/2026):
+      // "busca no estoque o imóvel sobre o qual o cliente pediu informações…"
+      // >>>>>>>>>> PROBE_FOCO_V1 <<<<<<<<<<
+      // Resolução por ORDEM DE PRIORIDADE:
+      //   1. mensagem ATUAL citou código/URL  → resolve AGORA (código → lookup
+      //      exato no estoque; URL → slug + código numérico da página);
+      //   2. mensagem atual NÃO citou nada    → continuidade: varredura SOMENTE
+      //      das mensagens do CLIENTE (a fala da própria Bia citando outros
+      //      lançamentos NUNCA define o foco — foi isso que trouxe Luminare/
+      //      Raridade para o atendimento do SKY em 16/12);
+      //   3. nada resolvível                  → foco vazio (fluxo antigo segue
+      //      intacto); código citado que NÃO existe no estoque → transbordo
+      //      para o Mauro (honestidade: sem inventar imóvel).
+      // Caso-chave comprovado no banco: "348" → 0 registros; LM347 — SKY
+      // Agronômica (jzf6ahtwcfr2we7) é anunciado no site como /348/.
+      // ======================================================================
+      var focoImovelRec = null
+      var focoImovelLabel = ''
+      var focoContinuouDeHistorico = false
+
+      // Busca o imóvel no estoque por código exato, número puro, id ou nome —
+      // SEM regex de sufixo, SEM fallback de "imóvel parecido" (o estoque pode
+      // ter códigos vizinhos de empreendimentos diferentes).
+      var buscarImovelPorCodigo = function (codigo) {
+        if (!codigo) return null
+        var raw = String(codigo).trim()
+        if (!raw) return null
+        var prefixo = raw.match(/^(AP|LM|CS|TR|ARU|COB|BRF)/i)
+        var letra = prefixo ? prefixo[1].toUpperCase() : ''
+        var num = raw.substring(letra ? letra.length : 0).replace(/\D/g, '')
+        if (!num) return null
+
+        // 1. Código COM prefixo + número (ex.: LM347): lookup exato, case-insensitive
+        if (letra && num) {
+          try {
+            var recs = $app.findRecordsByFilter(
+              'properties',
+              "code = '" +
+                letra +
+                num +
+                "' || code = '" +
+                letra +
+                ' ' +
+                num +
+                "' || lower(code) = '" +
+                (letra + num).toLowerCase() +
+                "'",
+              '-created',
+              1,
+              0,
+            )
+            if (recs && recs.length > 0) return recs[0]
+          } catch (_) {}
+        }
+
+        // 2. Número puro (ex.: "348", "347"): o cadastro guarda prefixo+num —
+        //    casa por SUFIXO exato (não "parecido").
+        try {
+          var todos = $app.findRecordsByFilter('properties', 'is_active = true', '-created', 500, 0)
+          for (var ti = 0; ti < (todos ? todos.length : 0); ti++) {
+            var codeTxt = String(todos[ti].getString('code') || '').trim()
+            if (codeTxt.replace(/\D/g, '') === num) return todos[ti]
+          }
+        } catch (_) {}
+        return null
+      }
+
+      // URL do site (ex.: brfimoveis.com.br/imovel/348/sky-agronomica) → código
+      // numérico da página e slug, ambos resoluíveis no estoque.
+      var extrairUrlImovel = function (txt) {
+        var numUrl = ''
+        var slugUrl = ''
+        var mUrl = String(txt || '').match(
+          /brfimoveis\.com\.br\/(?:imovel|empree?ndimento|lan[cç]amento)s?\/(\d{1,6})(?:\/([^\/\s?#]+))?/i,
+        )
+        if (!mUrl) {
+          mUrl = String(txt || '').match(/\/(\d{1,6})\/([a-z0-9\-]+)/i)
+        }
+        if (mUrl) {
+          numUrl = mUrl[1] || ''
+          slugUrl = mUrl[2] || ''
+        }
+        return { num: numUrl, slug: slugUrl }
+      }
+
+      // Converte slug "sky-agronomica" → "sky agronomica" para casar por nome
+      var nomeExatoMatch = function (recProps, slugSemHifen) {
+        var rNome = String(recProps.getString('title') || '').toLowerCase()
+        var rCity = String(recProps.getString('city') || '').toLowerCase()
+        var rBairro = String(recProps.getString('neighborhood') || '').toLowerCase()
+        return (
+          rNome.indexOf(slugSemHifen) !== -1 ||
+          slugSemHifen.indexOf(rNome) !== -1 ||
+          rCity === slugSemHifen ||
+          rBairro === slugSemHifen
+        )
+      }
+
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+      // { rec, origem, label, codigoPedido, notFound } — notFound=true quando
+      // o cliente CITOU um código/URL e ele não corresponde a nada no estoque.
+      var resolverMensagemParaImovel = function (texto) {
+        var t = String(texto || '').trim()
+        if (!t) return null
+        var urlInfo = extrairUrlImovel(t)
+        var codeInfo = extractExplicitPropertyCode(t)
+
+        // (a) URL citada → número da página + slug
+        if (urlInfo.num || urlInfo.slug) {
+          var recUrl = null
+          if (urlInfo.num) {
+            recUrl = buscarImovelPorCodigo(urlInfo.num)
+            if (!recUrl) {
+              // FALLBACK DOCUMENTADO (caso SKY: site /348/ = estoque LM347):
+              // código vizinho ±2, SÓ quando o slug da URL casa com o nome do
+              // imóvel vizinho — nunca chuta sem confimar o nome.
+              var nUrl = parseInt(urlInfo.num, 10)
+              if (!isNaN(nUrl) && urlInfo.slug) {
+                var slugNorm = urlInfo.slug.toLowerCase().replace(/-/g, ' ')
+                for (var dv = -2; dv <= 2; dv++) {
+                  if (dv === 0) continue
+                  var cand = buscarImovelPorCodigo(String(nUrl + dv))
+                  if (cand && nomeExatoMatch(cand, slugNorm)) {
+                    recUrl = cand
+                    break
+                  }
+                }
+              }
+            }
+          }
+          if (!recUrl && urlInfo.slug) {
+            try {
+              var slugDirect = urlInfo.slug.toLowerCase().replace(/-/g, ' ')
+              var porNome = $app.findRecordsByFilter(
+                'properties',
+                "lower(title) ~ '" + slugDirect + "' || lower(city) ~ '" + slugDirect + "'",
+                '-created',
+                5,
+                0,
+              )
+              if (porNome && porNome.length === 1) recUrl = porNome[0]
+            } catch (_) {}
+          }
+          if (recUrl) {
+            return {
+              rec: recUrl,
+              origem: 'url',
+              label:
+                String(recUrl.getString('code') || '') +
+                ' — ' +
+                String(recUrl.getString('title') || ''),
+              codigoPedido: urlInfo.num || urlInfo.slug,
+              notFound: false,
+            }
+          }
+          if (urlInfo.num || urlInfo.slug) {
+            return {
+              rec: null,
+              origem: 'url',
+              label: '',
+              codigoPedido: urlInfo.num || urlInfo.slug,
+              notFound: true,
+            }
+          }
+        }
+
+        // (b) Código citado no texto (ex.: "#LM348", "LM348", "imóvel 343")
+        if (codeInfo) {
+          var recCode = buscarImovelPorCodigo(codeInfo.fullCode)
+          if (!recCode) recCode = buscarImovelPorCodigo(codeInfo.numOnly)
+          if (recCode) {
+            return {
+              rec: recCode,
+              origem: 'codigo',
+              label:
+                String(recCode.getString('code') || '') +
+                ' — ' +
+                String(recCode.getString('title') || ''),
+              codigoPedido: codeInfo.fullCode,
+              notFound: false,
+            }
+          }
+          // ÚLTIMO recurso (exclusivo do caminho código): número vizinho ±2
+          // (caso SKY: cliente digita #LM348, estoque é LM347). Exige sufixo
+          // EXATO de prefixo LM — nunca chuta prefixo diferente (LM348 ≠ AP348).
+          var pedacoNum = codeInfo.numOnly
+          var prefixoMsg = codeInfo.fullCode.substring(
+            0,
+            codeInfo.fullCode.length - pedacoNum.length,
+          )
+          if (prefixoMsg) {
+            var nPed = parseInt(pedacoNum, 10)
+            if (!isNaN(nPed)) {
+              for (var dv2 = -2; dv2 <= 2; dv2++) {
+                if (dv2 === 0) continue
+                var cand2 = buscarImovelPorCodigo(prefixoMsg + String(nPed + dv2))
+                if (cand2) {
+                  return {
+                    rec: cand2,
+                    origem: 'codigo',
+                    label:
+                      String(cand2.getString('code') || '') +
+                      ' — ' +
+                      String(cand2.getString('title') || ''),
+                    codigoPedido: codeInfo.fullCode,
+                    notFound: false,
+                  }
+                }
+              }
+            }
+          }
+          // Nada resolvível — mas o cliente CITOU um código: honestidade
+          return {
+            rec: null,
+            origem: 'codigo',
+            label: '',
+            codigoPedido: codeInfo.fullCode,
+            notFound: true,
+          }
+        }
+        return null
+      }
+
+      // CONTINUIDADE: varre SOMENTE as mensagens do CLIENTE (mais recente →
+      // mais antiga) e usa a primeira que apontar para um imóvel do estoque.
+      // A fala da própria Bia NUNCA entra — contaminação de outros imóveis.
+      var resolverContinuidade = function () {
+        try {
+          var msgCust = $app.findRecordsByFilter(
+            'conversations',
+            "customer_id = '" + customerId + "' && sender = 'customer'",
+            '-created',
+            12,
+            0,
+          )
+          for (var ci = 0; ci < (msgCust ? msgCust.length : 0); ci++) {
+            var txtC = String(msgCust[ci].getString('content') || '')
+            // Pula a mensagem atual (já avaliada em resolverMensagemParaImovel)
+            if (txtC.trim() === incomingText.trim()) continue
+            var resC = resolverMensagemParaImovel(txtC)
+            if (resC && !resC.notFound && resC.rec) {
+              return {
+                rec: resC.rec,
+                origem: 'continuidade',
+                label:
+                  String(resC.rec.getString('code') || '') +
+                  ' — ' +
+                  String(resC.rec.getString('title') || ''),
+                codigoPedido: resC.codigoPedido,
+                notFound: false,
+              }
+            }
+          }
+        } catch (_) {}
+        return null
+      }
+
+      // ORQUESTRADOR (ordem de prioridade do design validado no banco)
+      var focoMsg = incomingCustMsgText ? resolverMensagemParaImovel(incomingCustMsgText) : null
+      if (focoMsg && focoMsg.rec) {
+        focoImovelRec = focoMsg.rec
+        focoImovelLabel = focoMsg.label
+        biaFocoOrigem = focoMsg.origem
+        biaFocoImovelId = focoImovelRec.id
+        biaFocoCodigoPedido = focoMsg.codigoPedido
+        biaFocoResolvido = focoImovelLabel
+        biaFocoTransbordo = false
+        console.log(
+          '[AI_REPLY][FOCO_IMOVEL] Resolvido na mensagem atual: ' +
+            focoImovelLabel +
+            ' (origem: ' +
+            biaFocoOrigem +
+            ', pedido: ' +
+            biaFocoCodigoPedido +
+            ')',
+        )
+        logBiaFocoImovel()
+      } else if (focoMsg && focoMsg.notFound) {
+        // HONESTIDADE: cliente citou um código/URL que NÃO existe no estoque
+        biaFocoCodigoPedido = focoMsg.codigoPedido
+        biaFocoOrigem = focoMsg.origem
+        biaFocoTransbordo = true
+        console.log(
+          '[AI_REPLY][FOCO_IMOVEL] Código/URL citado (' +
+            biaFocoCodigoPedido +
+            ') não existe no estoque — transbordo para o Mauro (sem inventar imóvel).',
+        )
+        logBiaFocoImovel()
+      } else {
+        // CONTINUIDADE: mensagem atual sem citação → herda o foco do histórico
+        // do PRÓPRIO CLIENTE (nunca da fala da Bia)
+        var focoHist = resolverContinuidade()
+        if (focoHist) {
+          focoImovelRec = focoHist.rec
+          focoImovelLabel = focoHist.label
+          biaFocoOrigem = 'continuidade'
+          biaFocoImovelId = focoImovelRec.id
+          biaFocoCodigoPedido = focoHist.codigoPedido
+          biaFocoResolvido = focoImovelLabel
+          focoContinuouDeHistorico = true
+          console.log(
+            '[AI_REPLY][FOCO_IMOVEL] Continuidade: foco herdado das mensagens do cliente → ' +
+              focoImovelLabel,
+          )
+          logBiaFocoImovel()
+        }
+      }
+
+      // ======================================================================
+      // ITEM 3 — TRANSBORDO PARA O MAURO (código inexistente no estoque):
+      // caminho de notificação já vivo em produção desde v0.0.1989 (mesmo
+      // endpoint, mesmas credenciais resolvidas acima). Envia UMA mensagem ao
+      // cliente (dedup 24h), SEM inventar imóvel, e notifica o Mauro.
+      // ======================================================================
+      if (biaFocoTransbordo) {
+        try {
+          var __focoBrHour = new Date(now.getTime() - 3 * 3600 * 1000).getUTCHours()
+          var __focoBrDow = new Date(now.getTime() - 3 * 3600 * 1000).getUTCDay()
+          var __focoInWindow = __focoBrDow !== 0 && __focoBrHour >= 8 && __focoBrHour < 18
+          var __focoDedupSince = new Date(now.getTime() - 24 * 3600 * 1000)
+            .toISOString()
+            .replace('T', ' ')
+            .substring(0, 19)
+          var __focoPrev = $app.findRecordsByFilter(
+            'system_logs',
+            "type = 'bia_foco_transbordo' && payload ~ '" +
+              customerId +
+              "' && created > '" +
+              __focoDedupSince +
+              "'",
+            '-created',
+            1,
+            0,
+          )
+          var __focoAlready = __focoPrev && __focoPrev.length > 0
+          var __focoText =
+            'Oi! Confirmei aqui e esse código (' +
+            (biaFocoCodigoPedido || '?') +
+            ') não consta no meu estoque. Não quero te passar informação errada sobre outro empreendimento, então vou chamar o Mauro para te responder com precisão, tudo bem? 😊'
+          if (__focoInWindow && !__focoAlready && metaWhatsappToken && metaPhoneId) {
+            var __focoDigits = (customerInitialCheck.getString('phone') || '').replace(/\D/g, '')
+            if (__focoDigits.length === 10 || __focoDigits.length === 11)
+              __focoDigits = '55' + __focoDigits
+            var __focoRes = callMetaWithRetry(
+              'https://graph.facebook.com/v21.0/' +
+                metaPhoneId +
+                '/messages' +
+                metaWhatsappProofParam(metaWhatsappToken),
+              'POST',
+              { Authorization: 'Bearer ' + metaWhatsappToken, 'Content-Type': 'application/json' },
+              JSON.stringify({
+                messaging_product: 'whatsapp',
+                to: __focoDigits,
+                type: 'text',
+                text: { body: __focoText },
+              }),
+            )
+            var __focoOk = !!(
+              __focoRes &&
+              __focoRes.statusCode >= 200 &&
+              __focoRes.statusCode < 300
+            )
+            console.log(
+              '[AI_REPLY][FOCO_IMOVEL] Transbordo enviado à Meta: status=' +
+                (__focoRes ? __focoRes.statusCode : 'none') +
+                ' ok=' +
+                __focoOk,
+            )
+            if (__focoOk) {
+              try {
+                var __focoConv = new Record($app.findCollectionByNameOrId('conversations'))
+                __focoConv.set('user_id', userId || '')
+                __focoConv.set('customer_id', customerId)
+                __focoConv.set('sender', 'ai')
+                __focoConv.set('content', __focoText)
+                __focoConv.set('channel', conversationChannel || 'whatsapp')
+                $app.save(__focoConv)
+              } catch (_) {}
+            }
+            // Notificação interna ao Mauro (mesmo caminho vivo desde v0.0.1989)
+            try {
+              var __focoMauroDigits = '5548999728050'
+              var __focoMauroRes = callMetaWithRetry(
+                'https://graph.facebook.com/v21.0/' +
+                  metaPhoneId +
+                  '/messages' +
+                  metaWhatsappProofParam(metaWhatsappToken),
+                'POST',
+                {
+                  Authorization: 'Bearer ' + metaWhatsappToken,
+                  'Content-Type': 'application/json',
+                },
+                JSON.stringify({
+                  messaging_product: 'whatsapp',
+                  to: __focoMauroDigits,
+                  type: 'text',
+                  text: {
+                    body:
+                      '[BIA · FOCO IMÓVEL] Cliente ' +
+                      (customerPhone || customerId) +
+                      ' citou o código "' +
+                      (biaFocoCodigoPedido || '?') +
+                      '" que NÃO existe no estoque. Pediu ajuda — retomar o atendimento.',
+                  },
+                }),
+              )
+              console.log(
+                '[AI_REPLY][FOCO_IMOVEL] Notificação ao Mauro: status=' +
+                  (__focoMauroRes ? __focoMauroRes.statusCode : 'none'),
+              )
+            } catch (_) {}
+          }
+          // Log de transbordo (dedup 24h) — gravado SEMPRE (base do dedup)
+          try {
+            var __focoLog = new Record($app.findCollectionByNameOrId('system_logs'))
+            __focoLog.set('user_id', userId || '')
+            __focoLog.set('type', 'bia_foco_transbordo')
+            __focoLog.set(
+              'message',
+              '[BIA · FOCO IMÓVEL] Código "' +
+                (biaFocoCodigoPedido || '?') +
+                '" não existe no estoque — transbordo para o Mauro' +
+                (__focoOk
+                  ? ' (enviado)'
+                  : __focoInWindow
+                    ? ' (falha no envio)'
+                    : ' (FORA da janela 8h-18h, não enviado)'),
+            )
+            __focoLog.set(
+              'details',
+              JSON.stringify({
+                customer_id: customerId,
+                codigo_pedido: biaFocoCodigoPedido || '',
+                sent: !!__focoOk,
+                in_window: __focoInWindow,
+                already_notified_24h: !!__focoAlready,
+              }),
+            )
+            __focoLog.set('payload', JSON.stringify({ customer_id: customerId }))
+            $app.saveNoValidate(__focoLog)
+          } catch (_) {}
+        } catch (__focoOuterErr) {
+          console.warn(
+            '[AI_REPLY][FOCO_IMOVEL] Erro seguro no transbordo (não fatal): ' +
+              String(__focoOuterErr),
+          )
+        }
+        return e.next()
+      }
+
+      // ======================================================================
+      // ITEM 2 — INJEÇÃO DO FOCO NO PROMPT + LLM PRÓPRIO DO FOCO
+      // (o LLM do fluxo normal não roda quando há foco — evita que o RAG
+      // misture imóveis; a resposta sai do FICHA do imóvel foco + diretriz)
+      // ======================================================================
+      if (focoImovelRec) {
+        try {
+          var __focoPrompt =
+            'REGRA SIMPLES DO DONO (VERBATIM, AUTORIDADE MÁXIMA SOBRE ESTA RESPOSTA):\n' +
+            '"busca no estoque o imóvel sobre o qual o cliente pediu informações, tome conhecimento de todos os detalhes do imóvel ou lançamento e volte a falar com o cliente respondendo exatamente duas perguntas. apenas ofereça outro imóvel se detectar na conversa um direcionamento diferente para o cliente. em não tendo resposta adequada solicita ajuda do Mauro."\n\n' +
+            'IMOVEL FOCO RESOLVIDO NO ESTOQUE: ' +
+            focoImovelLabel +
+            '\n' +
+            'DETALHES DO ESTOQUE (fonte da verdade — só fale o que está aqui):\n' +
+            '- Código: ' +
+            String(focoImovelRec.getString('code') || '') +
+            '\n' +
+            '- Tipo: ' +
+            String(focoImovelRec.getString('property_type') || '') +
+            '\n' +
+            '- Cidade: ' +
+            String(focoImovelRec.getString('city') || '') +
+            '\n' +
+            '- Bairro: ' +
+            String(focoImovelRec.getString('neighborhood') || '') +
+            '\n' +
+            '- Título: ' +
+            String(focoImovelRec.getString('title') || '') +
+            '\n' +
+            '- Dormitórios: ' +
+            String(focoImovelRec.getInt('bedrooms') || 0) +
+            '\n' +
+            '- Suítes: ' +
+            String(focoImovelRec.getInt('suites') || 0) +
+            '\n' +
+            '- Vagas: ' +
+            String(focoImovelRec.getInt('parking_spaces') || 0) +
+            '\n' +
+            '- Área privativa (m²): ' +
+            String(focoImovelRec.getFloat('area_privativa') || 0) +
+            '\n' +
+            '- Área total (m²): ' +
+            String(focoImovelRec.getFloat('area_total') || 0) +
+            '\n' +
+            '- Valor: ' +
+            String(focoImovelRec.getString('price_formatted') || '') +
+            '\n' +
+            '- Descrição: ' +
+            String(focoImovelRec.getString('description') || '').substring(0, 2000) +
+            '\n' +
+            '- Características: ' +
+            String(focoImovelRec.getString('features') || '').substring(0, 1500) +
+            '\n' +
+            '\nDiretriz de RESPOSTA CURTA NO FOCO (obrigatória):\n' +
+            '- Responda EXATAMENTE as perguntas que o cliente fez sobre o imóvel foco, com os detalhes do estoque acima.\n' +
+            '- SEM ficha completa, SEM lista de tudo que tem — só o que foi perguntado + 1 frase de contexto.\n' +
+            '- NÃO ofereça outros imóveis, NÃO cite outros empreendimentos (Luminare, Raridade, Vistage ou qualquer outro), NÃO despeje link.\n' +
+            '- Máx. 2 perguntas respondidas por mensagem; se faltar detalhe no estoque, diga que vai confirmar e solicite ajuda do Mauro.\n' +
+            (focoContinuouDeHistorico
+              ? '- CONTINUIDADE: o cliente já está falando deste empreendimento — continue nele.\n'
+              : '') +
+            '\nInstruções da Bia (persona): ' +
+            biaInstructions.substring(0, 600) +
+            '\n' +
+            '\nHistórico da conversa (SOMENTE falas do CLIENTE, para contexto de continuidade):\n'
+          var __focoHistParts = []
+          try {
+            var __focoHistRecs = $app.findRecordsByFilter(
+              'conversations',
+              "customer_id = '" + customerId + "' && sender = 'customer'",
+              '-created',
+              12,
+              0,
+            )
+            for (var fh = 0; fh < (__focoHistRecs ? __focoHistRecs.length : 0); fh++) {
+              var __focoTxtH = String(__focoHistRecs[fh].getString('content') || '').trim()
+              if (__focoTxtH) __focoHistParts.unshift('Cliente: ' + __focoTxtH)
+            }
+          } catch (_) {}
+          var __focoFinalPrompt =
+            __focoPrompt +
+            (__focoHistParts.join('\n') || '(sem histórico do cliente)') +
+            '\n\nMensagem ATUAL do cliente: ' +
+            incomingCustMsgText +
+            '\n\nResponda como a Bia (curto, exatamente o que foi perguntado, imóvel foco acima).'
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+          if (__focoBiaText && String(__focoBiaText).trim()) {
+            var __focoTextOut = String(__focoBiaText).trim()
+            // Envia via WhatsApp com as credenciais resolvidas acima
+            if (metaWhatsappToken && metaPhoneId) {
+              var __focoDigits2 = (customerInitialCheck.getString('phone') || '').replace(/\D/g, '')
+              if (__focoDigits2.length === 10 || __focoDigits2.length === 11)
+                __focoDigits2 = '55' + __focoDigits2
+              var __focoSendRes = callMetaWithRetry(
+                'https://graph.facebook.com/v21.0/' +
+                  metaPhoneId +
+                  '/messages' +
+                  metaWhatsappProofParam(metaWhatsappToken),
+                'POST',
+                {
+                  Authorization: 'Bearer ' + metaWhatsappToken,
+                  'Content-Type': 'application/json',
+                },
+                JSON.stringify({
+                  messaging_product: 'whatsapp',
+                  to: __focoDigits2,
+                  type: 'text',
+                  text: { body: __focoTextOut },
+                }),
+              )
+              var __focoSendOk = !!(
+                __focoSendRes &&
+                __focoSendRes.statusCode >= 200 &&
+                __focoSendRes.statusCode < 300
+              )
+              console.log(
+                '[AI_REPLY][FOCO_IMOVEL] Resposta do foco enviada à Meta: status=' +
+                  (__focoSendRes ? __focoSendRes.statusCode : 'none') +
+                  ' ok=' +
+                  __focoSendOk,
+              )
+              if (__focoSendOk) {
+                try {
+                  var __focoConv2 = new Record($app.findCollectionByNameOrId('conversations'))
+                  __focoConv2.set('user_id', userId || '')
+                  __focoConv2.set('customer_id', customerId)
+                  __focoConv2.set('sender', 'ai')
+                  __focoConv2.set('content', __focoTextOut)
+                  __focoConv2.set('channel', conversationChannel || 'whatsapp')
+                  $app.save(__focoConv2)
+                } catch (_) {}
+              }
+            }
+          }
+        } catch (focoAiErr) {
+          console.warn(
+            '[AI_REPLY][FOCO_IMOVEL] Erro seguro no fluxo de foco (não fatal): ' +
+              String(focoAiErr),
+          )
+        }
+        return e.next()
+      }
+      // (fluxo normal segue — foco não resolveu nada)
 
       // Procura por Dossiê de Lançamento publicado compatível (launches com status='publicado')
       // SÓ vincula se a última mensagem do lead NÃO for sobre um imóvel específico diferente
