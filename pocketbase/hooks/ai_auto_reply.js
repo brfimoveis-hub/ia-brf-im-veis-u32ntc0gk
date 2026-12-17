@@ -1744,18 +1744,68 @@ onRecordAfterCreateSuccess(function (e) {
         return { num: numUrl, slug: slugUrl }
       }
 
-      // Converte slug "sky-agronomica" → "sky agronomica" para casar por nome
-      var nomeExatoMatch = function (recProps, slugSemHifen) {
-        var rNome = String(recProps.getString('title') || '').toLowerCase()
-        var rCity = String(recProps.getString('city') || '').toLowerCase()
-        var rBairro = String(recProps.getString('neighborhood') || '').toLowerCase()
-        return (
-          rNome.indexOf(slugSemHifen) !== -1 ||
-          slugSemHifen.indexOf(rNome) !== -1 ||
-          rCity === slugSemHifen ||
-          rBairro === slugSemHifen
-        )
+      // Converte slug "sky-agronomica" → tokens "sky"+"agronomica" e casa por
+      // nome SEM acentos (JSVM não tem Intl): o estoque grava "Agronômica" e o
+      // título "SKY - Agronomica: ..." — a comparação crua com indexOf falhava
+      // e o link /348/ nunca resolvia para o LM347 (caso-chave do dono).
+      var __normSemAcento = function (s) {
+        var t = String(s || '').toLowerCase()
+        t = t.replace(/[áàãâä]/g, 'a')
+        t = t.replace(/[éèêë]/g, 'e')
+        t = t.replace(/[íìîï]/g, 'i')
+        t = t.replace(/[óòõôö]/g, 'o')
+        t = t.replace(/[úùûü]/g, 'u')
+        t = t.replace(/ç/g, 'c')
+        return t
       }
+      var nomeExatoMatch = function (recProps, slugSemHifen) {
+        var slugTok = __normSemAcento(slugSemHifen)
+          .replace(/[^a-z0-9 ]+/g, ' ')
+          .split(/\s+/)
+          .filter(function (x) {
+            return x.length > 2
+          })
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
 
       // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
       // { rec, origem, label, codigoPedido, notFound } — notFound=true quando
@@ -2246,6 +2296,46 @@ onRecordAfterCreateSuccess(function (e) {
                   $app.save(__focoConv2)
                 } catch (_) {}
               }
+            }
+          } else {
+            // LLM do foco não devolveu nada — NUNCA deixar o cliente no vácuo
+            // (regra do dono): confirma o imóvel foco com o dado do estoque.
+            try {
+              var __focoFbPrice = String(focoImovelRec.getString('price_formatted') || '')
+              var __focoFbMsg =
+                'Sobre o *' +
+                focoImovelLabel +
+                '*' +
+                (__focoFbPrice ? ': ' + __focoFbPrice : '') +
+                '. Quer que eu te passe mais algum detalhe dele?'
+              if (metaWhatsappToken && metaPhoneId) {
+                var __focoFbDigits = (customerInitialCheck.getString('phone') || '').replace(/\D/g, '')
+                if (__focoFbDigits.length === 10 || __focoFbDigits.length === 11)
+                  __focoFbDigits = '55' + __focoFbDigits
+                callMetaWithRetry(
+                  'https://graph.facebook.com/v21.0/' +
+                    metaPhoneId +
+                    '/messages' +
+                    metaWhatsappProofParam(metaWhatsappToken),
+                  'POST',
+                  {
+                    Authorization: 'Bearer ' + metaWhatsappToken,
+                    'Content-Type': 'application/json',
+                  },
+                  JSON.stringify({
+                    messaging_product: 'whatsapp',
+                    to: __focoFbDigits,
+                    type: 'text',
+                    text: { body: __focoFbMsg },
+                  }),
+                )
+              }
+              console.log('[AI_REPLY][FOCO_IMOVEL] Fallback sem LLM enviado (anti-vácuo).')
+            } catch (__focoFbErr) {
+              console.warn(
+                '[AI_REPLY][FOCO_IMOVEL] Fallback anti-vácuo falhou (não fatal): ' +
+                  String(__focoFbErr),
+              )
             }
           }
         } catch (focoAiErr) {
