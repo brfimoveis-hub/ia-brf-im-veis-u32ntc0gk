@@ -51,7 +51,9 @@ onRecordAfterCreateSuccess(function (e) {
             headers,
             body: bodyData,
             timeout: 20,
-          })
+          }
+
+      // ITEM 1: FOCO DEFINITIVO — Se a última mensagem contém código explícito, extrair com prioridade absoluta)
           if (res && res.statusCode >= 200 && res.statusCode < 300) {
             return res
           }
@@ -1491,6 +1493,61 @@ onRecordAfterCreateSuccess(function (e) {
       let lastMsgSpecificPropertyRequested = false
       let lastMsgPropertyCodeOrNum = ''
       let isShortContinuationMsg = false
+
+      // ======================================================================
+      // REGRA SIMPLES DO DONO (verbatim, 17/12/2026):
+      // "busca no estoque o imóvel sobre o qual o cliente pediu informações,
+      // tome conhecimento de todos os detalhes do imóvel ou lançamento e volte
+      // a falar com o cliente respondendo exatamente duas perguntas. apenas
+      // ofereça outro imóvel se detectar na conversa um direcionamento
+      // diferente para o cliente. em não tendo resposta adequada solicita
+      // ajuda do Mauro."
+      // Sem máquina de estados: foco resolvido NESTA mensagem (código/link/
+      // nome) + continuidade leve por lookup nas mensagens recentes do
+      // cliente + log de auditoria bia_foco_imovel em system_logs.
+      // ======================================================================
+      var biaFocoOrigem = '' // codigo | link | nome | continuidade
+      var biaFocoResolvido = '' // "LM347 — SKY Agronômica"
+      var biaFocoImovelId = ''
+      var biaFocoCodigoPedido = ''
+      var biaFocoTransbordo = false // código/link citado NÃO existe no estoque
+
+      var logBiaFocoImovel = function () {
+        try {
+          var flLog = new Record($app.findCollectionByNameOrId('system_logs'))
+          flLog.set('user_id', userId || '')
+          flLog.set('type', 'bia_foco_imovel')
+          flLog.set(
+            'message',
+            biaFocoTransbordo
+              ? 'FOCO IMÓVEL: "' +
+                  (biaFocoCodigoPedido || '?') +
+                  '" não existe no estoque — transbordo (ajuda do Mauro)'
+              : 'FOCO IMÓVEL: ' +
+                  (biaFocoResolvido || '?') +
+                  ' (origem: ' +
+                  (biaFocoOrigem || '?') +
+                  ')',
+          )
+          flLog.set(
+            'details',
+            JSON.stringify({
+              customer_id: customerId,
+              origem: biaFocoOrigem,
+              codigo_pedido: biaFocoCodigoPedido || '',
+              transbordo: !!biaFocoTransbordo,
+              imovel_id: biaFocoImovelId || '',
+              imovel: biaFocoResolvido || '',
+            }),
+          )
+          flLog.set('payload', JSON.stringify({ customer_id: customerId }))
+          $app.saveNoValidate(flLog)
+        } catch (flErr) {
+          console.warn('[AI_REPLY][FOCO_IMOVEL] Erro ao gravar log: ' + String(flErr))
+        }
+      }
+=======
+      // ITEM 1: FOCO DEFINITIVO — Se a última mensagem contém código explícito, extrair com prioridade absoluta
 
       // Função utilitária para extrair código explícito de imóvel no texto
       // Retorna { fullCode: "AP343", numOnly: "343" } ou null
