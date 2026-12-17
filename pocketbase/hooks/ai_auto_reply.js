@@ -1748,23 +1748,28 @@ onRecordAfterCreateSuccess(function (e) {
       // nome SEM acentos (JSVM não tem Intl): o estoque grava "Agronômica" e o
       // título "SKY - Agronomica: ..." — a comparação crua com indexOf falhava
       // e o link /348/ nunca resolvia para o LM347 (caso-chave do dono).
-      var __normSemAcento = function (s) {
-        var t = String(s || '').toLowerCase()
-        t = t.replace(/[áàãâä]/g, 'a')
-        t = t.replace(/[éèêë]/g, 'e')
-        t = t.replace(/[íìîï]/g, 'i')
-        t = t.replace(/[óòõôö]/g, 'o')
-        t = t.replace(/[úùûü]/g, 'u')
-        t = t.replace(/ç/g, 'c')
-        return t
-      }
-      var nomeExatoMatch = function (recProps, slugSemHifen) {
-        var slugTok = __normSemAcento(slugSemHifen)
-          .replace(/[^a-z0-9 ]+/g, ' ')
-          .split(/\s+/)
-          .filter(function (x) {
-            return x.length > 2
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
           })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
         if (!slugTok.length) return false
         var alvo = __normSemAcento(
           String(recProps.getString('title') || '') +
@@ -1778,6 +1783,22 @@ onRecordAfterCreateSuccess(function (e) {
         }
         return true
       }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
 =======
           // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
           var __focoBiaText = $ai.chat(__focoFinalPrompt, {
@@ -1806,6 +1827,482 @@ onRecordAfterCreateSuccess(function (e) {
               __focoBiaText = sanitizeAiResponse(__focoBiaText)
             } catch (__sanErr) {}
           }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+=======
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr2) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+=======
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
 
       // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
       // { rec, origem, label, codigoPedido, notFound } — notFound=true quando
@@ -2244,12 +2741,26 @@ onRecordAfterCreateSuccess(function (e) {
             '\n\nMensagem ATUAL do cliente: ' +
             incomingCustMsgText +
             '\n\nResponda como a Bia (curto, exatamente o que foi perguntado, imóvel foco acima).'
-          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
-          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
-            model: 'gpt-4o-mini',
-            maxTokens: 400,
-            temperature: 0.4,
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
           })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr2) {}
+          }
           if (__focoBiaText && String(__focoBiaText).trim()) {
             var __focoTextOut = String(__focoBiaText).trim()
             // Envia via WhatsApp com as credenciais resolvidas acima
