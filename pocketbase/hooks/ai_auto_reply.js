@@ -1744,10 +1744,43 @@ onRecordAfterCreateSuccess(function (e) {
         return { num: numUrl, slug: slugUrl }
       }
 
-      // Converte slug "sky-agronomica" → tokens "sky"+"agronomica" e casa por
-      // nome SEM acentos (JSVM não tem Intl): o estoque grava "Agronômica" e o
-      // título "SKY - Agronomica: ..." — a comparação crua com indexOf falhava
-      // e o link /348/ nunca resolvia para o LM347 (caso-chave do dono).
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
           // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
           // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
           // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
@@ -1769,6 +1802,320 @@ onRecordAfterCreateSuccess(function (e) {
             } catch (__sanErr) {}
           }
           FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+=======
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr2) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+=======
+        if (!slugTok.length) return false
+        var alvo = __normSemAcento(
+          String(recProps.getString('title') || '') +
+            ' ' +
+            String(recProps.getString('city') || '') +
+            ' ' +
+            String(recProps.getString('neighborhood') || ''),
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+=======
+        ).replace(/[^a-z0-9 ]+/g, ' ')
+        for (var st = 0; st < slugTok.length; st++) {
+=======
+        for (var st = 0; st < slugTok.length; st++) {
+          if (alvo.indexOf(slugTok[st]) === -1) return false
+        }
+        return true
+      }
+      /* BLOCO NEUTRALIZADO 2026-12-17 — lixo de merge da rodada v0.0.2004 (duas
+         versões do LLM do foco soltas fora de função), PRESERVADO por regra do
+         dono ("não apague nada em dúvida"). Código morto: não ler, não
+         referenciar, não restaurar. O LLM do foco VIVO está no ITEM 2 abaixo. */
+      /*
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+=======
+          // LLM do foco — $ai.chat nativo (mesma API dos hooks existentes)
+          var __focoBiaText = $ai.chat(__focoFinalPrompt, {
+            model: 'gpt-4o-mini',
+            maxTokens: 400,
+            temperature: 0.4,
+          })
+=======
+          // LLM do foco — assinatura nativa do $ai.chat: { model, messages }.
+          // (a chamada antiga $ai.chat(prompt, {model:'gpt-4o-mini',...}) era a
+          // assinatura ERRADA — o motor nunca devolvia texto e o cliente ficava
+          // no vácuo, violando a regra do dono.)
+          var __focoBiaRes = $ai.chat({
+            model: 'fast',
+            messages: [{ role: 'user', content: __focoFinalPrompt }],
+          })
+          var __focoBiaText =
+            __focoBiaRes &&
+            __focoBiaRes.choices &&
+            __focoBiaRes.choices[0] &&
+            __focoBiaRes.choices[0].message
+              ? String(__focoBiaRes.choices[0].message.content || '').trim()
+              : ''
+          if (__focoBiaText) {
+            try {
+              __focoBiaText = sanitizeAiResponse(__focoBiaText)
+            } catch (__sanErr) {}
+          }
+          FIM DO BLOCO NEUTRALIZADO 2026-12-17 */
+
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+      // { rec, origem, label, codigoPedido, notFound } — notFound=true quando
+      // o cliente CITOU um código/URL e ele não corresponde a nada no estoque.
+=======
+      // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+      // { rec, origem, label, codigoPedido, notFound } — notFound=true quando
+      // o cliente CITOU um código/URL e ele não corresponde a nada no estoque.
+      var resolverMensagemParaImovel = function (texto) {
+        var t = String(texto || '').trim()
+        if (!t) return null
+        var urlInfo = extrairUrlImovel(t)
+        var codeInfo = extractExplicitPropertyCode(t)
+
+        // (a) URL citada → número da página + slug
+        if (urlInfo.num || urlInfo.slug) {
+          var recUrl = null
+          if (urlInfo.num) {
+            recUrl = buscarImovelPorCodigo(urlInfo.num)
+            if (!recUrl) {
+              // FALLBACK DOCUMENTADO (caso SKY: site /348/ = estoque LM347):
+              // código vizinho ±2, SÓ quando o slug da URL casa com o nome do
+              // imóvel vizinho — nunca chuta sem confimar o nome.
+              var nUrl = parseInt(urlInfo.num, 10)
+              if (!isNaN(nUrl) && urlInfo.slug) {
+                var slugNorm = urlInfo.slug.toLowerCase().replace(/-/g, ' ')
+                for (var dv = -2; dv <= 2; dv++) {
+                  if (dv === 0) continue
+                  var cand = buscarImovelPorCodigo(String(nUrl + dv))
+                  if (cand && nomeExatoMatch(cand, slugNorm)) {
+                    recUrl = cand
+                    break
+                  }
+                }
+              }
+            }
+          }
+          if (!recUrl && urlInfo.slug) {
+            try {
+              var slugDirect = urlInfo.slug.toLowerCase().replace(/-/g, ' ')
+              var porNome = $app.findRecordsByFilter(
+                'properties',
+                "lower(title) ~ '" + slugDirect + "' || lower(city) ~ '" + slugDirect + "'",
+                '-created',
+                5,
+                0,
+              )
+              if (porNome && porNome.length === 1) recUrl = porNome[0]
+            } catch (_) {}
+          }
+          if (recUrl) {
+            return {
+              rec: recUrl,
+              origem: 'url',
+              label:
+                String(recUrl.getString('code') || '') +
+                ' — ' +
+                String(recUrl.getString('title') || ''),
+              codigoPedido: urlInfo.num || urlInfo.slug,
+              notFound: false,
+            }
+          }
+          if (urlInfo.num || urlInfo.slug) {
+            return {
+              rec: null,
+              origem: 'url',
+              label: '',
+              codigoPedido: urlInfo.num || urlInfo.slug,
+              notFound: true,
+            }
+          }
+        }
+
+        // (b) Código citado no texto (ex.: "#LM348", "LM348", "imóvel 343")
+        if (codeInfo) {
+          var recCode = buscarImovelPorCodigo(codeInfo.fullCode)
+          if (!recCode) recCode = buscarImovelPorCodigo(codeInfo.numOnly)
+          if (recCode) {
+            return {
+              rec: recCode,
+              origem: 'codigo',
+              label:
+                String(recCode.getString('code') || '') +
+                ' — ' +
+                String(recCode.getString('title') || ''),
+              codigoPedido: codeInfo.fullCode,
+              notFound: false,
+            }
+          }
+          // ÚLTIMO recurso (exclusivo do caminho código): número vizinho ±2
+          // (caso SKY: cliente digita #LM348, estoque é LM347). Exige sufixo
+          // EXATO de prefixo LM — nunca chuta prefixo diferente (LM348 ≠ AP348).
+          var pedacoNum = codeInfo.numOnly
+          var prefixoMsg = codeInfo.fullCode.substring(
+            0,
+            codeInfo.fullCode.length - pedacoNum.length,
+          )
+          if (prefixoMsg) {
+            var nPed = parseInt(pedacoNum, 10)
+            if (!isNaN(nPed)) {
+              for (var dv2 = -2; dv2 <= 2; dv2++) {
+                if (dv2 === 0) continue
+                var cand2 = buscarImovelPorCodigo(prefixoMsg + String(nPed + dv2))
+                if (cand2) {
+                  return {
+                    rec: cand2,
+                    origem: 'codigo',
+                    label:
+                      String(cand2.getString('code') || '') +
+                      ' — ' +
+                      String(cand2.getString('title') || ''),
+                    codigoPedido: codeInfo.fullCode,
+                    notFound: false,
+                  }
+                }
+              }
+            }
+          }
 =======
         if (!slugTok.length) return false
         var alvo = __normSemAcento(
