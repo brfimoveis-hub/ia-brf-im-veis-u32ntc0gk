@@ -74,9 +74,120 @@ onRecordAfterCreateSuccess(function (e) {
             `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
           )
           console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
-          /* BLOCO NEUTRALIZADO 2026-12-08 — resquário morto de reparo anterior, PRESERVADO por
-             regra do dono ("não apague nada em dúvida"). Todo o trecho entre este comentário e
-             o fechamento abaixo é código morto: não ler, não referenciar, não restaurar.
+=======
+=======
+=======
+=======
+=======
+          console.warn(
+=======
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+=======
+=======
+=======
+=======
+=======
+=======
+=======
+          console.warn(
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+=======
+=======
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+=======
+=======
+=======
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+      }
+=======
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+          console.warn(
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+=======
+            `[AI_REPLY] Meta HTTP non-2xx: status=${res ? res.statusCode : 'none'} attempt=${attempt + 1}/${maxRetries + 1} url=${url}`,
+          )
+          console.warn(
+            `[AI_REPLY] Meta Error Details: code=${errCode} subcode=${errSubcode} type="${errType}" fbtrace_id="${fbtraceId}" is_transient=${isTransient}`,
+          )
+          console.warn(`[AI_REPLY] Meta Error Message: "${errMsg}"`)
+
+=======
 =======
 =======
 =======
