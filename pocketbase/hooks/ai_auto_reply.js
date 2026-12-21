@@ -51,6 +51,19 @@
 // require de módulo local funciona nesta JSVM (GoError: Invalid module),
 // em qualquer posição do hook. bia_ag3_estoque.js e bia_ag6_promessa.js
 // ficam no repo SÓ como documentação do contrato, nunca requeridos.
+//
+// v0.0.2023 — 3 ajustes cirúrgicos (conversa real 21/12, SKY LM347):
+// 1. ANDAR INTEIRO: AG-3 injeta o campo features do imóvel (ex. SKY: "Apenas
+//    2 apartamentos por andar") e, detectado o pedido (andar inteiro/piso),
+//    manda a Bia explicar a combinação de unidades como condição ESPECIAL
+//    (valores confirmados com o corretor) em vez de listar só unidades.
+// 2. PREÇO SEM CENTAVOS: _brl omite ",00"/",74" quando o centavo é zero no
+//    padrão pedido (aritmética, NUNCA toLocaleString — JSVM sem Intl: RangeError).
+//    AG-3 prefere preço do campo numérico (price) formatado por _brl em vez de
+//    price_formatted (que trazia "R$ 3.138.863,74" com centavos).
+// 3. PROMESSA SEM DADO (AG-6): novos padrões detectam "não tenho o valor/
+//    preço/condição/informação" na resposta — sem dado no banco a Bia promete
+//    retorno e o dono 5548999728050 é avisado (dedup 24h já existente).
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
@@ -59,6 +72,8 @@ onRecordAfterCreateSuccess(function (e) {
   // ---------------------------------------------------------------
 
   // Formata número como R$ por aritmética (NUNCA toLocaleString — JSVM sem Intl)
+  // v0.0.2023: sem centavos quando são zero (padrão do dono) — R$ 3.138.863,00
+  // sai "R$ 3.138.863". Formatação 100% aritmética (Intl não existe na JSVM).
   function _brl(v) {
     var n = Math.round((parseFloat(v) || 0) * 100)
     var neg = n < 0
@@ -71,6 +86,7 @@ onRecordAfterCreateSuccess(function (e) {
       mil = '.' + inteiro.substring(inteiro.length - 3) + mil
       inteiro = inteiro.substring(0, inteiro.length - 3)
     }
+    if (n % 100 === 0) return (neg ? '-R$ ' : 'R$ ') + inteiro + mil
     return (neg ? '-R$ ' : 'R$ ') + inteiro + mil + ',' + cents
   }
 
@@ -840,6 +856,54 @@ onRecordAfterCreateSuccess(function (e) {
     return achados
   }
 
+  // features cruas do registro (campo json — getString volta o texto cru; JSVM
+  // quebra record.get() de json em stringify/parse, então só texto)
+  function __ag3FeaturesCruas(rec) {
+    try {
+      var s = String(rec.getString('features') || '')
+      if (s.trim()) return s
+    } catch (_) {}
+    try {
+      return String(rec.get('features') || '')
+    } catch (_) {
+      return ''
+    }
+  }
+
+  // Reduz a lista de features ao que interessa ao pedido atual (v0.0.2023):
+  // pediu andar inteiro/piso → prioriza linhas "por andar"/piso; senão mostra
+  // as primeiras características como contexto. Texto cru do json: aspas.
+  function __ag3FeaturesRelevantes(featuresRaw, andarInteiro) {
+    var raw = String(featuresRaw || '')
+    if (!raw.trim()) return ''
+    var lista = []
+    try {
+      var tmp = raw.replace(/^\s*\[/, '').replace(/\]\s*$/, '')
+      var parts = tmp.split('","')
+      for (var i = 0; i < parts.length; i++) {
+        var s = parts[i].replace(/^\s*"/, '').replace(/"\s*$/, '').trim()
+        if (s) lista.push(s)
+      }
+    } catch (_) {
+      lista = [raw]
+    }
+    var alvo = andarInteiro ? /andar|piso/i : null
+    var out = []
+    for (var j = 0; j < lista.length; j++) {
+      if (!alvo || alvo.test(lista[j])) out.push(lista[j])
+    }
+    if (!out.length) out = lista
+    return out.slice(0, 8).join(' | ')
+  }
+
+  // Pedido de ANDAR INTEIRO/PISO (v0.0.2023): condição especial do AG-3 —
+  // a resposta usa a característica "por andar" e confirma valores com o corretor
+  function __ag3AndarInteiro(msg) {
+    return /andar\s*inteiro|piso\s*inteiro|andar\s+todo|piso\s+todo|um\s+andar|andares?\s+combinad|combinar\s+unidades|unidades?\s+combinad/.test(
+      __normSemAcento(msg),
+    )
+  }
+
   function __ag3MontarInjecao(imoveis, termo) {
     if (!imoveis || imoveis.length === 0) return ''
     var linhas = [
@@ -875,8 +939,18 @@ onRecordAfterCreateSuccess(function (e) {
         (im.vagas > 0 ? ', ' + im.vagas + ' vaga(s)' : '') +
         (im.area > 0 ? ', ' + im.area + ' m² privativos' : '') +
         '\n' +
+        (im.features_txt ? '   Características: ' + im.features_txt + '\n' : '') +
         (im.url ? '   Link: ' + im.url + '\n' : '')
       linhas.push(l)
+    }
+    // v0.0.2023 — ANDAR INTEIRO/PISO: condição especial, valores com o corretor
+    if (imoveis[0] && imoveis[0].features_txt && imoveis[0].andar_inteiro) {
+      linhas.push(
+        'PEDIDO DE ANDAR INTEIRO/PISO detectado: use a característica "por andar" acima (ex.: 2 apartamentos por andar) ' +
+          'para explicar que é possível combinar unidades no mesmo andar (andar inteiro). É condição ESPECIAL: ' +
+          'os valores exatos dessa combinação devem ser confirmados com o corretor — nunca invente valores; ' +
+          'diga que confirma e retorna.',
+      )
     }
     linhas.push(
       '=== FIM AG-3 — cite o(s) imóvel(is) acima com esses dados exatos; se faltar informação, diga que vai confirmar com o corretor (nunca invente). ===',
@@ -889,6 +963,7 @@ onRecordAfterCreateSuccess(function (e) {
     var out = { achou: false, termo: '', imoveis: [], injecao: '' }
     var mensagem = String(p.mensagem || '')
     if (mensagem.length < 4) return out
+    var andarInteiro = __ag3AndarInteiro(mensagem)
 
     var tokens = __ag3TokensDaMensagem(mensagem)
     if (tokens.length === 0) return out
@@ -906,8 +981,10 @@ onRecordAfterCreateSuccess(function (e) {
               bairro: foco.getString('neighborhood') || '',
               cidade: foco.getString('city') || '',
               preco: precoF,
+              // v0.0.2023: preço do campo NUMÉRICO via _brl (sem centavos) —
+              // price_formatted vinha com ",74" e a Bia cotava com centavos
               preco_txt:
-                foco.getString('price_formatted') || (precoF > 0 ? 'R$ ' + precoF.toFixed(2) : ''),
+                precoF > 0 ? _brl(precoF) : String(foco.getString('price_formatted') || ''),
               dorms: foco.getInt('bedrooms'),
               suites: foco.getInt('suites'),
               vagas: foco.getInt('parking_spaces'),
@@ -915,6 +992,8 @@ onRecordAfterCreateSuccess(function (e) {
               tipo: foco.getString('property_type') || '',
               transacao: foco.getString('transaction_type') || '',
               url: foco.getString('url') || '',
+              features_txt: __ag3FeaturesRelevantes(__ag3FeaturesCruas(foco), andarInteiro),
+              andar_inteiro: andarInteiro,
             },
           ]
           out.termo = out.imoveis[0].codigo || out.imoveis[0].titulo
@@ -946,8 +1025,8 @@ onRecordAfterCreateSuccess(function (e) {
             bairro: recs[j].getString('neighborhood') || '',
             cidade: recs[j].getString('city') || '',
             preco: preco,
-            preco_txt:
-              recs[j].getString('price_formatted') || (preco > 0 ? 'R$ ' + preco.toFixed(2) : ''),
+            // v0.0.2023: preço do campo NUMÉRICO via _brl (sem centavos)
+            preco_txt: preco > 0 ? _brl(preco) : String(recs[j].getString('price_formatted') || ''),
             dorms: recs[j].getInt('bedrooms'),
             suites: recs[j].getInt('suites'),
             vagas: recs[j].getInt('parking_spaces'),
@@ -955,6 +1034,8 @@ onRecordAfterCreateSuccess(function (e) {
             tipo: recs[j].getString('property_type') || '',
             transacao: recs[j].getString('transaction_type') || '',
             url: recs[j].getString('url') || '',
+            features_txt: __ag3FeaturesRelevantes(__ag3FeaturesCruas(recs[j]), andarInteiro),
+            andar_inteiro: andarInteiro,
           })
           if (!out.termo) out.termo = termo
         }
@@ -1012,6 +1093,14 @@ onRecordAfterCreateSuccess(function (e) {
         re: /vou (te|lhe) (avisar|responder|dizer|falar) (em|dentro de|assim que|logo|ja)/,
         peso: 2,
       },
+      // v0.0.2023 — SEM DADO NO BANCO (ex.: cobertura de 360 m² sem valor):
+      // a Bia não tem preço/condição → promete retorno e o dono é avisado
+      { re: /nao tenho (o |a )?(valor|preco|informacao|condicao)/, peso: 3 },
+      { re: /nao tenho (esse|essa|este|esta) (valor|preco|informacao|condicao)/, peso: 3 },
+      { re: /ainda nao tenho/, peso: 2 },
+      { re: /nao disponho/, peso: 2 },
+      { re: /nao constam? (aqui|no sistema|no banco|na base)/, peso: 2 },
+      { re: /sem (valor|preco) (definido|cadastrado|disponivel)/, peso: 2 },
     ]
 
     var soma = 0
