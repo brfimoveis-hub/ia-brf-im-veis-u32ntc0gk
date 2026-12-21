@@ -96,6 +96,7 @@ import { formatDateTimeBr } from '@/lib/datetime-br'
 import { RegrasVigentesCard } from '@/components/settings/RegrasVigentesCard'
 import { RegrasHistoricoCard } from '@/components/settings/RegrasHistoricoCard'
 import { AgentesEspecialidadesCard } from '@/components/settings/AgentesEspecialidadesCard'
+import { ComoBiaPensaCard } from '@/components/settings/ComoBiaPensaCard'
 import {
   Select,
   SelectContent,
@@ -860,6 +861,9 @@ export default function SettingsAI() {
 
       {/* AGENTES — ESPECIALIDADES DE MARKETING & CONEXÕES (leitura ao vivo de bia_agentes) */}
       <AgentesEspecialidadesCard />
+
+      {/* COMO A BIA PENSA — trilho somente-leitura das últimas mensagens processadas (system_logs type=bia_trilha) */}
+      <ComoBiaPensaCard />
 
       {/* RELATÓRIO DE INTEGRIDADE DO CATÁLOGO & DOSSIÊS (ATENDE SOLICITAÇÃO MAURO) */}
       <CatalogIntegrityReport

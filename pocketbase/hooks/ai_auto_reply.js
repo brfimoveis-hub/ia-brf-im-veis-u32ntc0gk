@@ -64,6 +64,12 @@
 // 3. PROMESSA SEM DADO (AG-6): novos padrões detectam "não tenho o valor/
 //    preço/condição/informação" na resposta — sem dado no banco a Bia promete
 //    retorno e o dono 5548999728050 é avisado (dedup 24h já existente).
+//
+// v0.0.2024 — PAINEL "COMO A BIA PENSA": gravação mínima de log estruturado
+//    (system_logs type=bia_trilha, payload JSON) ao FINAL do fluxo, com o
+//    trilho por agente daquela mensagem (AG-1/2/3/4/7/BASE/6 → resposta).
+//    SOMENTE OBSERVAÇÃO: fica dentro de try/catch próprio, nunca altera
+//    decisão, envio, régua ou fluxo — o motor segue idêntico se falhar.
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
@@ -1276,6 +1282,58 @@ onRecordAfterCreateSuccess(function (e) {
   }
 
   // ---------------------------------------------------------------
+  // PAINEL "COMO A BIA PENSA" — trilho por agente (v0.0.2024)
+  // Grava UM log system_logs type=bia_trilha por mensagem processada,
+  // com payload JSON do trilho (o que cada agente produziu). 100%
+  // observacional: try/catch próprio, nunca altera o fluxo — se falhar,
+  // o motor segue como sempre (comportamento de produção intacto).
+  // ---------------------------------------------------------------
+
+  var __trilha = { ag1: '', ag2: '', ag3: '', ag4: '', agBase: '', ag7: '', ag6: '' }
+
+  function canalVarTrilha() {
+    try {
+      return String(e.record.getString('channel') || 'whatsapp')
+    } catch (_) {
+      return 'whatsapp'
+    }
+  }
+
+  function __gravaTrilhaBia(userId, customerId, canal, etapaFinal, extra) {
+    try {
+      var trilhaCol = $app.findCollectionByNameOrId('system_logs')
+      var entry = new Record(trilhaCol)
+      entry.set('user_id', userId || '')
+      entry.set('type', 'bia_trilha')
+      entry.set('message', String(extra && extra.resumo ? extra.resumo : 'mensagem processada'))
+      entry.set(
+        'payload',
+        JSON.stringify({
+          customer_id: customerId || '',
+          conversation_id: String(e.record.id || ''),
+          canal: canal || 'whatsapp',
+          cliente: String(extra && extra.cliente ? extra.cliente : '').substring(0, 120),
+          mensagem_cliente: String(extra && extra.mensagem ? extra.mensagem : '').substring(0, 500),
+          resposta: String(extra && extra.resposta ? extra.resposta : '').substring(0, 800),
+          etapa: String(etapaFinal || '').substring(0, 60),
+          trilha: {
+            ag1: String(__trilha.ag1 || '').substring(0, 200),
+            ag2: String(__trilha.ag2 || '').substring(0, 200),
+            ag3: String(__trilha.ag3 || '').substring(0, 300),
+            ag4: String(__trilha.ag4 || '').substring(0, 200),
+            ag_base: String(__trilha.agBase || '').substring(0, 200),
+            ag7: String(__trilha.ag7 || '').substring(0, 200),
+            ag6: String(__trilha.ag6 || '').substring(0, 200),
+          },
+        }),
+      )
+      $app.saveNoValidate(entry)
+    } catch (trilhaErr) {
+      console.warn('[AI_REPLY][TRILHA] gravação falhou (motor segue): ' + String(trilhaErr))
+    }
+  }
+
+  // ---------------------------------------------------------------
   // ORQUESTRAÇÃO — fluxo do motor (idêntico ao da v0.0.2012)
   // ---------------------------------------------------------------
 
@@ -1421,6 +1479,7 @@ onRecordAfterCreateSuccess(function (e) {
       console.log('[AI_REPLY][SKIP] motivo=usuário_inexistente')
       return e.next()
     }
+    __trilha.ag1 = 'mensagem recebida do cliente'
     var userId = user.id
     var customerId = e.record.getString('customer_id') || ''
 
@@ -1433,6 +1492,9 @@ onRecordAfterCreateSuccess(function (e) {
     var gateResposta = String(user.getString('response_gate') || '')
     if (gateResposta === 'off' || gateResposta === 'pause' || gateResposta === 'ai_pause') {
       console.log('[AI_REPLY][SKIP] motivo=response_gate_' + gateResposta)
+      __gravaTrilhaBia(userId, customerId, e.record.getString('channel'), 'skip_gate', {
+        mensagem: incoming,
+      })
       return e.next()
     }
 
@@ -1448,6 +1510,8 @@ onRecordAfterCreateSuccess(function (e) {
       console.log(
         '[AI_REPLY][FOCO] cliente citou código/URL inexistente: ' + String(focoMsg.codigoPedido),
       )
+      __trilha.ag2 =
+        'código/URL citado não achado no portfólio (' + String(focoMsg.codigoPedido || '') + ')'
     } else if (imovel) {
       console.log(
         '[AI_REPLY][FOCO] imóvel=' +
@@ -1455,6 +1519,14 @@ onRecordAfterCreateSuccess(function (e) {
           ' origem=' +
           ((focoMsg && focoMsg.rec && focoMsg.origem) || 'continuidade'),
       )
+      __trilha.ag2 =
+        'foco: ' +
+        String(imovel.getString('code') || '') +
+        ' — ' +
+        String(imovel.getString('title') || '') +
+        ' (origem: ' +
+        ((focoMsg && focoMsg.rec && focoMsg.origem) || 'continuidade') +
+        ')'
     }
 
     // AG-3 CONSULTOR DE ESTOQUE: busca determinística no portfólio por
@@ -1475,6 +1547,18 @@ onRecordAfterCreateSuccess(function (e) {
             '" imoveis=' +
             (ag3res.imoveis ? ag3res.imoveis.length : 0),
         )
+        var cods = []
+        for (var ti = 0; ti < (ag3res.imoveis ? ag3res.imoveis.length : 0); ti++) {
+          cods.push(String(ag3res.imoveis[ti].codigo || ''))
+        }
+        __trilha.ag3 =
+          (ag3res.imoveis ? ag3res.imoveis.length : 0) +
+          ' imóvel(is) trazidos do portfólio para "' +
+          String(ag3res.termo || '') +
+          '"'
+        if (cods.length) __trilha.ag3 += ': ' + cods.join(', ')
+      } else {
+        __trilha.ag3 = 'nenhum imóvel do portfólio casou com a mensagem'
       }
     } catch (ag3Err) {
       console.warn('[AI_REPLY][AG3] busca falhou (motor segue): ' + String(ag3Err))
@@ -1497,10 +1581,22 @@ onRecordAfterCreateSuccess(function (e) {
           (tipologia || 'n/d'),
       )
     }
+    var __ag7Partes = []
+    if (finalidade.purpose) __ag7Partes.push('finalidade: ' + finalidade.purpose)
+    if (finalidade.profile) __ag7Partes.push('perfil: ' + finalidade.profile)
+    if (fin) __ag7Partes.push('forma de pagamento: ' + fin)
+    if (tipologia) __ag7Partes.push('tipologia: ' + tipologia)
+    __trilha.ag7 = __ag7Partes.length
+      ? __ag7Partes.join(' | ')
+      : 'nenhum sinal de financiamento/finalidade na mensagem'
 
     // AG-BASE: consulta institucional (municípios/ITBI/qualificação) — sem imóvel
     var baseCtx = contextoInstitucional(incoming)
-    if (baseCtx) console.log('[AI_REPLY][BASE] contexto institucional incluído no prompt')
+    if (baseCtx) {
+      console.log('[AI_REPLY][BASE] contexto institucional incluído no prompt')
+      __trilha.agBase =
+        'material institucional consultado (municípios/ITBI/qualificação) e incluído no prompt'
+    }
 
     var prompt = buildPrompt(incoming, imovel, fin, finalidade, tipologia, baseCtx, injecaoAg3)
     if (!prompt) {
@@ -1511,15 +1607,26 @@ onRecordAfterCreateSuccess(function (e) {
     var resposta = callBiaAgent(prompt)
     if (!resposta) {
       console.error('[AI_REPLY][FATAL] resposta vazia da IA — sem envio')
+      __gravaTrilhaBia(userId, customerId, canalVarTrilha(), 'erro_ia_vazia', {
+        mensagem: incoming,
+        cliente: String(user.getString('name') || ''),
+      })
       return e.next()
     }
+    __trilha.ag4 =
+      'dados do imóvel em foco entregues ao prompt da IA (código, título, bairro, preço, quartos, vagas)'
 
     // Sanitização Constituição v7.3 + frases proibidas da base
     var textoFinal = filtrarFrasesProibidas(sanitizeAiResponse(resposta))
     if (!textoFinal) {
       console.error('[AI_REPLY][FATAL] resposta vazia após sanitização — sem envio')
+      __gravaTrilhaBia(userId, customerId, canalVarTrilha(), 'erro_resposta_vazia', {
+        mensagem: incoming,
+        cliente: String(user.getString('name') || ''),
+      })
       return e.next()
     }
+    var respostaEnviadaTrilha = false
 
     // ENVIO: WhatsApp Cloud API (porta viva) + gravação da conversa.
     // v0.0.2016: o webhook e toda a régua enviam pelo token do REGISTRO do
@@ -1543,12 +1650,15 @@ onRecordAfterCreateSuccess(function (e) {
     // ANTES do envio, para a janela anti-dup bloquear o 2º trigger.
     saveAiConversation(userId, customerId, textoFinal, canal)
 
+    var cust = null
+    var respostaEnviadaTrilha = false
     if (canal === 'whatsapp' && token && phoneId && customerId) {
-      var cust = safeFindRecordById('customers', customerId)
+      cust = safeFindRecordById('customers', customerId)
       if (cust) {
         var toDigits = normalizeMetaDigits(cust.getString('phone') || '')
         var sendRes = sendWhatsappText(token, phoneId, toDigits, textoFinal, user)
         var sendOk = !!(sendRes && sendRes.statusCode >= 200 && sendRes.statusCode < 300)
+        respostaEnviadaTrilha = sendOk
         if (!sendOk) {
           console.error(
             '[AI_REPLY][ENVIO] falha status=' +
@@ -1576,6 +1686,12 @@ onRecordAfterCreateSuccess(function (e) {
                 String(ag6res.motivo || '') +
                 ') — dono notificado',
             )
+            __trilha.ag6 =
+              'promessa de retorno detectada (' +
+              String(ag6res.motivo || '') +
+              ') — dono notificado'
+          } else if (ag6res && ag6res.motivo) {
+            __trilha.ag6 = 'sem promessa de retorno (' + String(ag6res.motivo) + ')'
           }
         } catch (ag6Err) {
           console.warn('[AI_REPLY][AG6] falhou (motor segue): ' + String(ag6Err))
@@ -1584,6 +1700,7 @@ onRecordAfterCreateSuccess(function (e) {
         console.error('[AI_REPLY][ENVIO] customer não encontrado: ' + customerId)
       }
     } else if (canal !== 'whatsapp') {
+      respostaEnviadaTrilha = true
       console.log('[AI_REPLY][ENVIO] canal não-WhatsApp (' + canal + '): resposta só registrada')
     } else {
       // v0.0.2017: envio pulado agora LOGA (antes era silêncio total = "Bia muda")
@@ -1592,6 +1709,19 @@ onRecordAfterCreateSuccess(function (e) {
           (!token ? 'sem_token_meta' : !phoneId ? 'sem_phone_number_id' : 'sem_customer_id'),
       )
     }
+
+    __gravaTrilhaBia(
+      userId,
+      customerId,
+      canal,
+      respostaEnviadaTrilha ? 'resposta_enviada' : 'resposta_nao_enviada',
+      {
+        mensagem: incoming,
+        resposta: textoFinal,
+        cliente: cust ? String(cust.getString('name') || '') : '',
+        resumo: 'resposta da Bia para o cliente',
+      },
+    )
 
     return e.next()
   } catch (motorErr) {
