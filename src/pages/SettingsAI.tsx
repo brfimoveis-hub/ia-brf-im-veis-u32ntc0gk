@@ -95,6 +95,7 @@ import { MaestroPanel } from '@/components/configuracoes/MaestroPanel'
 import { formatDateTimeBr } from '@/lib/datetime-br'
 import { RegrasVigentesCard } from '@/components/settings/RegrasVigentesCard'
 import { RegrasHistoricoCard } from '@/components/settings/RegrasHistoricoCard'
+import { AgentesEspecialidadesCard } from '@/components/settings/AgentesEspecialidadesCard'
 import {
   Select,
   SelectContent,
@@ -856,6 +857,9 @@ export default function SettingsAI() {
 
       {/* HISTÓRICO DE ALTERAÇÕES DE REGRAS — rastreabilidade do registro único */}
       <RegrasHistoricoCard />
+
+      {/* AGENTES — ESPECIALIDADES DE MARKETING & CONEXÕES (leitura ao vivo de bia_agentes) */}
+      <AgentesEspecialidadesCard />
 
       {/* RELATÓRIO DE INTEGRIDADE DO CATÁLOGO & DOSSIÊS (ATENDE SOLICITAÇÃO MAURO) */}
       <CatalogIntegrityReport
