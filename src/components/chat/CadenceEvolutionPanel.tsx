@@ -89,10 +89,17 @@ export function CadenceEvolutionPanel({
     }
   }
 
-  // Carrega ao montar para já ter os números vivos dos últimos 7 dias à mão
+  // Carrega APENAS quando o dono expande o bloco — nunca no mount.
+  // O endpoint whatsapp-send-stats varre system_logs dos últimos 7 dias e
+  // chegou a rodar 100s+; disparo automático no mount satura a JSVM e faz a
+  // query de conversas da tela de Atendimentos morrer por timeout
+  // ("todas as conversas sumiram" em produção, 21/12).
   useEffect(() => {
-    loadExactStats()
-  }, [])
+    if (expandedDetails && !sendStats && !loadingSendStats) {
+      loadExactStats()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expandedDetails])
 
   const totals = sendStats?.totals
   const rates = sendStats?.rates_percent

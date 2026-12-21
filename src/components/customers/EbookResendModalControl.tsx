@@ -62,32 +62,15 @@ export function EbookResendModalControl() {
     return () => clearInterval(t)
   }, [])
 
-  const loadFullAudit = useCallback(async () => {
-    setLoadingFullAudit(true)
-    try {
-      const res = await getFullPhoneAudit(false)
-      if (res && res.success) {
-        setFullAuditData(res)
-      }
-    } catch (err: unknown) {
-      console.warn('[EbookResendModalControl] Erro ao buscar auditoria completa:', err)
-    } finally {
-      setLoadingFullAudit(false)
-    }
-  }, [])
-
   const loadAudit = useCallback(async (quiet = false) => {
     if (!quiet) setLoadingAudit(true)
     try {
-      const [res, fullRes] = await Promise.all([
-        getEbookResendAudit(),
-        getFullPhoneAudit(false).catch(() => null),
-      ])
+      // Somente o audit do e-book; a auditoria completa de TELEFONES (getFullPhoneAudit,
+      // varredura de ~6.000 clientes) passou a ser sob demanda, dentro do modal,
+      // porque ela rodava 80-135s no backend e satura a JSVM (conversas sumindo, 21/12).
+      const res = await getEbookResendAudit()
       if (res && res.success) {
         setAuditData(res)
-      }
-      if (fullRes && fullRes.success) {
-        setFullAuditData(fullRes)
       }
     } catch (err: unknown) {
       console.warn('[EbookResendModalControl] Erro ao carregar auditoria:', err)
@@ -96,18 +79,35 @@ export function EbookResendModalControl() {
     }
   }, [])
 
+  // Auditoria completa de telefones sob demanda (só com o modal aberto)
+  const loadFullAudit = useCallback(async (quiet = false) => {
+    if (!quiet) setLoadingFullAudit(true)
+    try {
+      const fullRes = await getFullPhoneAudit(false)
+      if (fullRes && fullRes.success) {
+        setFullAuditData(fullRes)
+      }
+    } catch (err: unknown) {
+      console.warn('[EbookResendModalControl] Erro ao buscar auditoria completa:', err)
+    } finally {
+      if (!quiet) setLoadingFullAudit(false)
+    }
+  }, [])
+
   useEffect(() => {
+    // Nada roda no mount da página: o audit pesado (ebook-resend/audit + phone-audit)
+    // no mount de /atendimentos, a cada 90s, satura a JSVM e derruba a query de
+    // conversas da própria tela ("todas as conversas sumiram", 21/12).
+    if (!modalOpen) return
     loadAudit(true)
-    // Atualiza periodicamente (90s) se aba visível, ou quando o modal estiver aberto (a cada 30s)
-    const timer = setInterval(
-      () => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-        loadAudit(true)
-      },
-      modalOpen ? 30000 : 90000,
-    )
+    loadFullAudit(true)
+    // Atualiza a cada 30s apenas com o modal aberto e aba visível
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      loadAudit(true)
+    }, 30000)
     return () => clearInterval(timer)
-  }, [loadAudit, modalOpen])
+  }, [loadAudit, loadFullAudit, modalOpen])
 
   const pendingCount = auditData?.summary?.eligible_pending_count ?? 0
   const invalidListCombined: EbookInvalidPhoneClient[] = useMemo(() => {

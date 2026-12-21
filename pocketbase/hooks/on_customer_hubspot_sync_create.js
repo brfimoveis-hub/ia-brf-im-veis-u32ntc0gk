@@ -1,4 +1,12 @@
+// Mock de sync HubSpot no create de lead. O DONO pediu que a enchente de logs
+// "HubSpot CRM (Mock)" pare: eram dezenas de registros por dia em system_logs,
+// sem integração real por trás, e ajudavam a inflar a tabela que satura a JSVM.
+// Ligue HUBSPOT_MOCK_LOGS=1 para voltar a gravar os logs de mock.
 onRecordAfterCreateSuccess((e) => {
+  if ($os.getenv('HUBSPOT_MOCK_LOGS') !== '1') {
+    return e.next()
+  }
+
   const record = e.record
 
   try {
