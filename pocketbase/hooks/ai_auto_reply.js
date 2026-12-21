@@ -36,9 +36,39 @@
 // e saía SEM appsecret_proof — a Meta recusa (code 100). Corrigido: o proof
 // usa a MESMA fonte do caminho IG (user.meta_app_secret → user.meta_instagram_
 // app_secret → env) e toda falha loga o CORPO da resposta da Meta.
+//
+// v0.0.2022 — AUDITORIA FECHADA (3 entregas do dono):
+// 1. AG-3 (Consultor de Estoque) LIGADO: busca determinística no portfólio
+//    (properties) por empreendimento/bairro/código citado na mensagem do
+//    cliente (ex. "ski da Agronômica" → acha o SKY LM347) e injeta os dados
+//    REAIS do registro no prompt (diretriz 2-C.1: cotar ANTES do link).
+// 2. AG-6 (Promessa de Retorno) RECONSTRUÍDO: quando a resposta da Bia
+//    promete verificar/confirmar e retornar, o dono recebe um aviso no
+//    WhatsApp APÓS o envio, SEM pausa da Bia, com dedup de 24h por cliente
+//    (app_controls promessa_retorno_dedup + chaves promessa_retorno_<wa>).
+//    Log: system_logs type=bia_promessa_retorno (reconstrói a v0.0.1989).
+// Ambos entram via require de módulo local (bia_ag3_estoque.js /
+// bia_ag6_promessa.js) chamado DENTRO de try/catch no corpo do callback —
+// padrão provado: require local funciona no corpo de hooks; o que a JSVM
+// não aceita é require DENTRO de callbacks de registro. Se o require
+// falhar, o motor segue como estava (nunca quebra o caminho que funciona).
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
+  // require no CORPO do callback (não dentro de sub-callbacks) — envolvido
+  // em try: se falhar, AG-3/AG-6 ficam desligados e o motor segue intacto.
+  var AG3 = null
+  var AG6 = null
+  try {
+    AG3 = require('./bia_ag3_estoque.js')
+  } catch (reqAg3) {
+    console.warn('[AI_REPLY][AG3] módulo indisponível: ' + String(reqAg3))
+  }
+  try {
+    AG6 = require('./bia_ag6_promessa.js')
+  } catch (reqAg6) {
+    console.warn('[AI_REPLY][AG6] módulo indisponível: ' + String(reqAg6))
+  }
   // ---------------------------------------------------------------
   // AG-1 — UTILITÁRIOS (inline)
   // ---------------------------------------------------------------
@@ -834,14 +864,18 @@ onRecordAfterCreateSuccess(function (e) {
     }
   }
 
-  // Prompt da Bia: Constituição (instructions do agente) + foco + AG-7 + AG-BASE
-  function buildPrompt(incoming, imovel, fin, finalidade, tipologia, baseCtx) {
+  // Prompt da Bia: Constituição (instructions do agente) + foco + AG-3 + AG-7 + AG-BASE
+  function buildPrompt(incoming, imovel, fin, finalidade, tipologia, baseCtx, injecaoAg3) {
     var p = []
     p.push('MENSAGEM DO CLIENTE:')
     p.push(incoming)
     if (baseCtx) {
       p.push('')
       p.push(baseCtx)
+    }
+    if (injecaoAg3) {
+      p.push('')
+      p.push(injecaoAg3)
     }
     if (imovel) {
       p.push('')
@@ -926,6 +960,31 @@ onRecordAfterCreateSuccess(function (e) {
       )
     }
 
+    // AG-3 CONSULTOR DE ESTOQUE: busca determinística no portfólio por
+    // empreendimento/bairro/código citado na mensagem. Quando acha, injeta
+    // dados REAIS no prompt (cotar antes do link — diretriz 2-C.1). Quando
+    // não acha ou o módulo está indisponível, o fluxo segue como estava.
+    var injecaoAg3 = ''
+    if (AG3 && typeof AG3.buscarImoveis === 'function') {
+      try {
+        var ag3res = AG3.buscarImoveis($app, {
+          mensagem: incoming,
+          imovelFocoId: imovel ? imovel.getId() : '',
+        })
+        if (ag3res && ag3res.achou && ag3res.injecao) {
+          injecaoAg3 = ag3res.injecao
+          console.log(
+            '[AI_REPLY][AG3] estoque: termo="' +
+              String(ag3res.termo || '') +
+              '" imoveis=' +
+              (ag3res.imoveis ? ag3res.imoveis.length : 0),
+          )
+        }
+      } catch (ag3Err) {
+        console.warn('[AI_REPLY][AG3] busca falhou (motor segue): ' + String(ag3Err))
+      }
+    }
+
     // AG-7: classificação do lead
     var lower = incoming.toLowerCase()
     var fin = classifyFinanciamento(lower)
@@ -948,7 +1007,7 @@ onRecordAfterCreateSuccess(function (e) {
     var baseCtx = contextoInstitucional(incoming)
     if (baseCtx) console.log('[AI_REPLY][BASE] contexto institucional incluído no prompt')
 
-    var prompt = buildPrompt(incoming, imovel, fin, finalidade, tipologia, baseCtx)
+    var prompt = buildPrompt(incoming, imovel, fin, finalidade, tipologia, baseCtx, injecaoAg3)
     if (!prompt) {
       console.error('[AI_REPLY][FATAL] prompt vazio — abortando sem resposta')
       return e.next()
@@ -1004,6 +1063,31 @@ onRecordAfterCreateSuccess(function (e) {
           )
         } else {
           logSystem(userId, 'bia_envio', 'Resposta enviada para ' + toDigits, textoFinal)
+        }
+        // AG-6 promessa de retorno: depois do envio (ou da tentativa), checa
+        // se a resposta prometeu verificar/confirmar e retornar; se sim,
+        // notifica o dono SEM pausar a Bia, com dedup 24h por cliente.
+        if (AG6 && typeof AG6.verificarPromessa === 'function') {
+          try {
+            var ag6res = AG6.verificarPromessa($app, {
+              userId: userId,
+              customerId: customerId,
+              clienteTelefone: toDigits,
+              respostaBia: textoFinal,
+              mensagemCliente: incoming,
+              sendOk: sendOk,
+              userRecord: user,
+            })
+            if (ag6res && ag6res.notificar) {
+              console.log(
+                '[AI_REPLY][AG6] promessa de retorno detectada (' +
+                  String(ag6res.motivo || '') +
+                  ') — dono notificado',
+              )
+            }
+          } catch (ag6Err) {
+            console.warn('[AI_REPLY][AG6] falhou (motor segue): ' + String(ag6Err))
+          }
         }
       } else {
         console.error('[AI_REPLY][ENVIO] customer não encontrado: ' + customerId)
