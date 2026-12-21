@@ -29,6 +29,13 @@
 // CORREÇÃO: preferir SEMPRE o usuário que tem a porta WhatsApp viva
 // (meta_whatsapp_access_token + meta_whatsapp_phone_number_id); e o
 // envio pulado agora LOGA o motivo (antes era silêncio total).
+//
+// v0.0.2018 — "Bia muda" (3ª rodada): logs de produção 10:23-10:24 mostram
+// [AG1][SEND] status=400 no WhatsApp enquanto o IG responde 200. Causa: o
+// envio WhatsApp lia o app secret SÓ do ambiente (META_APP_SECRET, inexistente)
+// e saía SEM appsecret_proof — a Meta recusa (code 100). Corrigido: o proof
+// usa a MESMA fonte do caminho IG (user.meta_app_secret → user.meta_instagram_
+// app_secret → env) e toda falha loga o CORPO da resposta da Meta.
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
@@ -98,20 +105,44 @@ onRecordAfterCreateSuccess(function (e) {
     return res
   }
 
-  // appsecret_proof (defesa do token Meta); sem secret, devolve ''
-  function metaWhatsappProofParam(token) {
+  // appsecret_proof (defesa do token Meta); sem secret, devolve ''.
+  // v0.0.2018 ("Bia muda", 3ª rodada): a Meta RECUSA chamada de servidor sem
+  // appsecret_proof (code 100 / 400). O envio IG (que responde 200) usa o
+  // MESMO mecanismo: secret vem PRIMEIRO do registro do usuário
+  // (meta_app_secret → meta_instagram_app_secret) e só depois do ambiente.
+  // O envio WhatsApp aqui antes lia SÓ $os.getenv('META_APP_SECRET'), que
+  // não existe nesta instância (list_secrets) — o proof saía vazio, a Graph
+  // API devolvia 400 e a Bia ficava muda. Fonte única com o caminho IG.
+  function metaWhatsappProofParam(token, userRecord) {
     try {
-      var secret = $os.getenv('META_APP_SECRET') || ''
-      if (!secret || !token) return ''
+      var secret = ''
+      try {
+        secret = ((userRecord && userRecord.getString('meta_app_secret')) || '').trim()
+      } catch (_) {}
+      if (!secret) {
+        try {
+          secret = ((userRecord && userRecord.getString('meta_instagram_app_secret')) || '').trim()
+        } catch (_) {}
+      }
+      if (!secret) secret = String($os.getenv('META_APP_SECRET') || '').trim()
+      if (!secret) secret = String($os.getenv('META_INSTAGRAM_APP_SECRET') || '').trim()
+      if (!secret || !token) {
+        console.error(
+          '[AG1][PROOF] app secret indisponível em nenhuma fonte — envio vai SEM appsecret_proof (Meta recusa com 400)',
+        )
+        return ''
+      }
       var proof = ''
       try {
-        proof = $security.hs256(token, secret)
-      } catch (_) {
+        proof = $security.hs256(String(token), String(secret))
+      } catch (hsErr) {
+        console.error('[AG1][PROOF] falha ao calcular hs256: ' + String(hsErr))
         return ''
       }
       if (!proof) return ''
       return '&appsecret_proof=' + proof
-    } catch (_) {
+    } catch (proofOuter) {
+      console.error('[AG1][PROOF] erro: ' + String(proofOuter))
       return ''
     }
   }
@@ -138,11 +169,25 @@ onRecordAfterCreateSuccess(function (e) {
     return t
   }
 
-  // Envia texto WhatsApp via Cloud API (mesma porta das rotas vivas)
-  function sendWhatsappText(token, phoneId, toDigits, text) {
+  // Envia texto WhatsApp via Cloud API (mesma porta das rotas vivas).
+  // v0.0.2018: SEMPRE anexa appsecret_proof do secret do usuário (fonte
+  // idêntica ao caminho IG) e LOGA O CORPO EXATO da resposta da Meta em
+  // qualquer falha — nunca mais erro 400 sem motivo visível.
+  function corpoRespostaMeta(res) {
+    var body = ''
+    try {
+      body = String((res && res.body) || (res && res.raw) || '')
+    } catch (_) {}
+    return body.substring(0, 1200)
+  }
+
+  function sendWhatsappText(token, phoneId, toDigits, text, userRecord) {
     if (!token || !phoneId || !toDigits || !text) return null
     var res = callMetaWithRetry(
-      'https://graph.facebook.com/v21.0/' + phoneId + '/messages' + metaWhatsappProofParam(token),
+      'https://graph.facebook.com/v21.0/' +
+        phoneId +
+        '/messages' +
+        metaWhatsappProofParam(token, userRecord),
       'POST',
       { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       JSON.stringify({
@@ -154,6 +199,14 @@ onRecordAfterCreateSuccess(function (e) {
     )
     var ok = !!(res && res.statusCode >= 200 && res.statusCode < 300)
     console.log('[AG1][SEND] status=' + (res ? res.statusCode : 'none') + ' ok=' + ok)
+    if (!ok) {
+      console.error(
+        '[AG1][SEND][ERRO_CORPO] status=' +
+          (res ? res.statusCode : 'none') +
+          ' body=' +
+          corpoRespostaMeta(res),
+      )
+    }
     return res
   }
 
@@ -911,14 +964,28 @@ onRecordAfterCreateSuccess(function (e) {
       phoneId = String($os.getenv('META_WHATSAPP_PHONE_NUMBER_ID') || '')
     }
     var canal = String(e.record.getString('channel') || 'whatsapp')
+
+    // v0.0.2018 — disparo duplicado (2 envios ~4,5s depois p/ mesma conversa):
+    // o gatilho é só onRecordAfterCreateSuccess, mas duas mensagens seguidas do
+    // cliente (ex.: webhook entregue 2x) geram 2 triggers e o anti-dup de 20s
+    // (respostaParalelaPendente) só enxerga a resposta da Bia DEPOIS do envio —
+    // os dois triggers passavam juntos. CORREÇÃO: gravar a conversa da Bia
+    // ANTES do envio, para a janela anti-dup bloquear o 2º trigger.
+    saveAiConversation(userId, customerId, textoFinal, canal)
+
     if (canal === 'whatsapp' && token && phoneId && customerId) {
       var cust = safeFindRecordById('customers', customerId)
       if (cust) {
         var toDigits = normalizeMetaDigits(cust.getString('phone') || '')
-        var sendRes = sendWhatsappText(token, phoneId, toDigits, textoFinal)
+        var sendRes = sendWhatsappText(token, phoneId, toDigits, textoFinal, user)
         var sendOk = !!(sendRes && sendRes.statusCode >= 200 && sendRes.statusCode < 300)
         if (!sendOk) {
-          console.error('[AI_REPLY][ENVIO] falha status=' + (sendRes ? sendRes.statusCode : 'none'))
+          console.error(
+            '[AI_REPLY][ENVIO] falha status=' +
+              (sendRes ? sendRes.statusCode : 'none') +
+              ' corpo=' +
+              corpoRespostaMeta(sendRes),
+          )
         } else {
           logSystem(userId, 'bia_envio', 'Resposta enviada para ' + toDigits, textoFinal)
         }
@@ -935,8 +1002,6 @@ onRecordAfterCreateSuccess(function (e) {
       )
     }
 
-    // grava a resposta da Bia na conversa (mesma porta de sempre)
-    saveAiConversation(userId, customerId, textoFinal, canal)
     return e.next()
   } catch (motorErr) {
     console.error('[AI_REPLY][FATAL] erro no motor: ' + String(motorErr))
