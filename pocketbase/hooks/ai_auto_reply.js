@@ -1,6 +1,9 @@
 // =====================================================================
-// MOTOR DA BIA — ai_auto_reply.js (TUDO INLINE — correção v0.0.2014)
+// MOTOR DA BIA — ai_auto_reply.js (TUDO INLINE — correção v0.0.2015)
 // ---------------------------------------------------------------------
+// VALIDAÇÃO v0.0.2015: deploy aceito pela JSVM sem Hook scoping error —
+// a versão inline v0.0.2014 passou a carga de hooks do PocketBase.
+//
 // RAIZ DO PROBLEMA ("Bia muda"): require de módulo local NUNCA funcionou
 // em runtime nesta JSVM (prova v0.0.1987 gravada em
 // meta_whatsapp_campaign_send.js: "GoError: Invalid module" — NENHUM
@@ -369,7 +372,9 @@ onRecordAfterCreateSuccess(function (e) {
 
   // Foco: mensagem atual → continuidade do histórico do PRÓPRIO CLIENTE
   function resolverFoco(cfg) {
-    var focoMsg = cfg.incomingCustMsgText ? resolverMensagemParaImovel(cfg.incomingCustMsgText) : null
+    var focoMsg = cfg.incomingCustMsgText
+      ? resolverMensagemParaImovel(cfg.incomingCustMsgText)
+      : null
     var focoHist = null
     if (focoMsg && !focoMsg.rec && !focoMsg.notFound) {
       try {
