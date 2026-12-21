@@ -70,6 +70,24 @@
 //    trilho por agente daquela mensagem (AG-1/2/3/4/7/BASE/6 → resposta).
 //    SOMENTE OBSERVAÇÃO: fica dentro de try/catch próprio, nunca altera
 //    decisão, envio, régua ou fluxo — o motor segue idêntico se falhar.
+//
+// v0.0.2026 — "A TABELA DO SKI" (conversa real 21/12 16:06-16:07, cliente
+//    3mrtjfj937xyzrx). 2 falhas provadas em logs + trilhas:
+//    1. AG-3 normalizava errado: __ag3Normaliza só tirava acentos COMBINING
+//       (ç/á/ô não são combining) — "lançamento" virava token "amento" (log
+//       16:07:32: termo="amento" imoveis=3) e "ski" (3 letras) caía no filtro
+//       de tamanho. CORREÇÃO: normalização completa (ç→c, vogais acentuadas),
+//       whitelist "ski"/"sky" no filtro de tamanho e alias ski≈sky.
+//       TABELA: quando a busca casa um imóvel, injeta também a tabela de
+//       preços de ai_knowledge_files vinculada por property_id (SKY =
+//       registro ij22wly4mhzmkbu → jzf6ahtwcfr2we7).
+//    2. AG-BASE injetava ITBI numa pergunta de preço ("A tabela do ski" →
+//       resposta de ITBI, log 16:06:55 score=2 por "tabela"). CORREÇÃO:
+//       pergunta de preço/tabela de empreendimento NOMEADO não recebe bloco
+//       institucional — só entra quando a pergunta é de imposto/documentação/
+//       município.
+//    NADA MAIS TOCADO: envio '?'+proof, janela 24h, anti-dup, régua, AG-6
+//    (promessa de retorno) e trilha __gravaTrilhaBia intactos.
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
@@ -792,9 +810,18 @@ onRecordAfterCreateSuccess(function (e) {
   // direto, o dado que volta é cópia do registro (anti-invenção §9).
   // ---------------------------------------------------------------
 
+  // v0.0.2026: ç e vogais acentuadas NÃO são combining marks — o range
+  // [\u0300-\u036f] não as alcança e "lançamento" virava "lan amento"
+  // (token "amento" casava com apartamentos errados — log 16:07:32).
   function __ag3Normaliza(s) {
     return String(s || '')
       .toLowerCase()
+      .replace(/ç/g, 'c')
+      .replace(/á|à|ã|â/g, 'a')
+      .replace(/é|ê/g, 'e')
+      .replace(/í/g, 'i')
+      .replace(/ó|ô|õ/g, 'o')
+      .replace(/ú/g, 'u')
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9\s-]/g, ' ')
       .replace(/\s+/g, ' ')
@@ -805,7 +832,7 @@ onRecordAfterCreateSuccess(function (e) {
     // Stopwords locais (JSVM sem require): lugares/tipologias/genéricos
     var stop = {}
     var sw =
-      'quero procuro gostaria tem temos qual quais quanto quanta custa valor preco apartamento apartamentos casa cobertura imovel imoveis lancamento empreendimento bairro cidade florianopolis sao jose palhoca biguacu praia perto voce voces ola bom dia tarde noite obrigado favor me de do da dos das em no na com um uma the aqui mais sobre interesse condicoes entrada parcelas financiamento quero'
+      'quero procuro gostaria tem temos qual quais quanto quanta custa valor preco precos tabela orcamento apartamento apartamentos casa cobertura imovel imoveis lancamento empreendimento bairro cidade florianopolis sao jose palhoca biguacu praia perto voce voces ola bom dia tarde noite obrigado favor me de do da dos das em no na com um uma the aqui mais sobre interesse condicoes entrada parcelas financiamento quero'
     var swA = sw.split(' ')
     for (var i = 0; i < swA.length; i++) if (swA[i]) stop[swA[i]] = true
     var palavras = __ag3Normaliza(msg).split(' ')
@@ -813,10 +840,20 @@ onRecordAfterCreateSuccess(function (e) {
     var seen = {}
     for (var j = 0; j < palavras.length; j++) {
       var w = palavras[j]
-      if (w.length < 4 || stop[w] || seen[w]) continue
+      // v0.0.2026: "ski" tem 3 letras mas é NOME do SKY Agronômica — whitelist
+      if ((w.length < 4 && w !== 'ski' && w !== 'sky') || stop[w] || seen[w]) continue
       if (/^\d+$/.test(w)) continue
       seen[w] = true
       tokens.push(w)
+    }
+    // v0.0.2026 — tolerância de grafia: cliente escreve "ski", banco tem "SKY"
+    var aliasAg3 = { ski: 'sky', sky: 'ski' }
+    for (var a = 0; a < tokens.length; a++) {
+      var al = aliasAg3[tokens[a]]
+      if (al && !seen[al]) {
+        seen[al] = true
+        tokens.push(al)
+      }
     }
     return tokens
   }
@@ -910,6 +947,37 @@ onRecordAfterCreateSuccess(function (e) {
     )
   }
 
+  // v0.0.2026 — Tabela de preços do empreendimento: ai_knowledge_files
+  // vinculado por property_id (SKY Agronômica = registro ij22wly4mhzmkbu →
+  // propriedade jzf6ahtwcfr2we7). Devolve { nome, bloco } ou null.
+  function __ag3TabelaPrecoTexto(propId) {
+    try {
+      if (!propId) return null
+      var tabs = $app.findRecordsByFilter(
+        'ai_knowledge_files',
+        'property_id = {:pid} && is_active = true',
+        '-updated',
+        1,
+        0,
+        { pid: propId },
+      )
+      if (!tabs || tabs.length === 0) return null
+      var nome = String(tabs[0].getString('name') || 'tabela de preços')
+      var txt = String(tabs[0].getString('extracted_text') || '').trim()
+      if (!txt) return null
+      var bloco =
+        '=== TABELA DE PREÇOS DO EMPREENDIMENTO (documento "' +
+        nome +
+        '") — AG-3 ===\n' +
+        'Valores REAIS do documento. Use ao cotar — nunca invente preço.\n' +
+        txt.substring(0, 1800) +
+        '\n=== FIM DA TABELA ==='
+      return { nome: nome, bloco: bloco }
+    } catch (_) {
+      return null
+    }
+  }
+
   function __ag3MontarInjecao(imoveis, termo) {
     if (!imoveis || imoveis.length === 0) return ''
     var linhas = [
@@ -1000,11 +1068,19 @@ onRecordAfterCreateSuccess(function (e) {
               url: foco.getString('url') || '',
               features_txt: __ag3FeaturesRelevantes(__ag3FeaturesCruas(foco), andarInteiro),
               andar_inteiro: andarInteiro,
+              prop_id: foco.id,
             },
           ]
           out.termo = out.imoveis[0].codigo || out.imoveis[0].titulo
           out.achou = true
-          out.injecao = __ag3MontarInjecao(out.imoveis, out.termo)
+          var tabFoco = __ag3TabelaPrecoTexto(out.imoveis[0].prop_id)
+          if (tabFoco) {
+            out.tabela = tabFoco.nome
+            out.injecaoExtra = tabFoco.bloco
+          }
+          out.injecao =
+            __ag3MontarInjecao(out.imoveis, out.termo) +
+            (out.injecaoExtra ? '\n\n' + out.injecaoExtra : '')
           return out
         }
       } catch (_) {}
@@ -1042,6 +1118,7 @@ onRecordAfterCreateSuccess(function (e) {
             url: recs[j].getString('url') || '',
             features_txt: __ag3FeaturesRelevantes(__ag3FeaturesCruas(recs[j]), andarInteiro),
             andar_inteiro: andarInteiro,
+            prop_id: recs[j].id,
           })
           if (!out.termo) out.termo = termo
         }
@@ -1050,7 +1127,14 @@ onRecordAfterCreateSuccess(function (e) {
 
     if (out.imoveis.length > 0) {
       out.achou = true
-      out.injecao = __ag3MontarInjecao(out.imoveis, out.termo)
+      var tabBusca = __ag3TabelaPrecoTexto(out.imoveis[0].prop_id)
+      if (tabBusca) {
+        out.tabela = tabBusca.nome
+        out.injecaoExtra = tabBusca.bloco
+      }
+      out.injecao =
+        __ag3MontarInjecao(out.imoveis, out.termo) +
+        (out.injecaoExtra ? '\n\n' + out.injecaoExtra : '')
     }
     return out
   }
@@ -1591,11 +1675,27 @@ onRecordAfterCreateSuccess(function (e) {
       : 'nenhum sinal de financiamento/finalidade na mensagem'
 
     // AG-BASE: consulta institucional (municípios/ITBI/qualificação) — sem imóvel
-    var baseCtx = contextoInstitucional(incoming)
-    if (baseCtx) {
-      console.log('[AI_REPLY][BASE] contexto institucional incluído no prompt')
+    // v0.0.2026: pergunta de PREÇO/TABELA de empreendimento nomeado NÃO recebe
+    // o bloco institucional (era o que fazia "A tabela do ski" virar resposta
+    // de ITBI — score 2 só pela palavra "tabela"). Só entra quando a pergunta
+    // é de imposto/documentação/município.
+    var __ag3PerguntaPreco =
+      injecaoAg3 &&
+      /\b(preco|precos|tabela|valores?|valor|custa|quanto|orcamento|investiment|condic)\b/i.test(
+        __normSemAcento(incoming),
+      )
+    var baseCtx = ''
+    if (__ag3PerguntaPreco) {
+      console.log('[AI_REPLY][BASE] pulado: pergunta de preço/tabela de empreendimento nomeado')
       __trilha.agBase =
-        'material institucional consultado (municípios/ITBI/qualificação) e incluído no prompt'
+        'bloco institucional suprimido: pergunta de preço/tabela de empreendimento nomeado (resposta sai do AG-3)'
+    } else {
+      baseCtx = contextoInstitucional(incoming)
+      if (baseCtx) {
+        console.log('[AI_REPLY][BASE] contexto institucional incluído no prompt')
+        __trilha.agBase =
+          'material institucional consultado (municípios/ITBI/qualificação) e incluído no prompt'
+      }
     }
 
     var prompt = buildPrompt(incoming, imovel, fin, finalidade, tipologia, baseCtx, injecaoAg3)
