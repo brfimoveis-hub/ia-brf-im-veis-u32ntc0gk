@@ -978,12 +978,23 @@ onRecordAfterCreateSuccess(function (e) {
     }
   }
 
+  // v0.0.2027 — Link oficial do imóvel (landing pública com a tabela acoplada):
+  // {PUBLIC_SITE_URL}/imovel/{prop_id} — gerada por imóvel, SEMPRE a partir do
+  // prop_id (nunca da url externa ConectaImob, que segue intacta no campo url).
+  function __ag3LinkOficial(propId) {
+    if (!propId) return ''
+    var base = String($os.getenv('PUBLIC_SITE_URL') || '').replace(/\/+$/, '')
+    if (!base) base = 'https://brfiacrminteligente.goskip.app'
+    return base + '/imovel/' + String(propId)
+  }
+
   function __ag3MontarInjecao(imoveis, termo) {
     if (!imoveis || imoveis.length === 0) return ''
     var linhas = [
       '=== IMOVEL(IS) ENCONTRADO(S) NO PORTFÓLIO (busca por "' + termo + '") — AG-3 ===',
       'DADOS REAIS DO BANCO. Use EXATAMENTE esses valores ao cotar — nunca invente.',
       'DIRETRIZ 2-C.1: cotar (nome, código, preço, bairro/característica) ANTES de mandar o link; link só depois da cotação.',
+      'LINK OFICIAL DO IMÓVEL (obrigatório após a cotação): quando existir "Link oficial" abaixo, use SEMPRE esse link na resposta (é a página com a tabela de valores). Nunca use outro.',
       '',
     ]
     for (var i = 0; i < imoveis.length; i++) {
@@ -1014,7 +1025,10 @@ onRecordAfterCreateSuccess(function (e) {
         (im.area > 0 ? ', ' + im.area + ' m² privativos' : '') +
         '\n' +
         (im.features_txt ? '   Características: ' + im.features_txt + '\n' : '') +
-        (im.url ? '   Link: ' + im.url + '\n' : '')
+        (im.url ? '   Link: ' + im.url + '\n' : '') +
+        (im.prop_id
+          ? '   Link oficial do imóvel (com a tabela): ' + __ag3LinkOficial(im.prop_id) + '\n'
+          : '')
       linhas.push(l)
     }
     // v0.0.2023 — ANDAR INTEIRO/PISO: condição especial, valores com o corretor
@@ -1725,6 +1739,28 @@ onRecordAfterCreateSuccess(function (e) {
         cliente: String(user.getString('name') || ''),
       })
       return e.next()
+    }
+
+    // v0.0.2027 — GARANTIA do link oficial com a tabela: se a resposta cotou
+    // (R$) e citou imóvel do portfólio mas a LLM omitiu o link, anexa
+    // deterministicamente. Depois disto NADA muda: AG-6, envio, trilha.
+    try {
+      if (ag3res && ag3res.achou && ag3res.imoveis && ag3res.imoveis.length > 0) {
+        var temCotacao = /R\$\s*\d/.test(textoFinal)
+        var temLinkOficial = textoFinal.indexOf('/imovel/') !== -1
+        if (temCotacao && !temLinkOficial) {
+          var linkAnexo = __ag3LinkOficial(ag3res.imoveis[0].prop_id)
+          if (linkAnexo) {
+            textoFinal = textoFinal + '\n\n🔗 Link com a tabela: ' + linkAnexo
+            console.log('[AI_REPLY][AG3] link oficial anexado deterministicamente: ' + linkAnexo)
+            if (__trilha && __trilha.ag3) {
+              __trilha.ag3 += ' | link oficial com a tabela anexado'
+            }
+          }
+        }
+      }
+    } catch (linkErr) {
+      console.warn('[AI_REPLY][AG3] anexo do link falhou (motor segue): ' + String(linkErr))
     }
     var respostaEnviadaTrilha = false
 

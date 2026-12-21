@@ -40,6 +40,7 @@ import Login from './pages/Login'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import InstagramCallback from './pages/InstagramCallback'
+import ImovelPublicLanding from './pages/ImovelPublicLanding'
 import PrivacyPolicy from './pages/PrivacyPolicy'
 import VistageLandingPage from './pages/VistageLandingPage'
 import VistageLandingPublic from './pages/VistageLandingPublic'
@@ -224,6 +225,15 @@ const router = createBrowserRouter([
         element: (
           <ErrorBoundary>
             <LaunchLanding />
+          </ErrorBoundary>
+        ),
+      },
+      {
+        // v0.0.2027 — link público por imóvel (landing + tabela), sem login
+        path: 'imovel/:id',
+        element: (
+          <ErrorBoundary>
+            <ImovelPublicLanding />
           </ErrorBoundary>
         ),
       },
