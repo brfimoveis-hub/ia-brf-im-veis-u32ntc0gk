@@ -153,8 +153,9 @@ var frasesProibidasDaBase = function () {
       }
       if (!capturando) continue
       if (!ln) continue
-      // nova seção → fim da lista
+      // nova seção → fim da lista (cabeçalho "N. Título" ou "Seção ...")
       if (nl.indexOf('secao') === 0 || nl.indexOf('seção') === 0) break
+      if (/^\d+\.\s/.test(nl)) break
       if (ln.length >= 4 && ln.length <= 200) out.push(ln)
     }
     break
@@ -162,7 +163,7 @@ var frasesProibidasDaBase = function () {
   return out
 }
 
-// Remove frases proibidas da resposta final (defesa da Seção 6)
+// Remove frases proibidas da resposta final (defesa da Seção 4)
 var filtrarFrasesProibidas = function (texto) {
   var t = String(texto || '')
   var frases = frasesProibidasDaBase()
