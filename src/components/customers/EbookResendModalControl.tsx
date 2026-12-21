@@ -532,7 +532,7 @@ export function EbookResendModalControl() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={loadFullAudit}
+                    onClick={() => void loadFullAudit()}
                     disabled={loadingFullAudit}
                     className="h-6 text-[10px] px-1.5 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/40 gap-1"
                     title="Recarregar varredura completa"
