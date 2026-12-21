@@ -1,24 +1,674 @@
 // =====================================================================
-// MOTOR DA BIA — ai_auto_reply.js (ORQUESTRADOR LEVE — restauração v0.0.2014)
-// Padrão da v0.0.2010 que a validação de deploy da JSVM exige: NENHUMA
-// função ou variável em nível de topo — tudo o que os callbacks usam é
-// definido DENTRO do próprio callback (helpers) ou vem de require dos
-// módulos pocketbase/hooks/bia/ (AG-1 → AG-2 → AG-4 → AG-7 → AG-BASE).
-// A versão inline v0.0.2013 foi rejeitada no deploy ("Hook scoping error:
-// top-level declarations ... referenced inside callbacks") e ficou só no
-// disco local — a produção segue na v0.0.2012; este arquivo volta a ser o
-// orquestrador leve, sem colar lógica de agente.
-// Nada de régua/anúncios/Uazapi/bia_cerebro aqui. Referência: v0.0.2003.
+// MOTOR DA BIA — ai_auto_reply.js (TUDO INLINE — correção v0.0.2014)
+// ---------------------------------------------------------------------
+// RAIZ DO PROBLEMA ("Bia muda"): require de módulo local NUNCA funcionou
+// em runtime nesta JSVM (prova v0.0.1987 gravada em
+// meta_whatsapp_campaign_send.js: "GoError: Invalid module" — NENHUM
+// require de módulo local funciona, só require('crypto')). As versões
+// v0.0.2010/2012 usavam require('./bia/mod_*.js') DENTRO do callback —
+// passa na validação de deploy, mas explode na 1ª mensagem real: o motor
+// morre em silêncio antes do primeiro log e a Bia não responde ninguém.
+//
+// CORREÇÃO: TODA a lógica (AG-1 utilitários, AG-2 imóvel em foco, AG-4
+// fluxo, AG-7 financiamento, AG-BASE institucional) vive INLINE dentro
+// do próprio callback — nada em nível de topo (exigência da JSVM: top-
+// level não é acessível em callbacks), nada de require de módulo local.
+// Os arquivos pocketbase/hooks/bia/mod_*.js permanecem no repo como
+// referência/documentação dos agentes, mas NÃO são mais requeridos.
+// Gatilho idêntico ao de produção (sem tag de coleção; mensagens não-
+// conversa saem pelo filtro de sender). Nada de régua/anúncios/Uazapi
+///bia_cerebro aqui.
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
-  // Módulos dos agentes: require DENTRO do callback (a JSVM não acessa
-  // top-level em callbacks — require no topo deste arquivo não roda).
-  var AG1 = require('./bia/mod_ag1_utils.js')
-  var AG2 = require('./bia/mod_ag2_foco_imovel.js')
-  var AG4 = require('./bia/mod_ag4_fluxo_atendimento.js')
-  var AG7 = require('./bia/mod_ag7_financiamento.js')
-  var AGBASE = require('./bia/mod_base_institucional.js')
+  // ---------------------------------------------------------------
+  // AG-1 — UTILITÁRIOS (inline)
+  // ---------------------------------------------------------------
+
+  // Formata número como R$ por aritmética (NUNCA toLocaleString — JSVM sem Intl)
+  function _brl(v) {
+    var n = Math.round((parseFloat(v) || 0) * 100)
+    var neg = n < 0
+    if (neg) n = -n
+    var cents = String(n % 100)
+    while (cents.length < 2) cents = '0' + cents
+    var inteiro = String(Math.floor(n / 100))
+    var mil = ''
+    while (inteiro.length > 3) {
+      mil = '.' + inteiro.substring(inteiro.length - 3) + mil
+      inteiro = inteiro.substring(0, inteiro.length - 3)
+    }
+    return (neg ? '-R$ ' : 'R$ ') + inteiro + mil + ',' + cents
+  }
+
+  // Busca registro por id sem explodir quando id é vazio/inválido
+  function safeFindRecordById(collection, id) {
+    try {
+      if (!id) return null
+      return $app.findRecordById(collection, id)
+    } catch (_) {
+      return null
+    }
+  }
+
+  // Log padronizado em system_logs (nunca fatal)
+  function logSystem(userId, type, message, details) {
+    try {
+      var logsCol = $app.findCollectionByNameOrId('system_logs')
+      var log = new Record(logsCol)
+      log.set('user_id', userId || '')
+      log.set('type', type || 'bia_log')
+      log.set('message', String(message || '').substring(0, 500))
+      if (details) log.set('details', String(details).substring(0, 2000))
+      $app.saveNoValidate(log)
+    } catch (_) {}
+  }
+
+  // Chamada HTTP com retry (429/5xx, backoff curto)
+  function callMetaWithRetry(url, method, headers, body) {
+    var res = null
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        res = $http.send({
+          url: url,
+          method: method || 'GET',
+          headers: headers || {},
+          body: body || '',
+          timeout: 30,
+        })
+        var st = res && res.statusCode ? res.statusCode : 0
+        if (st < 500 && st !== 429) return res
+      } catch (err) {
+        console.warn('[AG1][HTTP] tentativa ' + (attempt + 1) + ' falhou: ' + String(err))
+      }
+      var spin = Date.now() + 800 * (attempt + 1)
+      while (Date.now() < spin) {}
+    }
+    return res
+  }
+
+  // appsecret_proof (defesa do token Meta); sem secret, devolve ''
+  function metaWhatsappProofParam(token) {
+    try {
+      var secret = $os.getenv('META_APP_SECRET') || ''
+      if (!secret || !token) return ''
+      var proof = ''
+      try {
+        proof = $security.hs256(token, secret)
+      } catch (_) {
+        return ''
+      }
+      if (!proof) return ''
+      return '&appsecret_proof=' + proof
+    } catch (_) {
+      return ''
+    }
+  }
+
+  // Sanitização da resposta da IA — Constituição v7.3: ZERO telefones literais
+  function sanitizeAiResponse(text) {
+    var t = String(text || '').trim()
+    if (!t) return ''
+    t = t.replace(/```[\s\S]*?```/g, '').trim()
+    t = t.replace(
+      /(\+?55)?\s*\(?\s*0?\s*4?8?\s*\)?\s*9?\s*9?9?7?2?[\s\-]?\d{4}[\s\-]?\d{0,4}/g,
+      function (m) {
+        var digits = m.replace(/\D/g, '')
+        if (digits.length >= 10 && digits.length <= 13) return ''
+        return m
+      },
+    )
+    t = t.replace(/99972[\s\-]?8050/g, '').replace(/999728050/g, '')
+    t = t
+      .replace(/,\s*([.!?]|$)/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+    t = t.replace(/[,:\-–—]+\s*$/, '').trim()
+    return t
+  }
+
+  // Envia texto WhatsApp via Cloud API (mesma porta das rotas vivas)
+  function sendWhatsappText(token, phoneId, toDigits, text) {
+    if (!token || !phoneId || !toDigits || !text) return null
+    var res = callMetaWithRetry(
+      'https://graph.facebook.com/v21.0/' + phoneId + '/messages' + metaWhatsappProofParam(token),
+      'POST',
+      { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: String(toDigits),
+        type: 'text',
+        text: { body: String(text) },
+      }),
+    )
+    var ok = !!(res && res.statusCode >= 200 && res.statusCode < 300)
+    console.log('[AG1][SEND] status=' + (res ? res.statusCode : 'none') + ' ok=' + ok)
+    return res
+  }
+
+  // Normaliza telefone do cliente para formato Meta (55 + DDD + número)
+  function normalizeMetaDigits(phoneRaw) {
+    var digits = String(phoneRaw || '').replace(/\D/g, '')
+    if (digits.length === 10 || digits.length === 11) digits = '55' + digits
+    return digits
+  }
+
+  // Grava mensagem de conversa (sender='ai')
+  function saveAiConversation(userId, customerId, content, channel) {
+    try {
+      var conv = new Record($app.findCollectionByNameOrId('conversations'))
+      conv.set('user_id', userId || '')
+      conv.set('customer_id', customerId)
+      conv.set('sender', 'ai')
+      conv.set('content', String(content || '').substring(0, 4000))
+      conv.set('channel', channel || 'whatsapp')
+      $app.save(conv)
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------
+  // AG-2 — IMÓVEL EM FOCO (inline)
+  // ---------------------------------------------------------------
+
+  function __normSemAcento(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/ç/g, 'c')
+      .replace(/á|à|ã|â/g, 'a')
+      .replace(/é|ê/g, 'e')
+      .replace(/í/g, 'i')
+      .replace(/ó|ô|õ/g, 'o')
+      .replace(/ú/g, 'u')
+  }
+
+  // Extrai { num, slug } de URL de imóvel citada pelo cliente
+  function extrairUrlImovel(texto) {
+    var t = String(texto || '')
+    var res = { num: '', slug: '' }
+    var urls = t.match(/https?:\/\/[^\s)\>"'`]+/gi) || []
+    for (var i = 0; i < urls.length; i++) {
+      var m = urls[i].match(/\/(?:imovel\/)?(\d{2,6})(?:\/([a-z0-9\-]+))?/i)
+      if (m) {
+        res.num = m[1]
+        res.slug = m[2] || ''
+        return res
+      }
+    }
+    var slugM = t.match(/\b([a-z0-9]+(?:-[a-z0-9]+){1,5})\b/i)
+    if (slugM && slugM[1].indexOf('-') !== -1) res.slug = slugM[1].toLowerCase()
+    return res
+  }
+
+  // Extrai { fullCode, numOnly } de código citado ("#LM348", "imóvel 343")
+  function extractExplicitPropertyCode(texto) {
+    var t = String(texto || '').trim()
+    if (!t) return null
+    var m = t.match(/\b([A-Z]{2})(\d{2,4})\b/i)
+    if (m) return { fullCode: (m[1] + m[2]).toUpperCase(), numOnly: m[2] }
+    var m2 = t.match(/\b(?:im[oó]vel|c[oó]digo|unidade|apto|apartamento)\s*#?\s*(\d{2,4})\b/i)
+    if (m2) return { fullCode: m2[1], numOnly: m2[1] }
+    return null
+  }
+
+  // Confirma que o NOME do imóvel casa EXATAMENTE com o slug citado
+  function nomeExatoMatch(recProps, slugTexto) {
+    try {
+      if (!recProps || !slugTexto) return false
+      var slugTok = __normSemAcento(String(slugTexto))
+        .replace(/[^a-z0-9 ]+/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean)
+      if (!slugTok.length) return false
+      var alvo = __normSemAcento(
+        String(recProps.getString('title') || '') +
+          ' ' +
+          String(recProps.getString('city') || '') +
+          ' ' +
+          String(recProps.getString('neighborhood') || ''),
+      ).replace(/[^a-z0-9 ]+/g, ' ')
+      for (var st = 0; st < slugTok.length; st++) {
+        if (alvo.indexOf(slugTok[st]) === -1) return false
+      }
+      return true
+    } catch (_) {
+      return false
+    }
+  }
+
+  function buscarImovelPorCodigo(codigo) {
+    try {
+      var c = String(codigo || '').trim()
+      if (!c) return null
+      var recs = $app.findRecordsByFilter('properties', "code = '" + c + "'", '-created', 1, 0)
+      if (recs && recs.length > 0) return recs[0]
+      return null
+    } catch (_) {
+      return null
+    }
+  }
+
+  // Resolve UMA mensagem do cliente para imóvel do estoque. Retorna
+  // { rec, origem, label, codigoPedido, notFound }.
+  function resolverMensagemParaImovel(texto) {
+    var t = String(texto || '').trim()
+    if (!t) return null
+    var urlInfo = extrairUrlImovel(t)
+    var codeInfo = extractExplicitPropertyCode(t)
+
+    // (a) URL citada → número da página + slug
+    if (urlInfo.num || urlInfo.slug) {
+      var recUrl = null
+      if (urlInfo.num) {
+        recUrl = buscarImovelPorCodigo(urlInfo.num)
+        if (!recUrl) {
+          // FALLBACK DOCUMENTADO (caso SKY: site /348/ = estoque LM347):
+          // código vizinho ±2, SÓ quando o slug casa com o nome do vizinho.
+          var nUrl = parseInt(urlInfo.num, 10)
+          if (!isNaN(nUrl) && urlInfo.slug) {
+            var slugNorm = urlInfo.slug.toLowerCase().replace(/-/g, ' ')
+            for (var dv = -2; dv <= 2; dv++) {
+              if (dv === 0) continue
+              var cand = buscarImovelPorCodigo(String(nUrl + dv))
+              if (cand && nomeExatoMatch(cand, slugNorm)) {
+                recUrl = cand
+                break
+              }
+            }
+          }
+        }
+      }
+      if (!recUrl && urlInfo.slug) {
+        try {
+          var slugDirect = urlInfo.slug.toLowerCase().replace(/-/g, ' ')
+          var porNome = $app.findRecordsByFilter(
+            'properties',
+            "lower(title) ~ '" + slugDirect + "' || lower(city) ~ '" + slugDirect + "'",
+            '-created',
+            5,
+            0,
+          )
+          if (porNome && porNome.length === 1) recUrl = porNome[0]
+        } catch (_) {}
+      }
+      if (recUrl) {
+        return {
+          rec: recUrl,
+          origem: 'url',
+          label:
+            String(recUrl.getString('code') || '') +
+            ' — ' +
+            String(recUrl.getString('title') || ''),
+          codigoPedido: urlInfo.num || urlInfo.slug,
+          notFound: false,
+        }
+      }
+      return {
+        rec: null,
+        origem: 'url',
+        label: '',
+        codigoPedido: urlInfo.num || urlInfo.slug,
+        notFound: true,
+      }
+    }
+
+    // (b) Código citado no texto (ex.: "#LM348", "LM348", "imóvel 343")
+    if (codeInfo) {
+      var recCode = buscarImovelPorCodigo(codeInfo.fullCode)
+      if (!recCode) recCode = buscarImovelPorCodigo(codeInfo.numOnly)
+      if (recCode) {
+        return {
+          rec: recCode,
+          origem: 'codigo',
+          label:
+            String(recCode.getString('code') || '') +
+            ' — ' +
+            String(recCode.getString('title') || ''),
+          codigoPedido: codeInfo.fullCode,
+          notFound: false,
+        }
+      }
+      // ÚLTIMO recurso: número vizinho ±2 com MESMO prefixo (LM348 → LM347)
+      var pedacoNum = codeInfo.numOnly
+      var prefixoMsg = codeInfo.fullCode.substring(0, codeInfo.fullCode.length - pedacoNum.length)
+      if (prefixoMsg) {
+        var nPed = parseInt(pedacoNum, 10)
+        if (!isNaN(nPed)) {
+          for (var dv2 = -2; dv2 <= 2; dv2++) {
+            if (dv2 === 0) continue
+            var cand2 = buscarImovelPorCodigo(prefixoMsg + String(nPed + dv2))
+            if (cand2) {
+              return {
+                rec: cand2,
+                origem: 'codigo',
+                label:
+                  String(cand2.getString('code') || '') +
+                  ' — ' +
+                  String(cand2.getString('title') || ''),
+                codigoPedido: codeInfo.fullCode,
+                notFound: false,
+              }
+            }
+          }
+        }
+      }
+      return {
+        rec: null,
+        origem: 'codigo',
+        label: '',
+        codigoPedido: codeInfo.fullCode,
+        notFound: true,
+      }
+    }
+    return null
+  }
+
+  // ---------------------------------------------------------------
+  // AG-4 — FLUXO DE ATENDIMENTO (inline)
+  // ---------------------------------------------------------------
+
+  // Foco: mensagem atual → continuidade do histórico do PRÓPRIO CLIENTE
+  function resolverFoco(cfg) {
+    var focoMsg = cfg.incomingCustMsgText ? resolverMensagemParaImovel(cfg.incomingCustMsgText) : null
+    var focoHist = null
+    if (focoMsg && !focoMsg.rec && !focoMsg.notFound) {
+      try {
+        var msgCust = $app.findRecordsByFilter(
+          'conversations',
+          "customer_id = '" + cfg.customerId + "' && sender = 'customer'",
+          '-created',
+          12,
+          0,
+        )
+        for (var ci = 0; ci < (msgCust ? msgCust.length : 0); ci++) {
+          var txtC = String(msgCust[ci].getString('content') || '')
+          if (txtC.trim() === String(cfg.incomingCustMsgText || '').trim()) continue
+          var resC = resolverMensagemParaImovel(txtC)
+          if (resC && !resC.notFound && resC.rec) {
+            focoHist = {
+              rec: resC.rec,
+              origem: 'continuidade',
+              label:
+                String(resC.rec.getString('code') || '') +
+                ' — ' +
+                String(resC.rec.getString('title') || ''),
+              codigoPedido: resC.codigoPedido,
+              notFound: false,
+            }
+            break
+          }
+        }
+      } catch (_) {}
+    }
+    return { focoMsg: focoMsg, focoHist: focoHist }
+  }
+
+  // Anti-dup: resposta da Bia há menos de 20s → pula (2 msgs = 1 resposta)
+  function respostaParalelaPendente(cfg) {
+    try {
+      var lastAiDupCheck = $app.findRecordsByFilter(
+        'conversations',
+        "customer_id = '" + cfg.customerId + "' && sender = 'ai'",
+        '-created',
+        1,
+        0,
+      )
+      if (lastAiDupCheck.length > 0) {
+        var lastAiDupCreated = new Date(lastAiDupCheck[0].getString('created'))
+        var aiAgeSec = (Date.now() - lastAiDupCreated.getTime()) / 1000
+        if (aiAgeSec >= 0 && aiAgeSec < 20) return true
+      }
+    } catch (_) {}
+    return false
+  }
+
+  // ---------------------------------------------------------------
+  // AG-7 — FINANCIAMENTO / CLASSIFICAÇÃO DO LEAD (inline)
+  // ---------------------------------------------------------------
+
+  function classifyFinanciamento(lower) {
+    if (
+      /\b(a\s+vista|[aà]\s*vista|recursos\s+pr[oó]prios|dinheiro)\b/i.test(lower) ||
+      lower.includes('pagar a vista') ||
+      lower.includes('pagar à vista') ||
+      lower.includes('vou pagar a vista') ||
+      lower.includes('vou pagar à vista')
+    ) {
+      return 'À vista (recursos próprios)'
+    }
+    if (
+      /\b(financiad[ao]|financiamento|financiar|carta\s+de\s+cr[eé]dito|fgts|banco|caixa|itau|bradesco|santander)\b/i.test(
+        lower,
+      )
+    ) {
+      var pag = 'Financiamento bancário'
+      if (lower.includes('fgts')) pag += ' (com uso de FGTS)'
+      return pag
+    }
+    return ''
+  }
+
+  function classifyFinalidade(lower) {
+    if (
+      lower.includes('investir') ||
+      lower.includes('investimento') ||
+      lower.includes('para investimento') ||
+      lower.includes('pra investimento') ||
+      lower.includes('rentabilidade') ||
+      lower.includes('revenda') ||
+      lower.includes('locacao por temporada') ||
+      lower.includes('locação por temporada') ||
+      lower.includes('airbnb')
+    ) {
+      return { purpose: 'Compra para Investimento', profile: 'Investidor' }
+    }
+    if (
+      lower.includes('morar') ||
+      lower.includes('moradia') ||
+      lower.includes('minha família') ||
+      lower.includes('minha familia') ||
+      lower.includes('para morar') ||
+      lower.includes('pra morar')
+    ) {
+      return { purpose: 'Compra para Moradia', profile: 'Morador' }
+    }
+    if (lower.includes('compra') || lower.includes('comprar') || lower.includes('adquirir')) {
+      return { purpose: 'Compra', profile: '' }
+    }
+    if (lower.includes('venda') || lower.includes('vender') || lower.includes('anunciar')) {
+      return { purpose: 'Venda de imóvel próprio', profile: '' }
+    }
+    if (lower.includes('permuta') || lower.includes('troca')) {
+      return { purpose: 'Permuta / Troca', profile: '' }
+    }
+    if (lower.includes('aluguel') || lower.includes('locação') || lower.includes('locacao')) {
+      return { purpose: 'Locação / Aluguel', profile: '' }
+    }
+    return { purpose: '', profile: '' }
+  }
+
+  function classifyTipologia(text, lower) {
+    var typologyParts = []
+    if (lower.includes('casa')) typologyParts.push('Casa')
+    if (lower.includes('apartamento') || lower.includes('apto')) typologyParts.push('Apartamento')
+    if (lower.includes('sobrado')) typologyParts.push('Sobrado')
+    if (lower.includes('cobertura')) typologyParts.push('Cobertura')
+    if (lower.includes('studio') || lower.includes('kitnet')) typologyParts.push('Studio')
+    var suiteMatch =
+      text.match(/(\d+)\s*su[ií]tes?/i) ||
+      (/tr[eê]s\s+su[ií]tes?/i.test(lower) ? [null, '3'] : null) ||
+      (/duas\s+su[ií]tes?/i.test(lower) ? [null, '2'] : null)
+    if (suiteMatch) typologyParts.push(suiteMatch[1] + ' suíte(s)')
+    var dormMatch =
+      text.match(/(\d+)\s*(?:dormit[oó]rios?|quartos?|dorms?)/i) ||
+      (/tr[eê]s\s+(?:dorm|quarto)/i.test(lower) ? [null, '3'] : null) ||
+      (/dois\s+(?:dorm|quarto)/i.test(lower) ? [null, '2'] : null)
+    if (dormMatch && !suiteMatch) typologyParts.push(dormMatch[1] + ' dormitório(s)')
+    return typologyParts.join(', ')
+  }
+
+  // ---------------------------------------------------------------
+  // AG-BASE — BASE INSTITUCIONAL (inline, consultável sem imóvel em foco)
+  // ---------------------------------------------------------------
+
+  function __normBase(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/ç/g, 'c')
+      .replace(/á|à|ã|â/g, 'a')
+      .replace(/é|ê/g, 'e')
+      .replace(/í/g, 'i')
+      .replace(/ó|ô|õ/g, 'o')
+      .replace(/ú/g, 'u')
+  }
+
+  var __STOPWORDS =
+    ' para com que qual quando onde como sobre este esta isso aquela aquele voce você mais menos muito pouco pode posso poderia ter tenho sao são bem tempo fazer dar disse aqui ali nao não sim tem uma uma ele ela eles elas meu minha seu nossa nosso tudo nada algo por das dos uma esse essa quem qual quais favor obrigado oi ola olá boa tarde noite dia então entao porque pfv porfavor'
+
+  function carregarBaseInstitucional() {
+    var out = []
+    try {
+      var recs = $app.findRecordsByFilter(
+        'ai_knowledge_files',
+        "enterprise = 'Geral / Institucional' && is_active = true",
+        '-updated',
+        50,
+        0,
+      )
+      for (var i = 0; i < recs.length; i++) {
+        out.push({
+          id: recs[i].id,
+          name: String(recs[i].getString('name') || ''),
+          text: String(recs[i].getString('extracted_text') || ''),
+        })
+      }
+    } catch (e2) {
+      console.warn('[AG-BASE] falha ao carregar base institucional: ' + String(e2))
+    }
+    return out
+  }
+
+  function __tokensPergunta(pergunta) {
+    var raw = __normBase(pergunta)
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+    var stop = {}
+    var sw = __STOPWORDS.split(/\s+/)
+    for (var i = 0; i < sw.length; i++) if (sw[i]) stop[sw[i]] = true
+    var tok = []
+    var seen = {}
+    for (var j = 0; j < raw.length; j++) {
+      var w = raw[j]
+      if (w.length < 3 || stop[w] || seen[w]) continue
+      seen[w] = true
+      tok.push(w)
+    }
+    return tok
+  }
+
+  function __pontuar(texto, tokens) {
+    var t = __normBase(texto)
+    var score = 0
+    for (var i = 0; i < tokens.length; i++) {
+      var ocorrencias = t.split(tokens[i]).length - 1
+      if (ocorrencias > 0) score += 1 + Math.min(ocorrencias - 1, 3)
+    }
+    return score
+  }
+
+  function __janelaTrecho(texto, tokens, maxChars) {
+    var t = String(texto || '')
+    var n = __normBase(t)
+    var pos = -1
+    for (var i = 0; i < tokens.length && pos === -1; i++) pos = n.indexOf(tokens[i])
+    if (pos === -1) pos = 0
+    var ini = Math.max(0, pos - 250)
+    var fim = Math.min(t.length, ini + (maxChars || 900))
+    var trecho = t.substring(ini, fim)
+    if (ini > 0) trecho = '...' + trecho
+    if (fim < t.length) trecho = trecho + '...'
+    return trecho.replace(/\s{2,}/g, ' ').trim()
+  }
+
+  function contextoInstitucional(pergunta) {
+    var t = String(pergunta || '').trim()
+    if (t.length < 3) return ''
+    var tokens = __tokensPergunta(t)
+    if (!tokens.length) return ''
+    var base = carregarBaseInstitucional()
+    if (!base.length) return ''
+    var melhor = null
+    var melhorScore = 0
+    for (var i = 0; i < base.length; i++) {
+      var s = __pontuar(base[i].text, tokens)
+      if (s > melhorScore) {
+        melhorScore = s
+        melhor = base[i]
+      }
+    }
+    if (!melhor || melhorScore < 2) return ''
+    var bloco =
+      'BASE INSTITUCIONAL BIA (documento "' +
+      melhor.name +
+      '") — trecho consultado. REGRA ANTI-INVENÇÃO: use SÓ o que está no trecho; ' +
+      'se a regra/alíquota/base legal da pergunta NÃO estiver no trecho, NÃO invente — diga que vai confirmar com o corretor:\n' +
+      __janelaTrecho(melhor.text, tokens, 1000)
+    console.log(
+      '[AG-BASE] material institucional consultado: doc=' + melhor.name + ' score=' + melhorScore,
+    )
+    return bloco
+  }
+
+  // Frases proibidas (Seção 4/6) do documento da base — só linhas reais
+  function frasesProibidasDaBase() {
+    var out = []
+    var base = carregarBaseInstitucional()
+    for (var b = 0; b < base.length; b++) {
+      var txt = base[b].text
+      var pos = __normBase(txt).indexOf('frases proibidas')
+      if (pos === -1) continue
+      var linhas = txt.substring(pos, Math.min(txt.length, pos + 3000)).split('\n')
+      var capturando = false
+      for (var i = 0; i < linhas.length; i++) {
+        var ln = linhas[i].trim()
+        var nl = __normBase(ln)
+        if (nl.indexOf('frases proibidas') !== -1) {
+          capturando = true
+          continue
+        }
+        if (!capturando) continue
+        if (!ln) continue
+        if (nl.indexOf('secao') === 0 || nl.indexOf('seção') === 0) break
+        if (/^\d+\.\s/.test(nl)) break
+        if (ln.length >= 4 && ln.length <= 200) out.push(ln)
+      }
+      break
+    }
+    return out
+  }
+
+  function filtrarFrasesProibidas(texto) {
+    var t = String(texto || '')
+    var frases = frasesProibidasDaBase()
+    if (!frases.length || !t) return t
+    for (var i = 0; i < frases.length; i++) {
+      var f = frases[i]
+      while (true) {
+        var pos = __normBase(t).indexOf(__normBase(f))
+        if (pos === -1) break
+        t = (t.substring(0, pos) + t.substring(pos + f.length)).trim()
+      }
+    }
+    return t
+      .replace(/\s{2,}/g, ' ')
+      .replace(/,\s*([.!?]|$)/g, '$1')
+      .trim()
+  }
+
+  // ---------------------------------------------------------------
+  // ORQUESTRAÇÃO — fluxo do motor (idêntico ao da v0.0.2012)
+  // ---------------------------------------------------------------
 
   try {
     console.log(
@@ -28,11 +678,6 @@ onRecordAfterCreateSuccess(function (e) {
     console.error('[AI_REPLY] Trigger fired but failed to log entry: ' + String(entryErr))
     return e.next()
   }
-
-  // ---------------------------------------------------------------
-  // Helpers do orquestrador — definidos DENTRO do callback (closures
-  // puras; nenhum deles acessa `e`).
-  // ---------------------------------------------------------------
 
   // Carrega o usuário dono do atendimento (registro único do sistema)
   function safeLoadUser() {
@@ -59,7 +704,7 @@ onRecordAfterCreateSuccess(function (e) {
         { role: 'system', content: instructions },
         { role: 'user', content: prompt },
       ]
-      var res = AG1.callMetaWithRetry(
+      var res = callMetaWithRetry(
         'https://api.openai.com/v1/chat/completions',
         'POST',
         {
@@ -86,7 +731,7 @@ onRecordAfterCreateSuccess(function (e) {
   }
 
   // Prompt da Bia: Constituição (instructions do agente) + foco + AG-7 + AG-BASE
-  function buildPrompt(user, incoming, imovel, fin, finalidade, tipologia, baseCtx) {
+  function buildPrompt(incoming, imovel, fin, finalidade, tipologia, baseCtx) {
     var p = []
     p.push('MENSAGEM DO CLIENTE:')
     p.push(incoming)
@@ -107,7 +752,7 @@ onRecordAfterCreateSuccess(function (e) {
           ' | Cidade: ' +
           String(imovel.getString('city') || '') +
           ' | Preço: ' +
-          AG1._brl(imovel.getFloat('price') || 0) +
+          _brl(imovel.getFloat('price') || 0) +
           ' | Quartos: ' +
           String(imovel.getInt('bedrooms') || 0) +
           ' | Vagas: ' +
@@ -129,14 +774,10 @@ onRecordAfterCreateSuccess(function (e) {
     return p.join('\n')
   }
 
-  // ---------------------------------------------------------------
-  // BLINDAGEM ESTRUTURAL: qualquer exceção em QUALQUER ponto do motor é
-  // logada com [AI_REPLY][FATAL] — o motor nunca morre em silêncio.
-  // ---------------------------------------------------------------
+  // ----------------------- FLUXO PRINCIPAL -----------------------
   try {
     var sender = e.record.getString('sender')
     if (sender !== 'customer' && sender !== 'user' && sender !== 'lead') {
-      console.log(`[AI_REPLY][SKIP] motivo=sender_invalido sender=${sender} msgId=${e.record.id}`)
       return e.next()
     }
 
@@ -148,36 +789,23 @@ onRecordAfterCreateSuccess(function (e) {
     var userId = user.id
     var customerId = e.record.getString('customer_id') || ''
 
-    // MENSAGEM DO CLIENTE
     var incoming = String(e.record.getString('content') || '')
     if (!incoming.trim()) {
-      console.log('[AI_REPLY][SKIP] motivo=mensagem_vazia')
       return e.next()
     }
 
     // GATE RÉGUA 12-A: mensagens de campanha não disparam resposta da Bia
     var gateResposta = String(user.getString('response_gate') || '')
-    if (gateResposta === 'off') {
-      console.log('[AI_REPLY][SKIP] motivo=response_gate_off')
-      return e.next()
-    }
-    if (gateResposta === 'pause') {
-      console.log('[AI_REPLY][SKIP] motivo=response_gate_pause')
-      return e.next()
-    }
-    if (gateResposta === 'ai_pause') {
-      console.log('[AI_REPLY][SKIP] motivo=response_gate_ai_pause')
+    if (gateResposta === 'off' || gateResposta === 'pause' || gateResposta === 'ai_pause') {
+      console.log('[AI_REPLY][SKIP] motivo=response_gate_' + gateResposta)
       return e.next()
     }
 
-    // AG-4 anti-dup: resposta da Bia há menos de 20s → pula (2 msgs = 1 resposta)
-    if (AG4.respostaParalelaPendente({ customerId: customerId })) return e.next()
+    // AG-4 anti-dup: resposta da Bia há menos de 20s → pula
+    if (respostaParalelaPendente({ customerId: customerId })) return e.next()
 
-    // AG-2 + AG-4: foco do atendimento (mensagem atual → continuidade do histórico)
-    var foco = AG4.resolverFoco({
-      customerId: customerId,
-      incomingCustMsgText: incoming,
-    })
+    // AG-2 + AG-4: foco do atendimento (mensagem atual → continuidade)
+    var foco = resolverFoco({ customerId: customerId, incomingCustMsgText: incoming })
     var focoMsg = foco.focoMsg
     var focoHist = foco.focoHist
     var imovel = (focoMsg && focoMsg.rec) || (focoHist && focoHist.rec) || null
@@ -194,11 +822,11 @@ onRecordAfterCreateSuccess(function (e) {
       )
     }
 
-    // AG-7: classificação do lead (finalidade, tipologia, financiamento)
+    // AG-7: classificação do lead
     var lower = incoming.toLowerCase()
-    var fin = AG7.classifyFinanciamento(lower)
-    var finalidade = AG7.classifyFinalidade(lower)
-    var tipologia = AG7.classifyTipologia(incoming, lower)
+    var fin = classifyFinanciamento(lower)
+    var finalidade = classifyFinalidade(lower)
+    var tipologia = classifyTipologia(incoming, lower)
     if (fin || finalidade.purpose) {
       console.log(
         '[AI_REPLY][LEAD] finalidade=' +
@@ -212,27 +840,24 @@ onRecordAfterCreateSuccess(function (e) {
       )
     }
 
-    // AG-BASE: consulta à base institucional (municípios/ITBI/frases proibidas/
-    // alertas/qualificação/35 Q&A) — funciona SEM imóvel em foco.
-    var baseCtx = AGBASE.contextoInstitucional(incoming)
+    // AG-BASE: consulta institucional (municípios/ITBI/qualificação) — sem imóvel
+    var baseCtx = contextoInstitucional(incoming)
     if (baseCtx) console.log('[AI_REPLY][BASE] contexto institucional incluído no prompt')
 
-    // PROMPT DA BIA (Constituição + foco + classificação AG-7 + base institucional)
-    var prompt = buildPrompt(user, incoming, imovel, fin, finalidade, tipologia, baseCtx)
+    var prompt = buildPrompt(incoming, imovel, fin, finalidade, tipologia, baseCtx)
     if (!prompt) {
       console.error('[AI_REPLY][FATAL] prompt vazio — abortando sem resposta')
       return e.next()
     }
 
-    // RESPOSTA DA IA
     var resposta = callBiaAgent(prompt)
     if (!resposta) {
       console.error('[AI_REPLY][FATAL] resposta vazia da IA — sem envio')
       return e.next()
     }
 
-    // AG-1: sanitização Constituição v7.3 (zero telefone literal, texto limpo)
-    var textoFinal = AGBASE.filtrarFrasesProibidas(AG1.sanitizeAiResponse(resposta))
+    // Sanitização Constituição v7.3 + frases proibidas da base
+    var textoFinal = filtrarFrasesProibidas(sanitizeAiResponse(resposta))
     if (!textoFinal) {
       console.error('[AI_REPLY][FATAL] resposta vazia após sanitização — sem envio')
       return e.next()
@@ -243,15 +868,15 @@ onRecordAfterCreateSuccess(function (e) {
     var phoneId = String($os.getenv('META_WHATSAPP_PHONE_NUMBER_ID') || '')
     var canal = String(e.record.getString('channel') || 'whatsapp')
     if (canal === 'whatsapp' && token && phoneId && customerId) {
-      var cust = AG1.safeFindRecordById('customers', customerId)
+      var cust = safeFindRecordById('customers', customerId)
       if (cust) {
-        var toDigits = AG1.normalizeMetaDigits(cust.getString('phone') || '')
-        var sendRes = AG1.sendWhatsappText(token, phoneId, toDigits, textoFinal)
+        var toDigits = normalizeMetaDigits(cust.getString('phone') || '')
+        var sendRes = sendWhatsappText(token, phoneId, toDigits, textoFinal)
         var sendOk = !!(sendRes && sendRes.statusCode >= 200 && sendRes.statusCode < 300)
         if (!sendOk) {
           console.error('[AI_REPLY][ENVIO] falha status=' + (sendRes ? sendRes.statusCode : 'none'))
         } else {
-          AG1.logSystem(userId, 'bia_envio', 'Resposta enviada para ' + toDigits, textoFinal)
+          logSystem(userId, 'bia_envio', 'Resposta enviada para ' + toDigits, textoFinal)
         }
       } else {
         console.error('[AI_REPLY][ENVIO] customer não encontrado: ' + customerId)
@@ -261,7 +886,7 @@ onRecordAfterCreateSuccess(function (e) {
     }
 
     // grava a resposta da Bia na conversa (mesma porta de sempre)
-    AG1.saveAiConversation(userId, customerId, textoFinal, canal)
+    saveAiConversation(userId, customerId, textoFinal, canal)
     return e.next()
   } catch (motorErr) {
     console.error('[AI_REPLY][FATAL] erro no motor: ' + String(motorErr))
