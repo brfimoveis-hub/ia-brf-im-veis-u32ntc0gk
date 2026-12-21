@@ -870,9 +870,18 @@ onRecordAfterCreateSuccess(function (e) {
       return e.next()
     }
 
-    // ENVIO: WhatsApp Cloud API (porta viva) + gravação da conversa
-    var token = String($os.getenv('META_WHATSAPP_TOKEN') || '')
-    var phoneId = String($os.getenv('META_WHATSAPP_PHONE_NUMBER_ID') || '')
+    // ENVIO: WhatsApp Cloud API (porta viva) + gravação da conversa.
+    // v0.0.2016: o webhook e toda a régua enviam pelo token do REGISTRO do
+    // usuário (meta_whatsapp_access_token / meta_whatsapp_phone_number_id) —
+    // é essa a fonte viva em produção; os segredos de ambiente
+    // META_WHATSAPP_* não existem e deixavam o motor sem porta de envio
+    // ("Bia muda" no WhatsApp). Token do usuário primeiro, segredo como fallback.
+    var token = String(user.getString('meta_whatsapp_access_token') || '')
+    var phoneId = String(user.getString('meta_whatsapp_phone_number_id') || '')
+    if (!token || !phoneId) {
+      token = String($os.getenv('META_WHATSAPP_TOKEN') || '')
+      phoneId = String($os.getenv('META_WHATSAPP_PHONE_NUMBER_ID') || '')
+    }
     var canal = String(e.record.getString('channel') || 'whatsapp')
     if (canal === 'whatsapp' && token && phoneId && customerId) {
       var cust = safeFindRecordById('customers', customerId)
@@ -899,4 +908,4 @@ onRecordAfterCreateSuccess(function (e) {
     console.error('[AI_REPLY][FATAL] erro no motor: ' + String(motorErr))
     return e.next()
   }
-})
+}, 'conversations')
