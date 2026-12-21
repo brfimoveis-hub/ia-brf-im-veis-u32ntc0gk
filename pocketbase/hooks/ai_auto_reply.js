@@ -693,42 +693,44 @@ onRecordAfterCreateSuccess(function (e) {
     return null
   }
 
-  // Chamada ao agente Bia (ai_agents) via OpenAI-compatible chat completions
+  // Chamada ao cérebro da Bia via $ai.chat (porta viva da plataforma).
+  // v0.0.2016 — a versão anterior consultava a coleção 'ai_agents', que não
+  // existe mais no schema vivo: findRecordsByFilter nela lança
+  // "sql: no rows in result set", callBiaAgent devolvia '' e a Bia ficava MUDA.
+  // A instrução canônica vive em app_controls key='bia_instruction_canonica'
+  // (mesma fonte do testador vivo bia_conversa_testar.js).
   function callBiaAgent(prompt) {
     try {
-      var agents = $app.findRecordsByFilter('ai_agents', "name = 'Bia'", '-created', 1, 0)
-      if (!agents || agents.length === 0) {
-        console.error('[AI_REPLY][IA] agente Bia não encontrado')
-        return ''
+      var instructions = ''
+      try {
+        var ctrl = $app.findFirstRecordByFilter('app_controls', "key = 'bia_instruction_canonica'")
+        instructions = String(ctrl.getString('value') || '')
+      } catch (cErr) {
+        console.warn('[AI_REPLY][IA] instrução canônica indisponível: ' + String(cErr))
       }
-      var bia = agents[0]
-      var modelKey = String(bia.getString('model_key') || 'openai-gpt-4o-mini')
-      var instructions = String(bia.getString('instructions') || '')
-      var temperature = bia.getFloat('temperature') || 0.7
+      if (!instructions) instructions = 'Você é a Bia, assistente da BRF Imóveis.'
+
       var msgs = [
         { role: 'system', content: instructions },
         { role: 'user', content: prompt },
       ]
-      var res = callMetaWithRetry(
-        'https://api.openai.com/v1/chat/completions',
-        'POST',
-        {
-          Authorization: 'Bearer ' + String($os.getenv('OPENAI_API_KEY') || ''),
-          'Content-Type': 'application/json',
-        },
-        JSON.stringify({ model: modelKey, messages: msgs, temperature: temperature }),
-      )
-      var st = res && res.statusCode ? res.statusCode : 0
-      if (st < 200 || st >= 300) {
-        console.error('[AI_REPLY][IA] falha status=' + st)
-        return ''
+      // Formato provado nesta JSVM (bia_mae_agent_router.js, cron_bia_maestro.js,
+      // instagram_auto_reply.js): $ai.chat({model:'fast', messages}) ->
+      // choices[0].message.content. Chamada com array direto devolve vazio.
+      var res = $ai.chat({ model: 'fast', messages: msgs })
+      var txt = ''
+      try {
+        if (res && res.choices && res.choices[0] && res.choices[0].message) {
+          txt = String(res.choices[0].message.content || '')
+        } else if (res && typeof res === 'string') {
+          txt = res
+        } else if (res && res.content) {
+          txt = String(res.content)
+        }
+      } catch (extErr) {
+        console.warn('[AI_REPLY][IA] extração da resposta: ' + String(extErr))
       }
-      var data = res.json || {}
-      var choices = data.choices || []
-      if (!choices.length) return ''
-      return String(
-        choices[0].message && choices[0].message.content ? choices[0].message.content : '',
-      )
+      return String(txt || '').trim()
     } catch (aiErr) {
       console.error('[AI_REPLY][IA] erro: ' + String(aiErr))
       return ''
