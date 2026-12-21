@@ -1,16 +1,20 @@
 // ============================================================================
 // AG-3 — CONSULTOR DE ESTOQUE (v0.0.2022)
 // ============================================================================
-// Este arquivo é chamado de DENTRO do callback do motor ai_auto_reply.js via
-// require (require de módulo local funciona em hooks — o que NUNCA funcionou
-// é require dentro de callbacks de registro).
+// ATENÇÃO (JSVM PocketBase): registros NÃO têm .getId() — o id é a
+// propriedade DIRETA record.id. Todas as leituras abaixo usam .id.
+// ATENÇÃO 2 (prova v0.0.1987/v0.0.2019): a JSVM desta instância NÃO aceita
+// require de módulo local em NENHUMA posição (GoError: Invalid module) —
+// a lógica vive 100% INLINE no callback do motor ai_auto_reply.js
+// (__ag3BuscarImoveis). Este arquivo fica no repo SÓ COMO DOCUMENTAÇÃO do
+// contrato e dos filtros; nunca é requerido.
 //
 // BUSCA DETERMINÍSTICA no portfólio (properties) por critérios extraídos da
 // mensagem do cliente (empreendimento/bairro/nome). Nada de LLM aqui: a
 // consulta é SQL/filtro direto, o dado que volta é cópia do registro.
 //
-// CONTRATO:
-//   require('./bia_ag3_estoque.js').buscarImoveis($app, {
+// CONTRATO (como implementado inline no motor):
+//   __ag3BuscarImoveis({
 //     mensagem: '<msg do cliente>',
 //     imovelFocoId: '<property_id em foco ou "">',
 //   })
@@ -114,6 +118,7 @@ function _ag3BuscarPorTermo(app, termo) {
   var achados = []
   try {
     // 1) título — nome do empreendimento ("sky", "opus", "agronomica")
+    //    (record.id é propriedade direta — JSVM não tem .getId())
     achados = app.findRecordsByFilter(
       'properties',
       'is_active = true && title ~ {:t}',
@@ -153,7 +158,7 @@ function _ag3BuscarPorTermo(app, termo) {
 function _ag3RecordToImovel(p) {
   var preco = p.getFloat('price')
   return {
-    id: p.getId(),
+    id: p.id,
     codigo: p.getString('code') || '',
     titulo: p.getString('title') || '',
     bairro: p.getString('neighborhood') || '',
@@ -245,7 +250,7 @@ function buscarImoveis(app, p) {
       var termo = tokens[i]
       var recs = _ag3BuscarPorTermo(app, termo)
       for (var j = 0; j < recs.length && out.imoveis.length < 3; j++) {
-        var pid = recs[j].getId()
+        var pid = recs[j].id
         var jaTem = false
         for (var k = 0; k < out.imoveis.length; k++) {
           if (out.imoveis[k].id === pid) {
@@ -276,4 +281,7 @@ function buscarImoveis(app, p) {
   }
 }
 
-module.exports = { buscarImoveis: buscarImoveis }
+// NÃO exportar: esta JSVM não aceita require de módulo local — a versão
+// viva desta lógica está INLINE no callback de pocketbase/hooks/ai_auto_reply.js
+// (função __ag3BuscarImoveis). Este arquivo é só referência/documentação.
+// module.exports = { buscarImoveis: buscarImoveis }

@@ -47,28 +47,13 @@
 //    WhatsApp APÓS o envio, SEM pausa da Bia, com dedup de 24h por cliente
 //    (app_controls promessa_retorno_dedup + chaves promessa_retorno_<wa>).
 //    Log: system_logs type=bia_promessa_retorno (reconstrói a v0.0.1989).
-// Ambos entram via require de módulo local (bia_ag3_estoque.js /
-// bia_ag6_promessa.js) chamado DENTRO de try/catch no corpo do callback —
-// padrão provado: require local funciona no corpo de hooks; o que a JSVM
-// não aceita é require DENTRO de callbacks de registro. Se o require
-// falhar, o motor segue como estava (nunca quebra o caminho que funciona).
+// Ambos são 100% INLINE no callback — prova v0.0.1987/v0.0.2019: NENHUM
+// require de módulo local funciona nesta JSVM (GoError: Invalid module),
+// em qualquer posição do hook. bia_ag3_estoque.js e bia_ag6_promessa.js
+// ficam no repo SÓ como documentação do contrato, nunca requeridos.
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
-  // require no CORPO do callback (não dentro de sub-callbacks) — envolvido
-  // em try: se falhar, AG-3/AG-6 ficam desligados e o motor segue intacto.
-  var AG3 = null
-  var AG6 = null
-  try {
-    AG3 = require('./bia_ag3_estoque.js')
-  } catch (reqAg3) {
-    console.warn('[AI_REPLY][AG3] módulo indisponível: ' + String(reqAg3))
-  }
-  try {
-    AG6 = require('./bia_ag6_promessa.js')
-  } catch (reqAg6) {
-    console.warn('[AI_REPLY][AG6] módulo indisponível: ' + String(reqAg6))
-  }
   // ---------------------------------------------------------------
   // AG-1 — UTILITÁRIOS (inline)
   // ---------------------------------------------------------------
@@ -779,6 +764,429 @@ onRecordAfterCreateSuccess(function (e) {
   }
 
   // ---------------------------------------------------------------
+  // AG-3 — CONSULTOR DE ESTOQUE (inline, v0.0.2022)
+  // Busca determinística no portfólio (properties) por empreendimento/
+  // bairro/código citado na mensagem do cliente. Nada de LLM: filtro SQL
+  // direto, o dado que volta é cópia do registro (anti-invenção §9).
+  // ---------------------------------------------------------------
+
+  function __ag3Normaliza(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  function __ag3TokensDaMensagem(msg) {
+    // Stopwords locais (JSVM sem require): lugares/tipologias/genéricos
+    var stop = {}
+    var sw =
+      'quero procuro gostaria tem temos qual quais quanto quanta custa valor preco apartamento apartamentos casa cobertura imovel imoveis lancamento empreendimento bairro cidade florianopolis sao jose palhoca biguacu praia perto voce voces ola bom dia tarde noite obrigado favor me de do da dos das em no na com um uma the aqui mais sobre interesse condicoes entrada parcelas financiamento quero'
+    var swA = sw.split(' ')
+    for (var i = 0; i < swA.length; i++) if (swA[i]) stop[swA[i]] = true
+    var palavras = __ag3Normaliza(msg).split(' ')
+    var tokens = []
+    var seen = {}
+    for (var j = 0; j < palavras.length; j++) {
+      var w = palavras[j]
+      if (w.length < 4 || stop[w] || seen[w]) continue
+      if (/^\d+$/.test(w)) continue
+      seen[w] = true
+      tokens.push(w)
+    }
+    return tokens
+  }
+
+  // Busca por UM token (empreendimento/bairro/nome) no portfólio ativo
+  function __ag3BuscarPorTermo(termo) {
+    var achados = []
+    try {
+      // 1) título — nome do empreendimento ("sky", "opus", "agronomica")
+      achados = $app.findRecordsByFilter(
+        'properties',
+        'is_active = true && title ~ {:t}',
+        '-price',
+        6,
+        0,
+        { t: termo },
+      )
+      if (achados.length === 0) {
+        // 2) bairro
+        achados = $app.findRecordsByFilter(
+          'properties',
+          'is_active = true && neighborhood ~ {:t}',
+          '-price',
+          6,
+          0,
+          { t: termo },
+        )
+      }
+      if (achados.length === 0) {
+        // 3) código (ex: "lm347")
+        achados = $app.findRecordsByFilter(
+          'properties',
+          'is_active = true && code ~ {:t}',
+          '-price',
+          6,
+          0,
+          { t: termo },
+        )
+      }
+    } catch (_) {
+      return []
+    }
+    return achados
+  }
+
+  function __ag3MontarInjecao(imoveis, termo) {
+    if (!imoveis || imoveis.length === 0) return ''
+    var linhas = [
+      '=== IMOVEL(IS) ENCONTRADO(S) NO PORTFÓLIO (busca por "' + termo + '") — AG-3 ===',
+      'DADOS REAIS DO BANCO. Use EXATAMENTE esses valores ao cotar — nunca invente.',
+      'DIRETRIZ 2-C.1: cotar (nome, código, preço, bairro/característica) ANTES de mandar o link; link só depois da cotação.',
+      '',
+    ]
+    for (var i = 0; i < imoveis.length; i++) {
+      var im = imoveis[i]
+      var l =
+        i +
+        1 +
+        ') ' +
+        im.titulo +
+        '\n' +
+        '   Código: ' +
+        im.codigo +
+        ' | ' +
+        im.tipo +
+        (im.transacao ? ' (' + im.transacao + ')' : '') +
+        '\n' +
+        '   Local: ' +
+        (im.bairro || '') +
+        (im.cidade ? ' — ' + im.cidade : '') +
+        '\n' +
+        '   Valor: ' +
+        (im.preco_txt || 'sob consulta') +
+        '\n' +
+        '   Configuração: ' +
+        (im.dorms > 0 ? im.dorms + ' dorm(s)' : '') +
+        (im.suites > 0 ? ', ' + im.suites + ' suíte(s)' : '') +
+        (im.vagas > 0 ? ', ' + im.vagas + ' vaga(s)' : '') +
+        (im.area > 0 ? ', ' + im.area + ' m² privativos' : '') +
+        '\n' +
+        (im.url ? '   Link: ' + im.url + '\n' : '')
+      linhas.push(l)
+    }
+    linhas.push(
+      '=== FIM AG-3 — cite o(s) imóvel(is) acima com esses dados exatos; se faltar informação, diga que vai confirmar com o corretor (nunca invente). ===',
+    )
+    return linhas.join('\n')
+  }
+
+  // Ponto de entrada — chamado pelo motor ANTES de montar o prompt da Bia
+  function __ag3BuscarImoveis(p) {
+    var out = { achou: false, termo: '', imoveis: [], injecao: '' }
+    var mensagem = String(p.mensagem || '')
+    if (mensagem.length < 4) return out
+
+    var tokens = __ag3TokensDaMensagem(mensagem)
+    if (tokens.length === 0) return out
+
+    // 1) se o cliente já está com um imóvel em foco, prioriza ele
+    if (p.imovelFocoId) {
+      try {
+        var foco = $app.findRecordById('properties', p.imovelFocoId)
+        if (foco && foco.getBool('is_active')) {
+          var precoF = foco.getFloat('price')
+          out.imoveis = [
+            {
+              codigo: foco.getString('code') || '',
+              titulo: foco.getString('title') || '',
+              bairro: foco.getString('neighborhood') || '',
+              cidade: foco.getString('city') || '',
+              preco: precoF,
+              preco_txt:
+                foco.getString('price_formatted') || (precoF > 0 ? 'R$ ' + precoF.toFixed(2) : ''),
+              dorms: foco.getInt('bedrooms'),
+              suites: foco.getInt('suites'),
+              vagas: foco.getInt('parking_spaces'),
+              area: foco.getFloat('area_privativa'),
+              tipo: foco.getString('property_type') || '',
+              transacao: foco.getString('transaction_type') || '',
+              url: foco.getString('url') || '',
+            },
+          ]
+          out.termo = out.imoveis[0].codigo || out.imoveis[0].titulo
+          out.achou = true
+          out.injecao = __ag3MontarInjecao(out.imoveis, out.termo)
+          return out
+        }
+      } catch (_) {}
+    }
+
+    // 2) varre a mensagem por token de empreendimento/bairro/código
+    for (var i = 0; i < tokens.length && out.imoveis.length < 3; i++) {
+      var termo = tokens[i]
+      var recs = __ag3BuscarPorTermo(termo)
+      for (var j = 0; j < recs.length && out.imoveis.length < 3; j++) {
+        var pid = recs[j].id
+        var jaTem = false
+        for (var k = 0; k < out.imoveis.length; k++) {
+          if (out.imoveis[k].codigo === String(recs[j].getString('code') || '')) {
+            jaTem = true
+            break
+          }
+        }
+        if (!jaTem) {
+          var preco = recs[j].getFloat('price')
+          out.imoveis.push({
+            codigo: recs[j].getString('code') || '',
+            titulo: recs[j].getString('title') || '',
+            bairro: recs[j].getString('neighborhood') || '',
+            cidade: recs[j].getString('city') || '',
+            preco: preco,
+            preco_txt:
+              recs[j].getString('price_formatted') || (preco > 0 ? 'R$ ' + preco.toFixed(2) : ''),
+            dorms: recs[j].getInt('bedrooms'),
+            suites: recs[j].getInt('suites'),
+            vagas: recs[j].getInt('parking_spaces'),
+            area: recs[j].getFloat('area_privativa'),
+            tipo: recs[j].getString('property_type') || '',
+            transacao: recs[j].getString('transaction_type') || '',
+            url: recs[j].getString('url') || '',
+          })
+          if (!out.termo) out.termo = termo
+        }
+      }
+    }
+
+    if (out.imoveis.length > 0) {
+      out.achou = true
+      out.injecao = __ag3MontarInjecao(out.imoveis, out.termo)
+    }
+    return out
+  }
+
+  // ---------------------------------------------------------------
+  // AG-6 — PROMESSA DE RETORNO (inline, v0.0.2022; reconstrói a v0.0.1989)
+  // Quando a resposta da Bia promete verificar/confirmar e retornar,
+  // avisa o DONO no WhatsApp APÓS o envio, SEM pausar a Bia. Dedup 24h
+  // por cliente via app_controls (chave promessa_retorno_<wa>), controle
+  // global app_controls promessa_retorno_dedup.is_active. Log em
+  // system_logs type=bia_promessa_retorno.
+  // ---------------------------------------------------------------
+
+  function __ag6Normaliza(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, '')
+  }
+
+  // Deteta promessa de retorno na resposta da Bia (frases de verificar/consultar/voltar)
+  function __ag6DetetaPromessa(resposta) {
+    var t = __ag6Normaliza(resposta)
+    if (t.length < 12) return null
+
+    // Gatilhos principais — promete VERIFICAR/CONSULTAR e voltar ao cliente
+    var padroes = [
+      { re: /vou (verificar|confirmar|consultar|checar|conferir)/, peso: 3 },
+      { re: /vamos (verificar|confirmar|consultar|checar|conferir)/, peso: 3 },
+      { re: /ja vou (ver|conferir|consultar|validar)/, peso: 3 },
+      { re: /deixa eu (ver|verificar|confirmar|consultar|conferir)/, peso: 3 },
+      { re: /retorna?re? (em breve|com voce|pra voce|para voce|logo|ja)/, peso: 2 },
+      { re: /(te|lhe) retorno/, peso: 2 },
+      {
+        re: /retorno (em breve|com a confirmacao|com o corretor|com a informacao|ja ja|logo)/,
+        peso: 2,
+      },
+      { re: /(me da|me da um|me passa) um (minuto|momento|instante)/, peso: 2 },
+      { re: /um (minuto|momento|instantinho)/, peso: 1 },
+      { re: /(confirmo|verifico) (e )?(te|lhe)? ?(aviso|retorno|respondo)/, peso: 2 },
+      { re: /confirmar com o corretor/, peso: 3 },
+      { re: /consultar o corretor/, peso: 3 },
+      { re: /conversar com o corretor/, peso: 2 },
+      { re: /falar com o corretor/, peso: 2 },
+      { re: /perguntar (ao|pro|para o) corretor/, peso: 3 },
+      {
+        re: /vou (te|lhe) (avisar|responder|dizer|falar) (em|dentro de|assim que|logo|ja)/,
+        peso: 2,
+      },
+    ]
+
+    var soma = 0
+    var trecho = ''
+    for (var i = 0; i < padroes.length; i++) {
+      var m = t.match(padroes[i].re)
+      if (m) {
+        soma += padroes[i].peso
+        if (!trecho) trecho = m[0]
+      }
+    }
+
+    // Suficiente: soma >= 2 (uma frase forte de 3 dispara sozinha)
+    if (soma < 2) return null
+
+    // Recorte legível do trecho (para a msg do dono)
+    var idx = resposta.toLowerCase().indexOf(trecho)
+    if (idx >= 0) {
+      var ini = Math.max(0, idx - 40)
+      var fim = Math.min(resposta.length, idx + trecho.length + 60)
+      return resposta.substring(ini, fim).replace(/\s+/g, ' ').trim()
+    }
+    return String(resposta).substring(0, 80).trim()
+  }
+
+  // Chave de dedup de 24h (app_controls; retorna true = pode avisar)
+  function __ag6ChaveDedup(userId, clienteWaId, trecho) {
+    var chave = 'promessa_retorno_' + String(clienteWaId || '').replace(/\W/g, '')
+    try {
+      var agora = new Date().toISOString().replace('T', ' ').substring(0, 19) + 'Z'
+      try {
+        var velho = $app.findFirstRecordByFilter('app_controls', 'key = {:k}', { k: chave })
+        if (velho) {
+          var last = new Date(String(velho.getString('value') || '').replace(' ', 'T')).getTime()
+          if (!isNaN(last) && Date.now() - last < 24 * 3600 * 1000) return false // ainda na janela
+          velho.set('value', agora)
+          $app.saveNoValidate(velho)
+          return true
+        }
+      } catch (_) {}
+      var col = $app.findCollectionByNameOrId('app_controls')
+      var rec = new Record(col)
+      rec.set('key', chave)
+      rec.set('name', 'Promessa de retorno — dedup 24h')
+      rec.set('description', 'Auto: ultima promessa avisada ao dono para este cliente (24h).')
+      rec.set('value', agora)
+      rec.set('is_active', true)
+      $app.saveNoValidate(rec)
+      return true
+    } catch (_) {
+      return false
+    }
+  }
+
+  // Envia a msg ao dono (mesma porta viva do envio ao cliente — formato v0.0.2019)
+  function __ag6EnviarWhatsApp(token, phoneId, userRecord, para, msg) {
+    try {
+      var url = 'https://graph.facebook.com/v21.0/' + phoneId + '/messages'
+      url = url + metaWhatsappProofParam(token, userRecord) // '?' + proof (prova v0.0.2019)
+      var res = callMetaWithRetry(
+        url,
+        'POST',
+        { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: para,
+          type: 'text',
+          text: { body: msg },
+        }),
+      )
+      var st = res && res.statusCode ? res.statusCode : 0
+      if (st < 200 || st >= 300) {
+        return { ok: false, status: st, motivo: corpoRespostaMeta(res) }
+      }
+      return { ok: true, status: st }
+    } catch (err) {
+      return { ok: false, status: 0, motivo: String(err).substring(0, 200) }
+    }
+  }
+
+  // Ponto de entrada — chamado pelo motor APÓS o envio da resposta ao cliente
+  function __ag6PromessaRetorno(p) {
+    var userId = p.userId || ''
+    try {
+      // 1) Controle global desligado?
+      var ctrl = null
+      try {
+        ctrl = $app.findFirstRecordByFilter('app_controls', "key = 'promessa_retorno_dedup'")
+      } catch (_) {}
+      if (!ctrl || !ctrl.getBool('is_active')) {
+        return { disparado: false, motivo: 'desligado' }
+      }
+
+      // 2) Deteta promessa na resposta
+      var trecho = __ag6DetetaPromessa(p.resposta || '')
+      if (!trecho) return { disparado: false, motivo: 'sem_promessa' }
+
+      // 3) Dedup de 24h por cliente
+      if (!__ag6ChaveDedup(userId, p.clienteWaId || '', trecho)) {
+        return { disparado: false, motivo: 'dedup_24h' }
+      }
+
+      // 4) Credenciais do envio — MESMA FONTE do caminho do cliente (v0.0.2018)
+      var user6 = safeFindRecordById('users', userId)
+      if (!user6) {
+        try {
+          var users = $app.findRecordsByFilter(
+            'users',
+            "meta_whatsapp_access_token != '' && meta_whatsapp_phone_number_id != ''",
+            '-created',
+            1,
+            0,
+          )
+          if (users.length > 0) user6 = users[0]
+        } catch (_) {}
+      }
+      if (!user6) return { disparado: false, motivo: 'sem_user' }
+      var token6 = String(user6.getString('meta_whatsapp_access_token') || '')
+      var phoneId6 = String(user6.getString('meta_whatsapp_phone_number_id') || '')
+      if (!token6 || !phoneId6) {
+        logSystem(userId, 'bia_promessa_retorno', '[AG6] sem token/phone_id do WhatsApp', trecho)
+        return { disparado: false, motivo: 'sem_credenciais' }
+      }
+
+      // 5) Número do dono (Mauro) — constante conhecida do projeto
+      var donoWa = '5548999728050'
+
+      // 6) Mensagem ao dono (máx 900 chars)
+      var nomeCliente = (p.customerRec && p.customerRec.getString('name')) || 'Cliente'
+      var msg =
+        '🔔 *Bia — promessa de retorno*\n\n' +
+        'Cliente: ' +
+        nomeCliente +
+        '\n' +
+        'Prometeu: "' +
+        trecho +
+        '"\n\n' +
+        '→ Confirme e retorne ao cliente (sem ação automática da Bia).'
+
+      var res6 = __ag6EnviarWhatsApp(token6, phoneId6, user6, donoWa, msg)
+      if (!res6.ok) {
+        logSystem(
+          userId,
+          'bia_promessa_retorno',
+          '[AG6] aviso ao dono falhou (status=' + (res6.status || '?') + ')',
+          String(res6.motivo || '').substring(0, 140) + ' | ' + trecho,
+        )
+        return { disparado: false, motivo: 'falha_envio', status: res6.status }
+      }
+
+      // 7) Log para o painel (dedup 24h já gravado no passo 3)
+      var partes = ['cliente=' + nomeCliente]
+      if (p.clienteWaId) partes.push('wa=' + p.clienteWaId)
+      logSystem(
+        userId,
+        'bia_promessa_retorno',
+        '[AG6] promessa avisada ao dono (sem pausa da Bia)',
+        (partes.join(' | ') + ' | ' + trecho).substring(0, 2000),
+      )
+      return { disparado: true }
+    } catch (fatal) {
+      try {
+        logSystem(
+          userId,
+          'bia_promessa_retorno',
+          '[AG6] erro fatal no aviso',
+          String(fatal).substring(0, 160),
+        )
+      } catch (_) {}
+      return { disparado: false, motivo: 'fatal' }
+    }
+  }
+
+  // ---------------------------------------------------------------
   // ORQUESTRAÇÃO — fluxo do motor (idêntico ao da v0.0.2012)
   // ---------------------------------------------------------------
 
@@ -965,24 +1373,22 @@ onRecordAfterCreateSuccess(function (e) {
     // dados REAIS no prompt (cotar antes do link — diretriz 2-C.1). Quando
     // não acha ou o módulo está indisponível, o fluxo segue como estava.
     var injecaoAg3 = ''
-    if (AG3 && typeof AG3.buscarImoveis === 'function') {
-      try {
-        var ag3res = AG3.buscarImoveis($app, {
-          mensagem: incoming,
-          imovelFocoId: imovel ? imovel.getId() : '',
-        })
-        if (ag3res && ag3res.achou && ag3res.injecao) {
-          injecaoAg3 = ag3res.injecao
-          console.log(
-            '[AI_REPLY][AG3] estoque: termo="' +
-              String(ag3res.termo || '') +
-              '" imoveis=' +
-              (ag3res.imoveis ? ag3res.imoveis.length : 0),
-          )
-        }
-      } catch (ag3Err) {
-        console.warn('[AI_REPLY][AG3] busca falhou (motor segue): ' + String(ag3Err))
+    try {
+      var ag3res = __ag3BuscarImoveis({
+        mensagem: incoming,
+        imovelFocoId: imovel ? imovel.id : '',
+      })
+      if (ag3res && ag3res.achou && ag3res.injecao) {
+        injecaoAg3 = ag3res.injecao
+        console.log(
+          '[AI_REPLY][AG3] estoque: termo="' +
+            String(ag3res.termo || '') +
+            '" imoveis=' +
+            (ag3res.imoveis ? ag3res.imoveis.length : 0),
+        )
       }
+    } catch (ag3Err) {
+      console.warn('[AI_REPLY][AG3] busca falhou (motor segue): ' + String(ag3Err))
     }
 
     // AG-7: classificação do lead
@@ -1067,27 +1473,23 @@ onRecordAfterCreateSuccess(function (e) {
         // AG-6 promessa de retorno: depois do envio (ou da tentativa), checa
         // se a resposta prometeu verificar/confirmar e retornar; se sim,
         // notifica o dono SEM pausar a Bia, com dedup 24h por cliente.
-        if (AG6 && typeof AG6.verificarPromessa === 'function') {
-          try {
-            var ag6res = AG6.verificarPromessa($app, {
-              userId: userId,
-              customerId: customerId,
-              clienteTelefone: toDigits,
-              respostaBia: textoFinal,
-              mensagemCliente: incoming,
-              sendOk: sendOk,
-              userRecord: user,
-            })
-            if (ag6res && ag6res.notificar) {
-              console.log(
-                '[AI_REPLY][AG6] promessa de retorno detectada (' +
-                  String(ag6res.motivo || '') +
-                  ') — dono notificado',
-              )
-            }
-          } catch (ag6Err) {
-            console.warn('[AI_REPLY][AG6] falhou (motor segue): ' + String(ag6Err))
+        try {
+          var ag6res = __ag6PromessaRetorno({
+            userId: userId,
+            customerId: customerId,
+            clienteWaId: toDigits,
+            resposta: textoFinal,
+            customerRec: cust,
+          })
+          if (ag6res && ag6res.disparado) {
+            console.log(
+              '[AI_REPLY][AG6] promessa de retorno detectada (' +
+                String(ag6res.motivo || '') +
+                ') — dono notificado',
+            )
           }
+        } catch (ag6Err) {
+          console.warn('[AI_REPLY][AG6] falhou (motor segue): ' + String(ag6Err))
         }
       } else {
         console.error('[AI_REPLY][ENVIO] customer não encontrado: ' + customerId)

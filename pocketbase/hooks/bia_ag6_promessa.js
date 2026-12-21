@@ -2,12 +2,14 @@
 // AG-6 — PROTOCOLO DE ESCALAÇÃO / PROMESSA DE RETORNO (v0.0.2022)
 // ============================================================================
 // RECONSTRUÇÃO da promessa de retorno (estava na v0.0.1989, se perdeu na
-// reescrita v0.0.2010). Este arquivo é chamado de DENTRO do callback do
-// motor ai_auto_reply.js via require (require de módulo local funciona em
-// hooks — o que NUNCA funcionou é require dentro de callbacks de registro).
+// reescrita v0.0.2010). ATENÇÃO (prova v0.0.1987/v0.0.2019): a JSVM desta
+// instância NÃO aceita require de módulo local em NENHUMA posição
+// (GoError: Invalid module) — a lógica vive 100% INLINE no callback do
+// motor ai_auto_reply.js (__ag6PromessaRetorno). Este arquivo fica no repo
+// SÓ COMO DOCUMENTAÇÃO do contrato e das frases-gatilho; nunca é requerido.
 //
-// CONTRATO:
-//   require('./bia_ag6_promessa.js').avisarPromessaDeRetorno($app, {
+// CONTRATO (como implementado inline no motor):
+//   __ag6PromessaRetorno({
 //     userId:      '<id do user dono>',
 //     customer:    <Record|null do customers>,
 //     clienteWaId: '<wa_id do cliente>',
@@ -270,5 +272,7 @@ function avisarPromessaDeRetorno(app, p) {
   }
 }
 
-// Export para require do motor (o motor chama via require)
-module.exports = { avisarPromessaDeRetorno: avisarPromessaDeRetorno }
+// NÃO exportar: esta JSVM não aceita require de módulo local — a versão
+// viva desta lógica está INLINE no callback de pocketbase/hooks/ai_auto_reply.js
+// (função __ag6PromessaRetorno). Este arquivo é só referência/documentação.
+// module.exports = { avisarPromessaDeRetorno: avisarPromessaDeRetorno }

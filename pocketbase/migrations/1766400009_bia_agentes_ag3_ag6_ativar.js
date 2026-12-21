@@ -8,16 +8,22 @@
 // NÃO ALTERA: nenhum hook, régua 12-A, anúncios Meta, Uazapi, bia_cerebro,
 // caminho de envio WhatsApp (appsecret_proof '?'), anti-dup 20s, janela 24h.
 // Idempotente: só atualiza status se ainda não for o valor alvo.
+// ----------------------------------------------------------------------------
+// CORREÇÃO vs. a versão bloqueada anterior: a coleção bia_agentes NÃO tem
+// campo autodate "created" (só codigo/nome/nicho/prompt/status/ordem/fonte) —
+// findRecordsByFilter com sort '-created' lançava "invalid sort field
+// created". Ordenação trocada por 'ordem' (campo numérico que existe) e
+// nenhum outro acesso a campo inexistente.
 // ============================================================================
 migrate(
   (app) => {
-    // 1) AG-3 e AG-6 -> ativo
+    // 1) AG-3 e AG-6 -> ativo (ordena por 'ordem', campo que existe na coleção)
     var codigos = ['AG-3', 'AG-6']
     for (var i = 0; i < codigos.length; i++) {
       var recs = app.findRecordsByFilter(
         'bia_agentes',
         "codigo = '" + codigos[i] + "'",
-        '-created',
+        'ordem',
         1,
         0,
       )
@@ -52,7 +58,7 @@ migrate(
       var recs = app.findRecordsByFilter(
         'bia_agentes',
         "codigo = 'AG-3' || codigo = 'AG-6'",
-        '-created',
+        'ordem',
         10,
         0,
       )
