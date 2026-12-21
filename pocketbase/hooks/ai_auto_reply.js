@@ -140,7 +140,10 @@ onRecordAfterCreateSuccess(function (e) {
         return ''
       }
       if (!proof) return ''
-      return '&appsecret_proof=' + proof
+      // URL base /messages NÃO tem query string — separador '?', nunca '&'
+      // (o '&' gerava .../messages&appsecret_proof=..., URL malformada e a
+      // Meta ignorava o parâmetro — erro 400 code=100; rito IG v0.0.1456).
+      return '?appsecret_proof=' + proof
     } catch (proofOuter) {
       console.error('[AG1][PROOF] erro: ' + String(proofOuter))
       return ''
@@ -174,20 +177,33 @@ onRecordAfterCreateSuccess(function (e) {
   // idêntica ao caminho IG) e LOGA O CORPO EXATO da resposta da Meta em
   // qualquer falha — nunca mais erro 400 sem motivo visível.
   function corpoRespostaMeta(res) {
-    var body = ''
+    var raw = res && res.body !== undefined ? res.body : res && res.raw
+    if (!raw) return ''
+    if (typeof raw === 'string') return raw.substring(0, 1200)
     try {
-      body = String((res && res.body) || (res && res.raw) || '')
+      // JSVM devolve o corpo como array de bytes — decodificar para texto legível
+      var s = ''
+      for (var i = 0; i < raw.length; i++) s += String.fromCharCode(raw[i])
+      return s.substring(0, 1200)
     } catch (_) {}
-    return body.substring(0, 1200)
+    return String(raw).substring(0, 1200)
   }
 
   function sendWhatsappText(token, phoneId, toDigits, text, userRecord) {
     if (!token || !phoneId || !toDigits || !text) return null
-    var res = callMetaWithRetry(
+    var sendUrl =
       'https://graph.facebook.com/v21.0/' +
-        phoneId +
-        '/messages' +
-        metaWhatsappProofParam(token, userRecord),
+      phoneId +
+      '/messages' +
+      metaWhatsappProofParam(token, userRecord)
+    console.log(
+      '[AG1][SEND] url=' +
+        sendUrl.replace(/appsecret_proof=[^&]+/, 'appsecret_proof=***') +
+        ' to=' +
+        String(toDigits).replace(/(\d{2})\d{5}(\d{4})/, '$1*****$2'),
+    )
+    var res = callMetaWithRetry(
+      sendUrl,
       'POST',
       { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       JSON.stringify({
