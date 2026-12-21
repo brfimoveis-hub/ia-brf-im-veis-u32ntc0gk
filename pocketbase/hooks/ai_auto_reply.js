@@ -24,6 +24,7 @@ onRecordAfterCreateSuccess(function (e) {
   var ag2 = require('./bia/mod_ag2_foco_imovel.js')
   var ag4 = require('./bia/mod_ag4_fluxo_atendimento.js')
   var ag7 = require('./bia/mod_ag7_financiamento.js')
+  var agBase = require('./bia/mod_base_institucional.js')
 
   try {
     console.log(
@@ -118,8 +119,14 @@ onRecordAfterCreateSuccess(function (e) {
       )
     }
 
-    // PROMPT DA BIA (Constituição + foco + classificação AG-7)
-    var prompt = buildPrompt(user, incoming, imovel, fin, finalidade, tipologia)
+    // AG-BASE: consulta à base institucional (municípios/ITBI/frases proibidas/
+    // alertas/qualificação/35 Q&A) — funciona SEM imóvel em foco; devolve ''
+    // quando a pergunta não casa com o material (prompt limpo, sem ruído).
+    var baseCtx = agBase.contextoInstitucional(incoming)
+    if (baseCtx) console.log('[AI_REPLY][BASE] contexto institucional incluído no prompt')
+
+    // PROMPT DA BIA (Constituição + foco + classificação AG-7 + base institucional)
+    var prompt = buildPrompt(user, incoming, imovel, fin, finalidade, tipologia, baseCtx)
     if (!prompt) {
       console.error('[AI_REPLY][FATAL] prompt vazio — abortando sem resposta')
       return e.next()
@@ -133,7 +140,7 @@ onRecordAfterCreateSuccess(function (e) {
     }
 
     // AG-1: sanitização Constituição v7.3 (zero telefone literal, texto limpo)
-    var textoFinal = ag1.sanitizeAiResponse(resposta)
+    var textoFinal = agBase.filtrarFrasesProibidas(ag1.sanitizeAiResponse(resposta))
     if (!textoFinal) {
       console.error('[AI_REPLY][FATAL] resposta vazia após sanitização — sem envio')
       return e.next()
@@ -223,10 +230,14 @@ onRecordAfterCreateSuccess(function (e) {
     }
   }
 
-  function buildPrompt(user, incoming, imovel, fin, finalidade, tipologia) {
+  function buildPrompt(user, incoming, imovel, fin, finalidade, tipologia, baseCtx) {
     var p = []
     p.push('MENSAGEM DO CLIENTE:')
     p.push(incoming)
+    if (baseCtx) {
+      p.push('')
+      p.push(baseCtx)
+    }
     if (imovel) {
       p.push('')
       p.push('IMÓVEL EM FOCO:')
