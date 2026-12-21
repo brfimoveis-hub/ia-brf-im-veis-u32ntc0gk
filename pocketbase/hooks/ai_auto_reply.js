@@ -21,6 +21,14 @@
 // Gatilho idêntico ao de produção (sem tag de coleção; mensagens não-
 // conversa saem pelo filtro de sender). Nada de régua/anúncios/Uazapi
 ///bia_cerebro aqui.
+//
+// v0.0.2017 — "Bia muda" (2ª rodada): o motor carregava o PRIMEIRO
+// registro de users por -created, que passou a ser o "Revisão Meta"
+// (imbon6p9h5yyo0d, registro de teste SEM token WhatsApp) — o motor
+// ficava sem token/phone_id e o envio morria em silêncio (sem nem log).
+// CORREÇÃO: preferir SEMPRE o usuário que tem a porta WhatsApp viva
+// (meta_whatsapp_access_token + meta_whatsapp_phone_number_id); e o
+// envio pulado agora LOGA o motivo (antes era silêncio total).
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
@@ -684,8 +692,28 @@ onRecordAfterCreateSuccess(function (e) {
     return e.next()
   }
 
-  // Carrega o usuário dono do atendimento (registro único do sistema)
+  // Carrega o usuário dono do atendimento. CORREÇÃO v0.0.2017 ("Bia muda"):
+  // o primeiro user por -created agora é o registro de teste "Revisão Meta"
+  // (imbon6p9h5yyo0d, SEM token WhatsApp) — o motor pegava ele, ficava sem
+  // token/phone_id e o envio morria em silêncio. Preferir SEMPRE o usuário
+  // que tem a porta WhatsApp viva (token + phone number id preenchidos);
+  // só cair para o mais recente se nenhum tiver token.
   function safeLoadUser() {
+    try {
+      var comToken = $app.findRecordsByFilter(
+        'users',
+        "meta_whatsapp_access_token != '' && meta_whatsapp_phone_number_id != ''",
+        '-created',
+        1,
+        0,
+      )
+      if (comToken && comToken.length > 0) {
+        console.log('[AI_REPLY] usuário porta-WhatsApp: id=' + comToken[0].id)
+        return comToken[0]
+      }
+    } catch (uErr) {
+      console.warn('[AI_REPLY] filtro de user com token falhou: ' + String(uErr))
+    }
     try {
       var users = $app.findRecordsByFilter('users', '', '-created', 1, 0)
       if (users && users.length > 0) return users[0]
@@ -899,6 +927,12 @@ onRecordAfterCreateSuccess(function (e) {
       }
     } else if (canal !== 'whatsapp') {
       console.log('[AI_REPLY][ENVIO] canal não-WhatsApp (' + canal + '): resposta só registrada')
+    } else {
+      // v0.0.2017: envio pulado agora LOGA (antes era silêncio total = "Bia muda")
+      console.error(
+        '[AI_REPLY][ENVIO] envio pulado: motivo=' +
+          (!token ? 'sem_token_meta' : !phoneId ? 'sem_phone_number_id' : 'sem_customer_id'),
+      )
     }
 
     // grava a resposta da Bia na conversa (mesma porta de sempre)
