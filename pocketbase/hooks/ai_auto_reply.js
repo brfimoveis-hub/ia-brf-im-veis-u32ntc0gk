@@ -88,6 +88,29 @@
 //       município.
 //    NADA MAIS TOCADO: envio '?'+proof, janela 24h, anti-dup, régua, AG-6
 //    (promessa de retorno) e trilha __gravaTrilhaBia intactos.
+//
+// v0.0.2029 — "AINDA NÃO ACHA A TABELA DO SKI" (conversa real 21/12 16:06,
+//    16:07 e 22:03, cliente 3mrtjfj937xyzrx). 2 falhas residuais provadas:
+//    1. AG-2 só resolvia imóvel por URL ou CÓDIGO — nunca por NOME ("ski",
+//       "sky", "agronômica"). CORREÇÃO: novo ramo (c) em
+//       resolverMensagemParaImovel: tokens da mensagem (mesma normalização
+//       do AG-3 — acento/caça ski≈sky) contra título/bairro/código; vira
+//       foco SÓ quando a busca é ÚNICA (1 resultado) — ambígua não vira
+//       foco nem "não achado". Palavras genéricas (andar, piso, vista,
+//       suíte, quarto, vaga, obtem...) são filtradas nesse ramo para não
+//       roubar o foco.
+//    2. CONTINUIDADE era código morto: o ramo do histórico só rodava com
+//       focoMsg sem rec e sem notFound (impossível). Cliente dizendo só
+//       "Ola já tens a tabela" perdia o imóvel em foco e a Bia inventava
+//       "região do Estreito". CORREÇÃO: resolverFoco agora varre as
+//       últimas 12 mensagens do PRÓPRIO cliente em janela de 24h e usa a
+//       MAIS RECENTE que resolva para um imóvel (origem 'continuidade').
+//    3. AG-BASE: o bloco institucional agora também é suprimido quando há
+//       IMÓVEL EM FOCO (mesmo sem AG-3 ter casado token) em pergunta de
+//       preço/tabela — com carve-out: pergunta fiscal explícita (ITBI,
+//       IPTU, escritura, imposto...) CONTINUA recebendo o bloco.
+//    NADA MAIS TOCADO: envio '?'+proof, janela 24h, anti-dup, régua, AG-6
+//    (promessa de retorno), bia_cerebro e trilha __gravaTrilhaBia intactos.
 // =====================================================================
 
 onRecordAfterCreateSuccess(function (e) {
@@ -495,6 +518,24 @@ onRecordAfterCreateSuccess(function (e) {
         notFound: true,
       }
     }
+
+    // (c) v0.0.2029 — Nome do empreendimento citado ("a tabela do ski",
+    //     "lançamento do ski da agronômica"). Mesma normalização do AG-3
+    //     (acento/caixa + alias ski≈sky). SÓ vira foco quando a busca é
+    //     ÚNICA — resultado ambíguo não vira foco nem "não achado".
+    var recNome = __ag3ImovelUnicoPorNome(t)
+    if (recNome) {
+      return {
+        rec: recNome,
+        origem: 'nome',
+        label:
+          String(recNome.getString('code') || '') +
+          ' — ' +
+          String(recNome.getString('title') || ''),
+        codigoPedido: '',
+        notFound: false,
+      }
+    }
     return null
   }
 
@@ -502,13 +543,58 @@ onRecordAfterCreateSuccess(function (e) {
   // AG-4 — FLUXO DE ATENDIMENTO (inline)
   // ---------------------------------------------------------------
 
-  // Foco: mensagem atual → continuidade do histórico do PRÓPRIO CLIENTE
+  // v0.0.2029 — busca por NOME do empreendimento (AG-2): tokens da mensagem
+  // (mesma normalização do AG-3: acento/caixa + alias ski≈sky) contra título/
+  // bairro/código. Vira foco SÓ quando o resultado é ÚNICO (1 imóvel) — busca
+  // ambígua devolve null (não vira foco, não vira "não achado"). Palavras
+  // genéricas de imóvel são descartadas para não roubar o foco.
+  function __ag3ImovelUnicoPorNome(texto) {
+    try {
+      var tokens = __ag3TokensDaMensagem(texto)
+      if (!tokens.length) return null
+      var achado = null
+      for (var i = 0; i < tokens.length; i++) {
+        var recs = __ag3BuscarPorTermo(tokens[i])
+        if (recs && recs.length === 1) {
+          achado = recs[0]
+          break
+        }
+        if (recs && recs.length > 1) {
+          // ambíguo: só aceita se TODOS os resultados forem o mesmo código
+          var mesmo = true
+          for (var r = 1; r < recs.length; r++) {
+            if (
+              String(recs[r].getString('code') || '') !== String(recs[0].getString('code') || '')
+            ) {
+              mesmo = false
+              break
+            }
+          }
+          if (mesmo) {
+            achado = recs[0]
+            break
+          }
+        }
+      }
+      return achado || null
+    } catch (_) {
+      return null
+    }
+  }
+
+  // Foco: mensagem atual → continuidade do histórico do PRÓPRIO CLIENTE.
+  // v0.0.2029: a continuidade rodava num ramo morto (focoMsg sem rec e sem
+  // notFound é impossível). Agora: quando a mensagem ATUAL não nomeia imóvel
+  // (focoMsg null — ex. "Ola já tens a tabela"), varre as últimas 12
+  // mensagens do cliente (janela de 24h) e usa a MAIS RECENTE que resolva
+  // para um imóvel — assim o foco sobrevive a "já tens a tabela?".
   function resolverFoco(cfg) {
     var focoMsg = cfg.incomingCustMsgText
       ? resolverMensagemParaImovel(cfg.incomingCustMsgText)
       : null
     var focoHist = null
-    if (focoMsg && !focoMsg.rec && !focoMsg.notFound) {
+    if (!focoMsg && cfg.customerId) {
+      var limite24h = Date.now() - 24 * 60 * 60 * 1000
       try {
         var msgCust = $app.findRecordsByFilter(
           'conversations',
@@ -520,6 +606,11 @@ onRecordAfterCreateSuccess(function (e) {
         for (var ci = 0; ci < (msgCust ? msgCust.length : 0); ci++) {
           var txtC = String(msgCust[ci].getString('content') || '')
           if (txtC.trim() === String(cfg.incomingCustMsgText || '').trim()) continue
+          // janela de 24h: mensagem antiga demais não define foco
+          try {
+            var dC = new Date(String(msgCust[ci].getString('created') || ''))
+            if (dC.getTime && dC.getTime() < limite24h) continue
+          } catch (_) {}
           var resC = resolverMensagemParaImovel(txtC)
           if (resC && !resC.notFound && resC.rec) {
             focoHist = {
@@ -1693,16 +1784,25 @@ onRecordAfterCreateSuccess(function (e) {
     // o bloco institucional (era o que fazia "A tabela do ski" virar resposta
     // de ITBI — score 2 só pela palavra "tabela"). Só entra quando a pergunta
     // é de imposto/documentação/município.
-    var __ag3PerguntaPreco =
-      injecaoAg3 &&
+    // v0.0.2029: suprimir também quando NÃO casou token de busca (injecaoAg3
+    // vazio) mas há IMÓVEL EM FOCO ("Ola já tens a tabela" após falar do SKY).
+    // Carve-out: pergunta fiscal explícita (ITBI, IPTU, escritura...) CONTINUA
+    // recebendo o bloco institucional.
+    var __normIncoming = __normSemAcento(incoming)
+    var __ehPerguntaPreco =
       /\b(preco|precos|tabela|valores?|valor|custa|quanto|orcamento|investiment|condic)\b/i.test(
-        __normSemAcento(incoming),
+        __normIncoming,
       )
+    var __ehPerguntaFiscal =
+      /\b(itbi|iptu|escritura|imposto|tribut|cartorio|registro|aliquota|taxa)\b/i.test(
+        __normIncoming,
+      )
+    var __ag3PerguntaPreco = (injecaoAg3 || imovel) && __ehPerguntaPreco && !__ehPerguntaFiscal
     var baseCtx = ''
     if (__ag3PerguntaPreco) {
-      console.log('[AI_REPLY][BASE] pulado: pergunta de preço/tabela de empreendimento nomeado')
+      console.log('[AI_REPLY][BASE] pulado: pergunta de preço/tabela (imóvel em foco no AG-3/AG-2)')
       __trilha.agBase =
-        'bloco institucional suprimido: pergunta de preço/tabela de empreendimento nomeado (resposta sai do AG-3)'
+        'bloco institucional suprimido: pergunta de preço/tabela (resposta sai do AG-3/imóvel em foco)'
     } else {
       baseCtx = contextoInstitucional(incoming)
       if (baseCtx) {
